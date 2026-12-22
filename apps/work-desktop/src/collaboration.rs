@@ -3528,9 +3528,8 @@ mod tests {
     fn manual_authenticator_setup_accepts_standard_and_older_uris() {
         let key = "A".repeat(32);
         for params in ["", "&algorithm=SHA1&digits=6&period=30"] {
-            let uri = format!(
-                "otpauth://totp/ParaPi:Device%20login?secret={key}&issuer=ParaPi{params}"
-            );
+            let uri =
+                format!("otpauth://totp/ParaPi:Device%20login?secret={key}&issuer=ParaPi{params}");
             let setup = AuthenticatorSetup::new(uri.clone()).unwrap();
             assert_eq!(setup.value(AuthenticatorField::Key), key);
             assert_eq!(setup.value(AuthenticatorField::Uri), uri);

@@ -126,10 +126,7 @@ impl Shell {
     fn relay_summary(&self) -> String {
         if self.sharing_access() != Ok(true) {
             return self
-                .tr(
-                    "请先允许 ParaPi 连接。",
-                    "Allow ParaPi connections first.",
-                )
+                .tr("请先允许 ParaPi 连接。", "Allow ParaPi connections first.")
                 .into();
         }
         if !self.preferences.remote_access.allows_roaming() {

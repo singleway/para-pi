@@ -67,12 +67,7 @@ const ABOUT_LINKS: [(&str, &str, &str, &str); 5] = [
         "ParaPi Repository",
         "PARA_PI_PROJECT_PAGE_URL",
     ),
-    (
-        "host-repo",
-        "RPI 宿主",
-        "RPI Host",
-        "PARA_PI_HOST_PAGE_URL",
-    ),
+    ("host-repo", "RPI 宿主", "RPI Host", "PARA_PI_HOST_PAGE_URL"),
     (
         "extensions-repo",
         "RPI 扩展",
@@ -3697,7 +3692,8 @@ impl Shell {
                 self.tr(
                     "请退出 ParaPi，将 ParaPi.app 移到「应用程序」，再从那里打开并更新。",
                     "Quit ParaPi, move ParaPi.app to Applications, then reopen it there to update.",
-                ).into(),
+                )
+                .into(),
                 None,
             ),
             UpdateStatus::Idle if !update.enabled => (
