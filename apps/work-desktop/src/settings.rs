@@ -60,31 +60,13 @@ use crate::{
     updates::{HostStatus, Status as UpdateStatus, Updates, VERSION},
 };
 
-const ABOUT_LINKS: [(&str, &str, &str, &str); 5] = [
-    (
-        "work-repo",
-        "ParaPi 仓库",
-        "ParaPi Repository",
-        "PARA_PI_PROJECT_PAGE_URL",
-    ),
+const ABOUT_LINKS: [(&str, &str, &str, &str); 2] = [
     ("host-repo", "RPI 宿主", "RPI Host", "PARA_PI_HOST_PAGE_URL"),
     (
         "extensions-repo",
         "RPI 扩展",
         "RPI Extensions",
         "PARA_PI_EXTENSIONS_PAGE_URL",
-    ),
-    (
-        "release-page",
-        "发布页",
-        "Releases",
-        "PARA_PI_RELEASE_PAGE_URL",
-    ),
-    (
-        "open-donation-page",
-        "捐赠",
-        "Donate",
-        "PARA_PI_DONATION_URL",
     ),
 ];
 
@@ -626,7 +608,7 @@ impl Section {
                     id: "settings-about",
                     glyph: "info",
                     labels: ("关于", "About"),
-                    terms: "ParaPi 仓库 捐赠 赞助 支持项目 repositories donate donation sponsor rpi 宿主 路径 可执行文件 host runtime executable path",
+                    terms: "rpi 宿主 路径 可执行文件 host runtime executable path",
                 },
             ],
         ),
@@ -5619,7 +5601,6 @@ mod tests {
             ("rpi-im-message", Section::ChatIntegrations, None),
             ("关于", Section::About, None),
             ("ABOUT", Section::About, None),
-            ("捐赠", Section::About, None),
         ];
         for (query, section, field) in cases {
             let results = search_destinations(query);

@@ -62,8 +62,7 @@ pub fn parse_url(key: &str, value: &str) -> Result<Url, String> {
     let invalid = || format!("Invalid {key} URL");
     let (scheme, rest) = value.split_once("://").ok_or_else(invalid)?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let browser_link =
-        key.ends_with("_PAGE_URL") || key.ends_with("_GUIDE_URL") || key == "PARA_PI_DONATION_URL";
+    let browser_link = key.ends_with("_PAGE_URL") || key.ends_with("_GUIDE_URL");
     let https = scheme.eq_ignore_ascii_case("https");
     let http = scheme.eq_ignore_ascii_case("http");
     if !(https || http)
