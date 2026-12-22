@@ -12,8 +12,10 @@
 | `eca1057c` | 品牌改名：用户可见处 → ParaPi/para-pi/PARA_PI_*，官方身份保留 | 387 文件 |
 | `2215c598` | rustfmt 修复（work-desktop 独立 workspace 的改名行宽） | 4 文件 |
 | `53032b48` | 设置「关于」区块精简（移除捐赠/仓库/发布页入口） | 3 文件 |
+| `350f09ab` | fork 变更记录与同步指南文档 | 2 文件 |
+| `d5119f23` | 智能体设置页重构（CLI 路径 + Host 会话限制，移除检测/对话框/后端安装子系统） | 14 文件 |
 
-- 相对上游总差异：**387 文件，+2017/−1887**
+- 相对上游总差异：**392 文件，+2453/−3245**
 - 查看全部差异：`git fetch upstream && git diff upstream/main...HEAD`
 
 ## 变更分类与合并裁决
@@ -85,25 +87,33 @@
 - tag `v0.1.74`：fork 首个发布（指向 `2215c598`）；上游也有同名 `v0.1.74` tag（指向其 `79a6b172`）——同名不同提交属正常现象。本地同名 tag 若被 `git fetch upstream` 覆盖，用 `git tag -f v0.1.74 2215c598` 恢复
 - 本机工具链：rustup stable 1.100.1（曾损坏，已重装修复）；fvm Flutter 3.50.4 / Dart 3.14.4（旧 stable 3.44.7 已清理）
 
-## 进行中的变更（尚未落地提交）
+### 10. 智能体设置页重构（`d5119f23`）
 
-### 智能体设置页重构（需求已确认）
+产品决定（2026-12-22 确认）：本 fork 只支持 rpi 后端，设置页不再做多后端检测/选择/安装引导。
 
-需求（2026-12-22）：
+新页面结构（`Section::Agents`，共两行）：
 
-1. 去掉后端检测，只支持 rpi
-2. 第一行：本机 CLI 路径（自动检测，可单击选择具体路径）+ 节点状态
-3. 第二行：把「Host 高级设置」对话框中的**最大会话数**和**闲置超时**移入页面（同一行），移除对话框
-4. **保存按钮保留**
+1. **CLI 路径行**（`Field::AgentBackend`，标签改为「CLI 路径」）：本机 rpi 可执行文件路径（自动检测显示，单击打开文件选择器手动指定）+ 节点连接状态（本机已连接/远程已连接/远程离线/未连接，圆点+文字）。
+2. **Host 会话行**（`Field::RpiHost`，标签改为「Host 会话」）：最大会话数 + 闲置超时（秒）两个内联输入框 + **保存按钮**（保留显式保存；保存后仍弹「应用到已有会话？」确认）。
 
-现状代码位置（重构起点）：
+移除的内容：
 
-- `apps/work-desktop/src/settings/agent_cli.rs` —— `agent_backend_setting`（当前：后端列表 + 检测状态 + 路径控件 + 重新检测按钮）
-- `apps/work-desktop/src/rpi_hosts.rs` —— `rpi_host_settings` 面板（Host 模式开关）与 `rpi_host_modal`（「Host 高级设置」对话框：域名称/最大会话数/闲置超时/当前会话数/保存）
-- `apps/work-desktop/src/rpi_hosts/control.rs` —— `HostPrefs`（`max_agents` 默认 256、`idle_timeout_seconds` 默认 0、校验 1..=256）
-- `apps/work-desktop/src/settings.rs` —— Section::Agents 接线、`Field::AgentBackend`/`Field::RpiHost`、搜索词与搜索测试用例
+- 「Host 高级设置」对话框（`rpi_host_modal`）及域名称/当前会话数字段（域名称保持默认值 "ParaPi"，存于 gpui-host.json）
+- 「Host 模式」开关（用户确认移除；`enabled` 保持文件中的值，默认开启）
+- 后端列表、单选默认智能体、逐后端检测状态、「重新检测 Agent」按钮
+- 后端安装/测试/登录引导子系统：`agent_setup.rs` 从 404 行缩至 ~30 行（仅保留 composer 仍调用的 `open_backend_settings` 与 `note_agent_result`）；`InstallStatus`/`InstallFeedback::Cancelled`/`settings.setup`/`agent_backends` 等字段全部删除
+- `Shell::read_agent_backends`（Node 侧同名方法保留，composer 的 agent 菜单仍在用）
+- `config/downloads.json`：删除 `PARA_PI_ACP_GUIDE_URL`、`PARA_PI_NODEJS_PAGE_URL`、`PARA_PI_OPENCODE_PAGE_URL`（仅被已删除的安装引导消费）
+- `composer/view.rs`、`composer_picker.rs`：`open_backend_settings` 去掉 backend 参数（3 处调用点同步）；modal 焦点/回车保存分支（`search.rs`、`composer.rs`）删除
 
-**完成后**：把最终改动摘要追加到本文件「变更分类」并随提交入库。
+新增的可测试纯函数（配套测试已入库）：
+
+- `agent_cli.rs`：`node_status`（4 种连接形态）、`shorten_cli_path`（>32 字符截断为 `…/父目录/文件名`）
+- `rpi_hosts.rs`：`parse_host_limits`（只校验数字形态，范围校验仍在 `Preferences::validate`）
+- `rpi_hosts/control.rs`：`host_preferences_validate_boundaries`（max_agents 1..=256、area 规则边界）
+- 设置搜索测试新增用例：`CLI 路径`→AgentBackend、`最大会话数`/`闲置超时`/`Host Sessions`→RpiHost
+
+**合并裁决**：上游若改动智能体设置页/agent 安装引导，保留 fork 的两行结构；上游新增的后端相关代码先检查是否依赖已删除的 `Setup`/`read_agent_backends` 等符号，依赖则连同本节省略的部分一起取回或按新结构移植。`Field::AgentBackend`/`Field::RpiHost` 变体名保留（仅标签/搜索词/控件 id 变化），减少合并冲突面。
 
 ## 同步流程（汇总）
 
