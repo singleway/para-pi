@@ -1,0 +1,122 @@
+# Fork 变更记录与上游同步指南
+
+本文件记录 ParaPi fork（`singleway/para-pi`）相对上游（`pi-rust/rpi-work`）的**全部差异**，作为未来 `git merge upstream/main` 时的裁决依据。命名的细粒度规则（哪些 token 必须新品牌、哪些必须保留官方）见 [fork-naming.md](fork-naming.md)，本文件不重复，只记录变更清单、原因与合并裁决。
+
+## Fork 基线
+
+- **分叉点**：`79a6b172`（"Release WorkrPi v0.1.74"，分叉时即 upstream/main HEAD；截至 2026-12-22 上游无新提交）
+- **fork 提交**（main 分支，旧 → 新）：
+
+| 提交 | 说明 | 规模 |
+| --- | --- | --- |
+| `eca1057c` | 品牌改名：用户可见处 → ParaPi/para-pi/PARA_PI_*，官方身份保留 | 387 文件 |
+| `2215c598` | rustfmt 修复（work-desktop 独立 workspace 的改名行宽） | 4 文件 |
+| `53032b48` | 设置「关于」区块精简（移除捐赠/仓库/发布页入口） | 3 文件 |
+
+- 相对上游总差异：**387 文件，+2017/−1887**
+- 查看全部差异：`git fetch upstream && git diff upstream/main...HEAD`
+
+## 变更分类与合并裁决
+
+### 1. 品牌改名（用户可见 → 新品牌）
+
+范围：UI 字符串、产品显示名、GitHub 自引用 URL（`singleway/para-pi`）、环境变量（`PARA_PI_*`）、Rust 标识符（`para_pi`）、bundle ID（`org.wscif.ai.agent.parapi.*`）、数据目录（`~/.rpi/parapi`）、CDN 前缀（`para-pi/releases`）、CLI 二进制（`para-pi`）、发布包名（`ParaPi-*`、`pi-para-cli-*`）、Android 包路径与 APK 名、MethodChannel（`para_pi/*`）、keychain/存储键。
+
+**合并裁决**：上游新代码中用户可见的字符串按 fork-naming.md 第一张表替换；开发者文档/注释/测试描述保留上游官方措辞。
+
+### 2. 官方身份保留（协议/契约/内置内容/外部生态）
+
+线路 token、插件契约（`workrpi.host` 等）、内置 Package 内容、`rpi-agent-flow`/`rpi_hosts*`/`rpi-host-*`、外部 rpi-* 生态——全部与上游一致（零差异），规则详见 fork-naming.md 第二节。
+
+**合并裁决**：取上游值，不改。
+
+### 3. 曾误改、已还原为上游的项（现为**零差异**）
+
+改名验证期间发现并还原（还原原因见 fork-naming.md 第二节第 1 条）：
+
+- relay token 派生串 `workrpi-{scope}-v1:` 与 Caddy `.inc` 文件名/matcher（`scripts/ci/relay-access.py`、`apps/work-mobile/lib/src/node/relay_access.dart`）——桌面 Rust/手机 Dart/边缘三端共享，测试硬编码官方派生哈希
+- FFI 符号 `workrpi_easytier_credentials`（`tools/review/smoke-easytier.py`）——官方 rpi-extension 构建库导出，不可改
+- `crates/update/work-update/src/native.rs` 测试 fixture 的历史归档前缀 `rpi-work-{ver}-{target}`
+- Dart 安全存储键 `workrpi-signaling-server-v1`
+- `design/**` 原型目录整体（`check-structure.cjs` 有冻结哈希基线）
+
+**合并裁决**：这些位置当前与上游相同；上游再改动时直接取上游值。
+
+### 4. CI / workflows（fork 特有，合并时保留）
+
+- `build.yml` 结构检查步骤追加：`node tools/review/check-fork-naming.cjs --strict`
+- `build.yml` 3 处 + `work-mobile-ios.yml` 1 处：relay 校验改为 **`PARA_PI_RELAY_PASSWORD` 非空才执行**（fork 无官方边缘密码；iOS 侧用条件数组包裹）
+- workflows 全部环境变量/密钥/变量名为 `PARA_PI_*`（`PARA_PI_RELAY_PASSWORD`、`PARA_PI_RELAY_SHA256`、`PARA_PI_UPDATE_METADATA_URL`、`PARA_PI_UPDATE_RELEASES_URL`、`PARA_PI_GPUI_DISTRIBUTION`）
+
+**合并裁决**：保留 fork 的条件判断与 `PARA_PI_*` 命名；上游若新增 workflow 步骤，按 fork-naming.md 规则移植命名。
+
+### 5. 更新签名密钥（fork 自签）
+
+- `crates/update/work-update/update-public-key.txt`：已替换为 fork 自生成 ed25519 公钥（原值为上游公钥）
+- 对应私钥：GitHub secret `UPDATE_SIGNING_KEY`；本机备份 `secrets/UPDATE_SIGNING_KEY.pem`（gitignored）
+- `create-update-manifest.py` 构建时校验私钥↔内嵌公钥一致，不一致直接失败
+
+**合并裁决**：上游若轮换其签名密钥，**不跟随**——保留 fork 的公钥值，否则 CI 签名与客户端验签不匹配。
+
+### 6. 设置「关于」区块精简（`53032b48`）
+
+- `apps/work-desktop/src/settings.rs`：`ABOUT_LINKS` 5 条 → 2 条（移除 捐赠/ParaPi 仓库/发布页）；「关于」导航搜索词清理；设置搜索测试删除「捐赠」用例
+- `config/downloads.json`：删除 `PARA_PI_PROJECT_PAGE_URL`、`PARA_PI_DONATION_URL`；**保留** `PARA_PI_RELEASE_PAGE_URL`（更新区块「打开下载页」按钮仍消费）
+- `crates/foundation/work-downloads/src/lib.rs`：`parse_url` 移除 donation 键特例
+
+**合并裁决**：上游若改动关于区块，保留 fork 的精简结构（仅 RPI 宿主/RPI 扩展两条）；上游新增的链接类条目默认不引入，除非有产品决定。
+
+### 7. 新增文件（fork 特有，上游不存在，永不冲突）
+
+- `docs/fork-naming.md` —— 命名规则与冲突裁决表
+- `docs/fork-changes.md` —— 本文件
+- `tools/review/check-fork-naming.cjs` —— 不变量 + 品牌泄漏检查（CI 已接入）
+
+### 8. `.gitignore`
+
+- 追加 `/secrets/` —— 本机签名材料备份（Android keystore p12、keystore 密码、更新签名私钥），对应 GitHub secrets `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `UPDATE_SIGNING_KEY`，永不提交
+
+### 9. 平台与本机环境（不在 git 内，同步时参考）
+
+- GitHub 仓库 `singleway/para-pi`：**独立公开仓库**（重建，非 GitHub fork；已无 "forked from" 标记，合并上游完全依靠 git remote）
+- 本地 remote：`origin` = singleway/para-pi，`upstream` = pi-rust/rpi-work
+- GitHub secrets（3 个，值备份于 `secrets/`）：`UPDATE_SIGNING_KEY`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`
+- Daily release workflow：已在 GitHub 设置中禁用（发版 = 手动推 `v*` tag）
+- tag `v0.1.74`：fork 首个发布（指向 `2215c598`）；上游也有同名 `v0.1.74` tag（指向其 `79a6b172`）——同名不同提交属正常现象。本地同名 tag 若被 `git fetch upstream` 覆盖，用 `git tag -f v0.1.74 2215c598` 恢复
+- 本机工具链：rustup stable 1.100.1（曾损坏，已重装修复）；fvm Flutter 3.50.4 / Dart 3.14.4（旧 stable 3.44.7 已清理）
+
+## 进行中的变更（尚未落地提交）
+
+### 智能体设置页重构（需求已确认）
+
+需求（2026-12-22）：
+
+1. 去掉后端检测，只支持 rpi
+2. 第一行：本机 CLI 路径（自动检测，可单击选择具体路径）+ 节点状态
+3. 第二行：把「Host 高级设置」对话框中的**最大会话数**和**闲置超时**移入页面（同一行），移除对话框
+4. **保存按钮保留**
+
+现状代码位置（重构起点）：
+
+- `apps/work-desktop/src/settings/agent_cli.rs` —— `agent_backend_setting`（当前：后端列表 + 检测状态 + 路径控件 + 重新检测按钮）
+- `apps/work-desktop/src/rpi_hosts.rs` —— `rpi_host_settings` 面板（Host 模式开关）与 `rpi_host_modal`（「Host 高级设置」对话框：域名称/最大会话数/闲置超时/当前会话数/保存）
+- `apps/work-desktop/src/rpi_hosts/control.rs` —— `HostPrefs`（`max_agents` 默认 256、`idle_timeout_seconds` 默认 0、校验 1..=256）
+- `apps/work-desktop/src/settings.rs` —— Section::Agents 接线、`Field::AgentBackend`/`Field::RpiHost`、搜索词与搜索测试用例
+
+**完成后**：把最终改动摘要追加到本文件「变更分类」并随提交入库。
+
+## 同步流程（汇总）
+
+```bash
+git fetch upstream
+git merge upstream/main
+# 冲突裁决：fork-naming.md 两张表 + 本文件各节「合并裁决」
+node tools/review/check-fork-naming.cjs --strict
+cargo fmt && cargo check --workspace --all-targets
+cargo build --locked -p work-client --bin acp-fixture
+WORK_SESSION_ACCESS_ACP_FIXTURE=$PWD/target/debug/acp-fixture cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+# work-desktop 是独立 workspace，必须单独验证（曾因遗漏此步导致 CI fmt 失败）：
+cd apps/work-desktop && cargo fmt --check && cargo test --locked \
+  && cargo clippy --locked --all-targets -- -D warnings
+```

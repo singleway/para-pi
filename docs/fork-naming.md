@@ -4,7 +4,7 @@
 
 > **用户可见 → 新品牌（ParaPi / para-pi / PARA_PI_*）；用户不可见（协议、契约、内置内容）→ 保留官方名。**
 
-合并冲突时按下面两张表裁决，不要凭感觉改。
+合并冲突时按下面两张表裁决，不要凭感觉改。相对上游的完整变更清单、分类合并裁决与同步流程见 [fork-changes.md](fork-changes.md)。
 
 ## 一、必须使用新品牌（用户可见）
 
@@ -63,9 +63,12 @@ cargo fmt && cargo check --workspace --all-targets
 cargo build --locked -p work-client --bin acp-fixture
 WORK_SESSION_ACCESS_ACP_FIXTURE=$PWD/target/debug/acp-fixture cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
+# work-desktop 是独立 workspace，必须单独验证（曾因遗漏此步导致 CI fmt 失败）：
+cd apps/work-desktop && cargo fmt --check && cargo test --locked \
+  && cargo clippy --locked --all-targets -- -D warnings
 ```
 
-以上与 CI（`.github/workflows/build.yml`）的门禁一致；另有 work-desktop、`examples/work-plugin-native-hooks`、`work-host` 特性测试等 CI 步骤，本地可不必逐一复跑。
+以上与 CI（`.github/workflows/build.yml`）的主要门禁一致；另有 `examples/work-plugin-native-hooks`、`work-host` 特性测试等 CI 步骤，本地不必逐一复跑。
 
 4. 检查脚本报出的泄漏项逐条对照本文档；确属官方身份的，把 token 加进脚本顶部的 `ALLOW` 列表。
 
