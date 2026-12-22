@@ -115,6 +115,35 @@
 
 **合并裁决**：上游若改动智能体设置页/agent 安装引导，保留 fork 的两行结构；上游新增的后端相关代码先检查是否依赖已删除的 `Setup`/`read_agent_backends` 等符号，依赖则连同本节省略的部分一起取回或按新结构移植。`Field::AgentBackend`/`Field::RpiHost` 变体名保留（仅标签/搜索词/控件 id 变化），减少合并冲突面。
 
+### 11. 网关注册登录门（`bd718c26`）
+
+产品决定（2026-12-23 确认）：
+
+- **强制登录**：启动时检查本机加密凭据，缺失则必须显示登录页（无跳过开关），登录失败停留在登录页直至成功
+- **网关为默认**：网关注册为节点的保护性内置 provider；既有的自由 provider 管理保留
+- **仅本机节点**：网关凭据只作用于本机节点；远程节点保持自身配置（远程连接时登录仍执行、key 存本机，但跳过 provider 注册）
+- **地址走配置**：登录与 API 地址来自 `config/downloads.json` 默认值 + `settings.json` `gateway` 节覆盖，源码不硬编码
+
+实现要点：
+
+- 新增 `apps/work-desktop/src/gateway.rs`（fork 特有文件）：登录客户端（`POST {id,password}` → `{id,api_key}`）、模型列表客户端（`GET /models` + Bearer）、凭据存储（OS keyring 优先，`0600` 文件兜底，`Zeroizing` 持有 key、手写 `Debug` 屏蔽 key）、`Panel` 状态机、gate 全屏覆盖层、`register_provider`/`cleanup_provider`
+- `config/downloads.json`：新增 `PARA_PI_GATEWAY_LOGIN_URL`/`PARA_PI_GATEWAY_BASE_URL`（默认 `https://py.uzz.edu.cn/v1/login`、`https://py.uzz.edu.cn/v1`）；`work_downloads` 成为 work-desktop 直接依赖
+- `settings.rs`/`settings/file.rs`：`Preferences.gateway`（`loginUrl`/`baseUrl` 覆盖，空白视为未设置）+ validate 校验
+- `shell.rs`：`Shell.gateway` 字段；`layout/workbench.rs`：gate 覆盖层挂载（`gateway_gate_active()` = 无凭据 + 运行时就绪 + 节点已连接；单元测试经 `cfg(test)` 绕过 keyring 保证确定性）
+- 登录流程：login → save_account → register_provider（拉 `/models` → `UpsertWithKey` → `SetDefaultModel` 首个模型为默认）；任一步失败保留 gate 可重试，全链路幂等（网关按用户稳定发 key）
+- 模型页：网关卡片置顶（`provider_cards` 稳定排序）；卡片管理视图只读（`open_provider_management` 对网关走 `Editor::Manage`）；「移除服务商」→「退出登录」（`provider_definition_actions`）；登出 = forget_account + `ClearCredential` + `RemoveConfig` + 回 gate
+- 401 重认证：`composer_error.rs` 恢复分派——`Recovery::Credentials` 且当前会话 provider 为网关时走 `gateway_logout`（丢弃过期 key）回 gate，而非通用凭据编辑器
+- provider id/name = `llm-gateway`：与用户自建 llm-gateway 服务同名的**线路/存储 token**，按品牌规则不套用 ParaPi 品牌
+- 测试：gateway.rs 10 个单元测试 + 1 个 `ui-tests` 渲染测试（gate 覆盖/升起）+ settings gateway 校验/往返测试；HTTP 流程用本地 TcpListener 验证请求形态（`POST /v1/login` 请求体、`Authorization: Bearer`）
+
+网关契约备忘（用户自建 llm-gateway，Rust 版，非 tridpt Node 版）：
+
+- 登录请求字段为 **`id`**（非 username）；响应 `{id, api_key}`；403=账号密码错误；503=后端不可用
+- `api_key` 按用户稳定（网关 sqlite 持久化），重复登录返回同一 key；用户 key `exempt:false`、`models:[]`（= 允许全部模型）；计费查 pyrepl PostgreSQL 余额（402）
+- 生产 `https://py.uzz.edu.cn/v1/login` 曾对正确凭据返回 401（旧部署或 WSCIF WAF 未放行 `POST /v1/login`）——需重新部署 + WAF 白名单后方可联调
+
+**合并裁决**：`gateway.rs` 为 fork 特有文件，上游不存在、永不冲突。上游若改动 `shell.rs`/`workbench.rs`/`settings*`/`provider_cards`/`provider_definition`/`composer_error`：保留 `Shell.gateway` 字段、gate 覆盖层分支、gateway 配置节与校验、卡片置顶排序、退出登录分支、401 重认证分支。上游若改动 provider 目录 API（`ProviderAction`/`ProviderMutation`/`ProviderEntry`/probe）：按新 API 适配 `register_provider`/`cleanup_provider`。上游若改动错误恢复分类（`classify`）：确认网关 401 文本仍命中 `Recovery::Credentials`，否则调整 `session_uses_gateway_provider` 分支的触发条件。
+
 ## 同步流程（汇总）
 
 ```bash
