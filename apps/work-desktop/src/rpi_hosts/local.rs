@@ -117,15 +117,6 @@ fn count(area: &Path) -> io::Result<usize> {
     Ok(count)
 }
 
-pub(super) fn current(prefs: &Preferences) -> io::Result<u16> {
-    let area = area_root(&agent_home()?, prefs)?;
-    if !area.exists() {
-        return Ok(0);
-    }
-    let _guard = lock(&area.join("lock"), false)?;
-    u16::try_from(count(&area)?).map_err(io::Error::other)
-}
-
 fn read_text(path: &Path, limit: u64) -> io::Result<Option<String>> {
     let file = match OpenOptions::new()
         .read(true)

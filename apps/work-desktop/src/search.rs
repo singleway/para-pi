@@ -425,10 +425,6 @@ impl Shell {
             if select {
                 self.save_web_port(cx);
             }
-        } else if self.rpi_host_modal_focus().is_some() {
-            if select {
-                self.save_rpi_host_settings(window, cx);
-            }
         } else if self.collaboration_modal_focus().is_none() && self.settings.open {
             self.activate_settings_search(select, window, cx);
         } else if self.workbench_search.open

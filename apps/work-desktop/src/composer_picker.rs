@@ -504,7 +504,6 @@ impl Shell {
         let active = self.composer_backend();
         let preview = menu.tab != active || (self.session.is_none() && active != "rpi");
         let backend = if searching { active } else { menu.tab.as_str() };
-        let settings_backend = backend.to_owned();
         let name = agent_name(backend);
         let rail = div()
             .id("picker-agents")
@@ -601,7 +600,7 @@ impl Shell {
                     self.icon_button("agent-settings", "settings", 28.)
                         .tab_index(0)
                         .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.open_backend_settings(&settings_backend, window, cx);
+                            shell.open_backend_settings(window, cx);
                         })),
                     format!("{name} · {}", self.tr("智能体设置", "Agent settings")),
                 ),
@@ -715,7 +714,7 @@ impl Shell {
                                     shell.dismiss_picker(window, cx);
                                     shell.start_agent_conversation(&id, cx);
                                 } else {
-                                    shell.open_backend_settings(&id, window, cx);
+                                    shell.open_backend_settings(window, cx);
                                 }
                             }))
                     }),

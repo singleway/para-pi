@@ -156,18 +156,6 @@ pub(crate) use local::{configured_session_dir, preview_directory};
 #[path = "socket.rs"]
 pub(crate) mod socket;
 
-pub(super) fn current_sessions(prefs: &Preferences) -> Option<u16> {
-    #[cfg(unix)]
-    {
-        local::current(prefs).ok()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = prefs;
-        None
-    }
-}
-
 #[cfg(unix)]
 pub(crate) fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
     let invalid = || {
@@ -222,5 +210,34 @@ mod tests {
             std::fs::write(&path, invalid).unwrap();
             assert!(read(&path).is_err());
         }
+    }
+
+    #[test]
+    fn host_preferences_validate_boundaries() {
+        let mut prefs = Preferences::default();
+        assert!(prefs.validate());
+        for max in [1, 12, 256] {
+            prefs.max_agents = max;
+            assert!(prefs.validate(), "max_agents={max}");
+        }
+        for max in [0, 257, u16::MAX] {
+            prefs.max_agents = max;
+            assert!(!prefs.validate(), "max_agents={max}");
+        }
+        prefs.max_agents = 12;
+        let long_area = "a".repeat(32);
+        for area in ["A", long_area.as_str(), "my_team-1", "9team"] {
+            prefs.area = area.to_owned();
+            assert!(prefs.validate(), "area={area}");
+        }
+        let too_long = "a".repeat(33);
+        for area in [too_long.as_str(), "-team", "my team", "x.y", ""] {
+            prefs.area = area.to_owned();
+            assert!(!prefs.validate(), "area={area}");
+        }
+        // The idle timeout has no range limit; any u32 stays valid.
+        prefs.area = "team".into();
+        prefs.idle_timeout_seconds = u32::MAX;
+        assert!(prefs.validate());
     }
 }

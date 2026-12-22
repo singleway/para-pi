@@ -20,9 +20,6 @@
   "PARA_PI_HOST_PAGE_URL": "https://github.com/bigfish1913/pi-rust",
   "PARA_PI_EXTENSIONS_PAGE_URL": "https://github.com/pi-rust/rpi-extension",
   "PARA_PI_RELEASE_PAGE_URL": "https://github.com/singleway/para-pi/releases",
-  "PARA_PI_ACP_GUIDE_URL": "https://github.com/singleway/para-pi/blob/main/docs/guides/acp-backends.md",
-  "PARA_PI_NODEJS_PAGE_URL": "https://nodejs.org/en/download",
-  "PARA_PI_OPENCODE_PAGE_URL": "https://opencode.ai/docs/#install",
   "PARA_PI_GOAL_GUIDE_URL": "https://github.com/pi-rust/rpi-extension/tree/main/packages/rpi-goal",
   "PARA_PI_CHAT_GUIDE_URL": "https://github.com/pi-rust/rpi-extension/tree/main/packages/rpi-im-message",
   "PARA_PI_MCP_GUIDE_URL": "https://github.com/pi-rust/rpi-extension/tree/rpi-mcp-adapter-v0.2.17/packages/rpi-mcp-adapter"

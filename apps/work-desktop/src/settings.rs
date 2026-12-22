@@ -37,7 +37,7 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 use serde_json::{Value, json};
-use work_core::api::{AgentBackendOption, NativeKind};
+use work_core::api::NativeKind;
 use work_update::native::gpui::NetworkSettings;
 use work_viewmodel::theme::theme_contract::Theme;
 
@@ -699,13 +699,13 @@ settings_fields! {
     },
     AgentBackend {
         section: Agents,
-        labels: ("默认智能体", "Default agent"),
+        labels: ("CLI 路径", "CLI Path"),
         description: (
-            "仅影响新对话，已有对话继续使用原智能体。点击路径可更换本机 CLI。",
-            "Existing chats keep their agent. Click a path to change the local CLI for new chats.",
+            "自动检测本机 rpi 可执行文件；点击路径可手动选择。",
+            "The local rpi executable is detected automatically; click the path to choose it manually.",
         ),
-        terms: "默认执行后端 Default agent backend 登录 安装 连接测试 login install test ACP CLI 可执行文件 路径 executable path RPI Claude Codex OpenCode Pi",
-        control: ("settings-agent-backend", 0usize),
+        terms: "默认执行后端 CLI 可执行文件 路径 executable path rpi 本机 local executable agent backend",
+        control: "settings-agent-cli-path",
     },
     Context {
         section: General,
@@ -826,10 +826,13 @@ settings_fields! {
     },
     RpiHost {
         section: Agents,
-        labels: ("Host 模式", "Host Mode"),
-        description: ("管理 RPI 会话宿主。", "Manage the RPI session host."),
-        terms: "RPI 宿主 域名称 最大会话数 闲置超时 area native-host",
-        control: ("agent-install-guide", 0usize),
+        labels: ("Host 会话", "Host Sessions"),
+        description: (
+            "限制 Host 域中的会话数量与闲置回收；保存后对新会话生效。",
+            "Limit conversations in the Host area and idle reclamation; saved settings apply to new conversations.",
+        ),
+        terms: "RPI 宿主 Host 最大会话数 闲置超时 native-host host sessions max idle timeout",
+        control: "rpi-host-save",
     },
     McpServers {
         section: DesktopTools,
@@ -1209,13 +1212,6 @@ pub(super) struct Panel {
     notification_status: Option<Delivery>,
     scratch_directory_picker: Option<Task<()>>,
     git_draft: git_draft::Controls,
-    agent_backends: Result<Vec<AgentBackendOption>, String>,
-    agent_backends_request: Option<Task<()>>,
-    choosing_agent_cli: Option<&'static str>,
-    agent_install_guide: Option<&'static str>,
-    agent_install: Option<(&'static str, agent_cli::InstallStatus)>,
-    agent_cli_error: Option<String>,
-    setup: agent_cli::Setup,
     download_security: download_security::Controls,
     pub(super) update_network_form: Option<version_controls::NetworkForm>,
     file: SettingsFile,
@@ -1302,13 +1298,6 @@ impl Panel {
             notification_status: None,
             scratch_directory_picker: None,
             git_draft: Default::default(),
-            agent_backends: Ok(Vec::new()),
-            agent_backends_request: None,
-            choosing_agent_cli: None,
-            agent_install_guide: None,
-            agent_install: None,
-            agent_cli_error: None,
-            setup: Default::default(),
             download_security: Default::default(),
             update_network_form: None,
             file,
@@ -1509,7 +1498,6 @@ impl Shell {
     ) {
         let git_enabled = self.preferences.entries.shows(Entry::Git);
         let network = self.preferences.update_network.clone();
-        let cli_paths = self.preferences.agent_cli_paths.clone();
         if !self.settings.file.reload(read, &mut self.preferences) {
             return;
         }
@@ -1523,10 +1511,6 @@ impl Shell {
             }
             self.sync_update_network(cx);
             Updates::set_automatic(self.preferences.automatic_updates, cx);
-            if self.preferences.agent_cli_paths != cli_paths {
-                self.settings.setup = Default::default();
-                self.read_agent_backends(cx);
-            }
             if !self.settings.file.has_pending_changes(&self.preferences) {
                 self.settings.save_status = if self.settings.open {
                     SaveStatus::Reloaded
@@ -1896,6 +1880,9 @@ impl Shell {
             self.read_provider_catalog(cx);
         }
         self.read_integration_settings(cx);
+        if self.settings.section == Section::Agents {
+            self.refresh_agent_host_inputs(window, cx);
+        }
         self.settings.compact = window.viewport_size().width <= px(super::COMPACT_NAVIGATION_WIDTH);
         if self.settings.compact {
             self.settings.browse_focus.focus(window);
@@ -1917,7 +1904,6 @@ impl Shell {
         self.reset_node_share();
         self.reset_collaboration_modal();
         self.stop_nearby_discovery();
-        self.reset_rpi_host_modal();
         if !self.close_resource_catalog() {
             self.reset_resource_catalog();
         }
@@ -1930,7 +1916,6 @@ impl Shell {
         self.settings.install_for = None;
         self.settings.git_draft = Default::default();
         self.settings.selected_desktop_actions.clear();
-        self.settings.agent_backends_request = None;
         self.settings.browse = false;
         self.settings.target = None;
         self.settings.reveal = false;
@@ -2101,9 +2086,6 @@ impl Shell {
         {
             panel.install_for = None;
         }
-        if destination.field == Some(Field::RpiHost) {
-            panel.agent_install_guide = Some("rpi");
-        }
         panel.section = destination.section;
         panel.target = destination.field;
         panel.reveal = true;
@@ -2135,6 +2117,9 @@ impl Shell {
             && destination.section.resource_kinds().is_empty()
         {
             self.reset_resource_catalog();
+        }
+        if destination.section == Section::Agents {
+            self.refresh_agent_host_inputs(window, cx);
         }
         if destination.section != Section::ChatIntegrations {
             self.chat_integrations = Default::default();
@@ -2517,7 +2502,6 @@ impl Shell {
                 .as_ref()
                 .or_else(|| self.settings_node_connection_focus())
                 .or_else(|| self.collaboration_modal_focus())
-                .or_else(|| self.rpi_host_modal_focus())
         }
     }
 
@@ -2583,7 +2567,6 @@ impl Shell {
                     self.cancel_provider_edit(window, cx);
                 } else if self.close_settings_node_connection(window, cx)
                     || self.close_collaboration_modal(window, cx)
-                    || self.close_rpi_host_modal(window, cx)
                     || (!self
                         .settings
                         .navigation_container
@@ -2817,7 +2800,10 @@ impl Shell {
                         .into_any_element(),
                 )],
                 Section::DesktopTools => self.tools_settings(catalog_width, cx),
-                Section::Agents => vec![self.agent_backend_setting(catalog_width, cx)],
+                Section::Agents => vec![
+                    self.agent_cli_path_setting(cx),
+                    self.settings_row(Field::RpiHost, self.rpi_host_limits_control(cx)),
+                ],
                 Section::ChatIntegrations => vec![SettingsRow(
                     None,
                     self.chat_integration_settings(cx).into_any_element(),
@@ -3224,7 +3210,6 @@ impl Shell {
             .children(self.provider_modal(width, height, cx))
             .children(self.settings_node_connection_modal((width, height), cx))
             .children(self.collaboration_modal((width, height), window, cx))
-            .children(self.rpi_host_modal((width, height), cx))
             .into_any_element()
     }
 
@@ -3421,30 +3406,6 @@ impl Shell {
                         }),
                 ),
         )
-    }
-
-    pub(super) fn read_agent_backends(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.open || self.settings.section != Section::Agents {
-            return;
-        }
-        self.load_agent_sources(cx);
-        self.settings.agent_backends = Ok(Vec::new());
-        self.settings.agent_backends_request = self.node.as_ref().map(|node| {
-            let read = node.read_agent_backends();
-            let abort = crate::data::AbortRead(read.abort_handle());
-            cx.spawn(async move |shell, cx| {
-                let _abort = abort;
-                let result = match read.await {
-                    Ok(result) => result.map_err(|error| error.to_string()),
-                    Err(error) => Err(error.to_string()),
-                };
-                let _ = shell.update(cx, |shell, cx| {
-                    shell.settings.agent_backends = result;
-                    shell.settings.agent_backends_request = None;
-                    cx.notify();
-                });
-            })
-        });
     }
 
     fn save_scratch_directory(&mut self, path: Option<String>, cx: &mut Context<Self>) {
@@ -5535,6 +5496,7 @@ mod tests {
             ("功能入口", Section::Agents, None),
             ("默认执行后端", Section::Agents, Some(Field::AgentBackend)),
             ("CLI 可执行文件", Section::Agents, Some(Field::AgentBackend)),
+            ("CLI 路径", Section::Agents, Some(Field::AgentBackend)),
             ("Extension Feature Visibility", Section::Agents, None),
             (
                 "工作协同快捷入口",
@@ -5587,6 +5549,9 @@ mod tests {
             ("飞书", Section::ChatIntegrations, None),
             ("wecom", Section::ChatIntegrations, None),
             ("native-host", Section::Agents, Some(Field::RpiHost)),
+            ("最大会话数", Section::Agents, Some(Field::RpiHost)),
+            ("闲置超时", Section::Agents, Some(Field::RpiHost)),
+            ("Host Sessions", Section::Agents, Some(Field::RpiHost)),
             ("智能体", Section::Agents, None),
             ("Desktop Tools", Section::DesktopTools, None),
             ("MCP", Section::DesktopTools, Some(Field::McpServers)),

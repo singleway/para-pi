@@ -409,7 +409,6 @@ impl Shell {
                             shell.replace_column_connection(node, cx);
                             shell.listen_desktop_tools(&owner, window, cx);
                             shell.rebind_session(cx);
-                            shell.read_agent_backends(cx);
                             if shell.collaboration_settings_open() {
                                 shell.refresh_local_sharing(None, cx);
                             }

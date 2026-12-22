@@ -69,7 +69,6 @@ impl Shell {
                 self.read_resource_catalog(cx)
             }
             Section::Agents => {
-                self.read_agent_backends(cx);
                 self.read_rpi_host_preferences(cx);
             }
             Section::DesktopTools if self.mcp_selected() => {

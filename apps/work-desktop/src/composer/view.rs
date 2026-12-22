@@ -697,11 +697,7 @@ impl Shell {
                 },
             )
             .when(toolbar.welcome, |composer| {
-                let Some(CreationError::Agent {
-                    backend,
-                    message,
-                    login,
-                }) = self.creation.error()
+                let Some(CreationError::Agent { message, login, .. }) = self.creation.error()
                 else {
                     return composer;
                 };
@@ -710,7 +706,6 @@ impl Shell {
                 } else {
                     self.tr("配置 Agent", "Configure Agent")
                 };
-                let backend = backend.clone();
                 composer.child(
                     div()
                         .flex()
@@ -722,7 +717,7 @@ impl Shell {
                         .child(
                             self.button("configure-failed-agent", label)
                                 .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.open_backend_settings(&backend, window, cx)
+                                    shell.open_backend_settings(window, cx)
                                 })),
                         ),
                 )

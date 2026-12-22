@@ -1538,8 +1538,6 @@ impl Element for InputElement {
                     shell.tr("留空保留原密码", "Leave blank to keep the current password")
                 } else if shell.editing_web_port() {
                     shell.tr("留空使用默认端口", "Leave empty for the default port")
-                } else if shell.rpi_host_modal_focus().is_some() {
-                    shell.tr("输入 Host 域名称", "Enter a Host area name")
                 } else if shell.settings.open {
                     shell.tr("搜索设置", "Search settings")
                 } else {
