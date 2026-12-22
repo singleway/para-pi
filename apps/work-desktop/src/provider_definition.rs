@@ -9,6 +9,7 @@ use work_core::api::{
 };
 
 use super::{Panel, ProviderSearch, Shell, quick_setup};
+use crate::shell::gateway::PROVIDER_ID;
 use crate::shell::{editor::SearchInput, settings::Locale};
 use work_client::provider_probe;
 
@@ -972,8 +973,10 @@ impl Shell {
         let Some(entry) = panel.provider_entry(id) else {
             return;
         };
+        // The gateway definition is machine-managed: open the read-only
+        // management view instead of the definition editor.
         let editor = match &entry.definition {
-            Some(definition) if panel.writable_catalog().is_some() => {
+            Some(definition) if panel.writable_catalog().is_some() && entry.id != PROVIDER_ID => {
                 let mut draft = Draft::new(Some(definition.clone()));
                 draft.connection_expanded = panel.add_step.is_some() && panel.advanced_setup;
                 Editor::Definition(Box::new(draft))
@@ -1735,6 +1738,21 @@ impl Shell {
             return None;
         }
         let id = entry.id.clone();
+        if entry.id == PROVIDER_ID {
+            // The gateway logs out instead of being removed: logout forgets
+            // the local key, clears the provider, and brings the gate back.
+            return Some(
+                self.provider_button("gateway-logout", "")
+                    .border_color(self.palette.danger)
+                    .child(self.text(self.tr("退出登录", "Log Out"), 12.0, self.palette.danger))
+                    .when(!enabled, |button| button.opacity(0.55).tab_stop(false))
+                    .when(enabled, |button| {
+                        button.on_click(cx.listener(|shell, _, _, cx| {
+                            shell.gateway_logout(cx);
+                        }))
+                    }),
+            );
+        }
         Some(
             self.provider_button("remove-provider-definition", "")
                 .border_color(self.palette.danger)

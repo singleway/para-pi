@@ -52,6 +52,8 @@ mod feature_entries;
 mod file_format;
 #[path = "file_reference.rs"]
 mod file_reference;
+#[path = "gateway.rs"]
+mod gateway;
 #[path = "git_plugin.rs"]
 pub(crate) mod git_plugin;
 #[path = "composer/goal.rs"]
@@ -244,6 +246,7 @@ pub struct Shell {
     node: Option<Node>,
     directory_pending: bool,
     startup: Option<startup::Setup>,
+    gateway: gateway::Panel,
     local_recovery: Option<startup::LocalRecovery>,
     desktop_tools: Option<gpui::Task<()>>,
     agent_navigation: Option<desktop_tools::AgentNavigation>,
@@ -346,6 +349,7 @@ impl Shell {
             node,
             directory_pending: false,
             startup: None,
+            gateway: gateway::Panel::check(),
             local_recovery: None,
             desktop_tools: None,
             agent_navigation: None,

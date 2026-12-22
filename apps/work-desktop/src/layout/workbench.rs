@@ -323,13 +323,18 @@ impl Shell {
                 body.child(gpui::deferred(viewer).with_priority(90))
             });
         let workbench = self.workbench_dialogs(workbench, &geometry, window, cx);
-        workbench.when_some(self.agent_navigation_notice(cx), |body, notice| {
+        let workbench = workbench.when_some(self.agent_navigation_notice(cx), |body, notice| {
             body.capture_key_down(cx.listener(|shell, _, _, cx| {
                 shell.agent_navigation = None;
                 cx.notify();
             }))
             .child(gpui::deferred(notice).with_priority(115))
-        })
+        });
+        if self.gateway_gate_active() {
+            workbench.child(self.gateway_gate(window, cx))
+        } else {
+            workbench
+        }
     }
 
     fn workbench_key_down(

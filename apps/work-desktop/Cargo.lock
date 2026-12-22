@@ -10345,6 +10345,7 @@ dependencies = [
  "windows 0.62.2",
  "work-client",
  "work-core",
+ "work-downloads",
  "work-host",
  "work-plugin-api",
  "work-update",

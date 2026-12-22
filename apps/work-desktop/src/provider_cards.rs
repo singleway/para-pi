@@ -10,6 +10,7 @@ use work_core::api::{
 
 use super::{CredentialChange, Panel, Shell, quick_setup};
 use crate::shell::editor::SearchInput;
+use crate::shell::gateway::PROVIDER_ID;
 
 pub(super) const MODEL_PAGE: usize = 5;
 
@@ -669,7 +670,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let query = self.provider_settings.search_query(ProviderSearch::Models);
-        let matching: Vec<_> = providers
+        let mut matching: Vec<_> = providers
             .iter()
             .filter(|provider| {
                 matches_provider(provider, &query)
@@ -680,6 +681,8 @@ impl Shell {
                         .any(|m| matches_model(m, &query))
             })
             .collect();
+        // The gateway card is pinned above user-defined providers.
+        matching.sort_by_key(|provider| provider.id != PROVIDER_ID);
         let panel = &self.provider_settings;
         let expanded = panel.expanded_provider.as_deref().or_else(|| {
             if query.is_empty() || panel.search_collapsed {

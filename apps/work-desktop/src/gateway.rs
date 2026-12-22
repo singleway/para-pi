@@ -1,0 +1,967 @@
+//! llm-gateway account login, encrypted local key storage, and model listing.
+//!
+//! The login endpoint and the OpenAI-compatible API base come from settings:
+//! the `gateway` section of settings.json overrides the bundled
+//! `PARA_PI_GATEWAY_*` defaults in `config/downloads.json`. The API key
+//! returned by a successful login lives in the operating system credential
+//! store, with a permission-restricted file fallback for platforms or
+//! sessions where the keyring is unavailable.
+//!
+//! A successful login also registers the gateway as the node's default
+//! provider so all model traffic flows through it. The provider id and name
+//! are storage/wire tokens for the user's llm-gateway service and stay
+//! unbranded on purpose.
+
+use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui_component::input::{Input, InputEvent, InputState};
+
+use super::Shell;
+use super::settings::Preferences;
+use crate::data::Node;
+use work_core::api::{
+    CredentialLocation, ProviderAction, ProviderApi, ProviderDefinition, ProviderModel,
+    ProviderMutation,
+};
+use zeroize::Zeroizing;
+
+/// The provider id stored in the node's model catalog. This is a wire token
+/// for the user's llm-gateway service, not a ParaPi brand surface.
+pub(super) const PROVIDER_ID: &str = "llm-gateway";
+
+/// A logged-in gateway account: the user id and its stable API key.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct GatewayAccount {
+    pub(super) id: String,
+    pub(super) api_key: Zeroizing<String>,
+}
+
+// Deliberately manual: the key must not leak into assertion output or logs.
+impl std::fmt::Debug for GatewayAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GatewayAccount")
+            .field("id", &self.id)
+            .field("api_key", &"[redacted]")
+            .finish()
+    }
+}
+
+/// Why a login attempt failed. The UI localizes each variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoginError {
+    /// The form was submitted without both fields.
+    EmptyForm,
+    /// The gateway could not be reached.
+    Network,
+    /// The login path itself demanded a key (401): an older gateway build or
+    /// a front proxy that has not whitelisted `POST /v1/login`.
+    Unauthorized,
+    /// The id/password pair was rejected (403).
+    Forbidden,
+    /// The gateway backend is down (503), e.g. the user or key store.
+    Unavailable,
+    /// The issued key could not be persisted.
+    Storage,
+    /// The key was saved but the provider registration failed.
+    Registration,
+    /// An unexpected response shape or status.
+    Invalid,
+}
+
+/// Why a model listing failed. The UI localizes each variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ModelsError {
+    /// The gateway could not be reached.
+    Network,
+    /// The stored key was rejected (401); the user must log in again.
+    Unauthorized,
+    /// An unexpected response shape or status.
+    Invalid,
+}
+
+/// Localized (chinese, english) text for a login failure.
+pub(super) fn login_error_text(error: LoginError) -> (&'static str, &'static str) {
+    match error {
+        LoginError::EmptyForm => ("请输入账号和密码。", "Enter your account and password."),
+        LoginError::Network => (
+            "无法连接登录服务器，请检查网络后重试。",
+            "Cannot reach the login server. Check your network and retry.",
+        ),
+        LoginError::Unauthorized => (
+            "登录端点拒绝了请求（401）：网关可能是旧版本，或前置 WAF 未放行 POST /v1/login。",
+            "The login endpoint demanded a key (401): the gateway may be an older build, or its WAF has not whitelisted POST /v1/login.",
+        ),
+        LoginError::Forbidden => ("账号或密码错误。", "Incorrect account or password."),
+        LoginError::Unavailable => (
+            "网关服务暂时不可用（503），请稍后重试。",
+            "The gateway service is temporarily unavailable (503). Try again later.",
+        ),
+        LoginError::Storage => (
+            "登录成功，但凭据未能保存。请检查系统钥匙串后重试。",
+            "Signed in, but the credential could not be saved. Check the system keychain and retry.",
+        ),
+        LoginError::Registration => (
+            "登录成功，但服务商注册失败，请重试。",
+            "Signed in, but the provider could not be registered. Retry.",
+        ),
+        LoginError::Invalid => (
+            "网关返回了异常响应，请重试。",
+            "The gateway returned an unexpected response. Retry.",
+        ),
+    }
+}
+
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn http_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build()
+}
+
+/// POST the id/password pair to the login endpoint and return the issued key.
+pub(super) async fn login(
+    login_url: &str,
+    id: &str,
+    password: &str,
+) -> Result<GatewayAccount, LoginError> {
+    let response = http_client()
+        .map_err(|_| LoginError::Invalid)?
+        .post(login_url)
+        .json(&serde_json::json!({ "id": id, "password": password }))
+        .send()
+        .await
+        .map_err(|_| LoginError::Network)?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(|_| LoginError::Network)?;
+    parse_login_response(status, body.as_ref())
+}
+
+fn parse_login_response(status: u16, body: &[u8]) -> Result<GatewayAccount, LoginError> {
+    match status {
+        200 => {}
+        401 => return Err(LoginError::Unauthorized),
+        403 => return Err(LoginError::Forbidden),
+        503 => return Err(LoginError::Unavailable),
+        _ => return Err(LoginError::Invalid),
+    }
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| LoginError::Invalid)?;
+    let id = value["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or(LoginError::Invalid)?;
+    let api_key = value["api_key"]
+        .as_str()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or(LoginError::Invalid)?;
+    Ok(GatewayAccount {
+        id: id.to_owned(),
+        api_key: Zeroizing::new(api_key.to_owned()),
+    })
+}
+
+/// GET the OpenAI-compatible model list with the bearer key.
+pub(super) async fn fetch_models(
+    base_url: &str,
+    api_key: &str,
+) -> Result<Vec<String>, ModelsError> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let response = http_client()
+        .map_err(|_| ModelsError::Invalid)?
+        .get(url)
+        .bearer_auth(api_key)
+        .send()
+        .await
+        .map_err(|_| ModelsError::Network)?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(|_| ModelsError::Network)?;
+    parse_models_response(status, body.as_ref())
+}
+
+fn parse_models_response(status: u16, body: &[u8]) -> Result<Vec<String>, ModelsError> {
+    match status {
+        200 => {}
+        401 => return Err(ModelsError::Unauthorized),
+        _ => return Err(ModelsError::Invalid),
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| ModelsError::Invalid)?;
+    let data = value["data"].as_array().ok_or(ModelsError::Invalid)?;
+    let mut ids: Vec<String> = Vec::new();
+    for item in data {
+        let id = item["id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or(ModelsError::Invalid)?;
+        if !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(ids)
+}
+
+/// The gateway provider definition for the node catalog: OpenAI-compatible,
+/// pointed at the configured base URL, carrying the models the gateway just
+/// reported. Capability fields stay absent — the node probe can refine them.
+fn provider_definition(base_url: &str, models: &[String]) -> ProviderDefinition {
+    ProviderDefinition {
+        id: PROVIDER_ID.to_owned(),
+        name: PROVIDER_ID.to_owned(),
+        api: ProviderApi::OpenaiCompletions,
+        base_url: base_url.to_owned(),
+        models: models
+            .iter()
+            .map(|id| ProviderModel {
+                id: id.clone(),
+                name: String::new(),
+                reasoning: None,
+                supported_thinking_levels: None,
+                input: None,
+                context_window: None,
+                max_tokens: None,
+            })
+            .collect(),
+    }
+}
+
+/// Register (or refresh) the gateway provider on the node and make its first
+/// model the session default. Model listing failures downgrade to an empty
+/// definition — the provider still routes traffic — while catalog or write
+/// failures fail the whole step so the login can be retried.
+pub(super) async fn register_provider(
+    node: &Node,
+    account: &GatewayAccount,
+    base_url: &str,
+) -> Result<(), LoginError> {
+    let models = fetch_models(base_url, &account.api_key)
+        .await
+        .unwrap_or_default();
+    let Ok(Ok(catalog)) = node.read_provider_catalog().await else {
+        return Err(LoginError::Registration);
+    };
+    let Ok(write) = node
+        .mutate_provider(ProviderMutation {
+            expected_revision: catalog.revision,
+            action: ProviderAction::UpsertWithKey {
+                definition: provider_definition(base_url, &models),
+                key: account.api_key.to_string(),
+            },
+        })
+        .await
+    else {
+        return Err(LoginError::Registration);
+    };
+    let receipt = write.receipt.ok_or(LoginError::Registration)?;
+    if let Some(first) = models.first() {
+        let default = node
+            .mutate_provider(ProviderMutation {
+                expected_revision: receipt.catalog.revision,
+                action: ProviderAction::SetDefaultModel {
+                    id: PROVIDER_ID.to_owned(),
+                    model: first.clone(),
+                    thinking_level: None,
+                },
+            })
+            .await;
+        let Ok(default) = default else {
+            return Err(LoginError::Registration);
+        };
+        if default.receipt.is_none() {
+            return Err(LoginError::Registration);
+        }
+    }
+    Ok(())
+}
+
+/// Best-effort removal of the gateway provider and its stored key after a
+/// logout. Revision conflicts or a missing entry are ignored: the local
+/// account is already forgotten, and a later login re-registers everything.
+async fn cleanup_provider(node: &Node) {
+    let Ok(Ok(catalog)) = node.read_provider_catalog().await else {
+        return;
+    };
+    if !catalog.providers.iter().any(|p| p.id == PROVIDER_ID) {
+        return;
+    }
+    let _ = node
+        .mutate_provider(ProviderMutation {
+            expected_revision: catalog.revision,
+            action: ProviderAction::ClearCredential {
+                id: PROVIDER_ID.to_owned(),
+                location: CredentialLocation::Stored,
+            },
+        })
+        .await;
+    let Ok(Ok(catalog)) = node.read_provider_catalog().await else {
+        return;
+    };
+    let _ = node
+        .mutate_provider(ProviderMutation {
+            expected_revision: catalog.revision,
+            action: ProviderAction::RemoveConfig {
+                id: PROVIDER_ID.to_owned(),
+            },
+        })
+        .await;
+}
+
+/// Persisted account payload: `{"id": "...", "apiKey": "..."}`.
+fn account_payload(id: &str, api_key: &str) -> String {
+    serde_json::json!({ "id": id, "apiKey": api_key }).to_string()
+}
+
+fn account_from_payload(payload: &str) -> Option<GatewayAccount> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        id: String,
+        api_key: String,
+    }
+    let Entry { id, api_key } = serde_json::from_str(payload).ok()?;
+    let id = id.trim();
+    let api_key = api_key.trim();
+    (!id.is_empty() && !api_key.is_empty()).then_some(GatewayAccount {
+        id: id.to_owned(),
+        api_key: Zeroizing::new(api_key.to_owned()),
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+const SERVICE: &str = "org.wscif.ai.agent.parapi.gateway";
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+const ACCOUNT: &str = "account";
+
+// The test build of `Panel::check` bypasses the credential store, so this
+// read chain is unreachable under `cfg(test)`; the allow keeps the shared
+// lint gate clean without touching production behavior.
+#[cfg_attr(test, allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn keyring_read() -> Option<GatewayAccount> {
+    keyring::Entry::new(SERVICE, ACCOUNT)
+        .ok()?
+        .get_password()
+        .ok()
+        .and_then(|payload| account_from_payload(&payload))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn keyring_write(account: &GatewayAccount) -> Result<(), ()> {
+    keyring::Entry::new(SERVICE, ACCOUNT)
+        .and_then(|entry| entry.set_password(&account_payload(&account.id, &account.api_key)))
+        .map_err(|_| ())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn keyring_forget() -> Result<(), ()> {
+    match keyring::Entry::new(SERVICE, ACCOUNT).and_then(|entry| entry.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(()),
+    }
+}
+
+/// The permission-restricted fallback file next to the other desktop settings.
+fn fallback_path() -> Option<std::path::PathBuf> {
+    work_host::desktop_settings_path().map(|dir| dir.with_file_name("gateway-account.json"))
+}
+
+#[cfg_attr(test, allow(dead_code))]
+fn file_read() -> Option<GatewayAccount> {
+    let payload = std::fs::read_to_string(fallback_path()?).ok()?;
+    account_from_payload(&payload)
+}
+
+fn file_write(account: &GatewayAccount) -> Result<(), ()> {
+    let path = fallback_path().ok_or(())?;
+    let payload = account_payload(&account.id, &account.api_key);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| ())?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    let mut file = options.open(&path).map_err(|_| ())?;
+    file.write_all(payload.as_bytes()).map_err(|_| ())?;
+    file.flush().map_err(|_| ())
+}
+
+fn file_forget() -> Result<(), ()> {
+    let Some(path) = fallback_path() else {
+        return Ok(());
+    };
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(()),
+    }
+}
+
+/// The saved account when one exists: keyring first, restricted file second.
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn saved_account() -> Option<GatewayAccount> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if let Some(account) = keyring_read() {
+        return Some(account);
+    }
+    file_read()
+}
+
+/// Persist the account in the keyring, falling back to the restricted file.
+pub(super) fn save_account(account: &GatewayAccount) -> Result<(), ()> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if keyring_write(account).is_ok() {
+        return Ok(());
+    }
+    file_write(account)
+}
+
+/// Remove every saved copy; a missing entry counts as success.
+pub(super) fn forget_account() -> Result<(), ()> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    let keyring = keyring_forget();
+    let file = file_forget();
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if keyring.is_err() {
+        return Err(());
+    }
+    file
+}
+
+/// The configured login endpoint: settings override, then the bundled default.
+pub(super) fn login_url(preferences: &Preferences) -> Result<String, String> {
+    resolve_url(
+        "PARA_PI_GATEWAY_LOGIN_URL",
+        preferences.gateway.login_url.as_deref(),
+    )
+}
+
+/// The configured OpenAI-compatible API base: settings override, then bundled.
+pub(super) fn base_url(preferences: &Preferences) -> Result<String, String> {
+    resolve_url(
+        "PARA_PI_GATEWAY_BASE_URL",
+        preferences.gateway.base_url.as_deref(),
+    )
+}
+
+fn resolve_url(key: &str, user: Option<&str>) -> Result<String, String> {
+    if let Some(user) = user.map(str::trim).filter(|value| !value.is_empty()) {
+        return work_downloads::parse_url(key, user).map(|url| url.to_string());
+    }
+    work_downloads::bundled_url(key).map(|url| url.to_string())
+}
+
+/// Login-gate state owned by the Shell. The account is checked once at
+/// construction (keyring existence only, no network validation per product
+/// spec); the input entities are created lazily on the first gate render
+/// because `InputState` needs a `Window`.
+#[derive(Default)]
+pub(super) struct Panel {
+    account: Option<GatewayAccount>,
+    submitting: bool,
+    error: Option<LoginError>,
+    id_input: Option<Entity<InputState>>,
+    password_input: Option<Entity<InputState>>,
+}
+
+impl Panel {
+    /// Startup check: a saved account passes the gate without contacting the
+    /// gateway. Unit tests bypass the gate deterministically so UI tests do
+    /// not depend on the machine's credential store.
+    pub(super) fn check() -> Self {
+        #[cfg(test)]
+        let account = Some(GatewayAccount {
+            id: "test".into(),
+            api_key: Zeroizing::new("test-key".into()),
+        });
+        #[cfg(not(test))]
+        let account = saved_account();
+        Self {
+            account,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn passed(&self) -> bool {
+        self.account.is_some()
+    }
+}
+
+/// True when the session's observed runtime provider is the gateway. The
+/// 401 re-authentication hook uses this to route credential errors through
+/// the login gate instead of the generic credential editor.
+pub(super) fn observed_provider_is_gateway(runtime: Option<&work_client::RuntimeState>) -> bool {
+    runtime.and_then(|runtime| runtime.provider.as_deref()) == Some(PROVIDER_ID)
+}
+
+impl Shell {
+    /// True while the login gate must cover the workbench: no account yet,
+    /// runtime setup finished, and a node connected to register against.
+    pub(super) fn gateway_gate_active(&self) -> bool {
+        !self.gateway.passed() && self.startup.is_none() && self.node.is_some()
+    }
+
+    /// True when the current session runs against the gateway provider.
+    pub(super) fn session_uses_gateway_provider(&self) -> bool {
+        observed_provider_is_gateway(self.composer.config.observed.as_ref().map(|o| &o.runtime))
+    }
+
+    /// The fullscreen gate overlay. Rendered as the last workbench child so
+    /// it covers every panel; `occlude` blocks pointer events underneath.
+    pub(super) fn gateway_gate(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let palette = self.palette;
+        if self.gateway.id_input.is_none() {
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(self.tr("账号", "Account")));
+            input.update(cx, |input, cx| input.focus(window, cx));
+            cx.subscribe_in(&input, window, |shell, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                    shell.gateway_login(cx);
+                }
+            })
+            .detach();
+            self.gateway.id_input = Some(input);
+        }
+        if self.gateway.password_input.is_none() {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder(self.tr("密码", "Password"))
+            });
+            cx.subscribe_in(&input, window, |shell, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                    shell.gateway_login(cx);
+                }
+            })
+            .detach();
+            self.gateway.password_input = Some(input);
+        }
+        let submitting = self.gateway.submitting;
+        let field = |label: &str, input: &Option<Entity<InputState>>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(self.text(label.to_owned(), 12.0, palette.muted))
+                .child(input.as_ref().map_or_else(
+                    || self.text("—", 13.0, palette.muted).into_any_element(),
+                    |input| Input::new(input).disabled(submitting).into_any_element(),
+                ))
+        };
+        div()
+            .id("gateway-gate")
+            .debug_selector(|| "gateway-gate".to_owned())
+            .absolute()
+            .inset_0()
+            .bg(palette.bg)
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .w(px(320.0))
+                    .child(
+                        self.text(crate::PRODUCT_NAME.to_owned(), 22.0, palette.text)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        self.text(
+                            self.tr(
+                                "登录网关账号以开始使用",
+                                "Sign in with your gateway account",
+                            )
+                            .to_owned(),
+                            13.0,
+                            palette.muted,
+                        ),
+                    )
+                    .child(field(self.tr("账号", "Account"), &self.gateway.id_input))
+                    .child(field(
+                        self.tr("密码", "Password"),
+                        &self.gateway.password_input,
+                    ))
+                    .when_some(self.gateway.error, |card, error| {
+                        let (chinese, english) = login_error_text(error);
+                        card.child(self.text(
+                            self.tr(chinese, english).to_owned(),
+                            12.0,
+                            palette.danger,
+                        ))
+                    })
+                    .child(
+                        self.button("gateway-login", self.tr("登录", "Sign in"))
+                            .when(submitting, |button| button.opacity(0.55).cursor_default())
+                            .when(!submitting, |button| {
+                                button.on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.gateway_login(cx);
+                                }))
+                            }),
+                    )
+                    .child(self.button("gateway-quit", self.tr("退出", "Quit")).when(
+                        !submitting,
+                        |button| {
+                            button.on_click(cx.listener(|_shell, _, _, cx| {
+                                super::exit_guard::quit(cx);
+                            }))
+                        },
+                    )),
+            )
+    }
+
+    /// Submit the gate form: login, persist the key, register the provider,
+    /// then lift the gate. Every failure keeps the gate up so the user can
+    /// retry; all steps are idempotent (the gateway re-issues the same key).
+    pub(super) fn gateway_login(&mut self, cx: &mut Context<Self>) {
+        if self.gateway.submitting {
+            return;
+        }
+        let read = |input: &Option<Entity<InputState>>| {
+            input
+                .as_ref()
+                .map(|input| input.read(cx).value().to_string())
+                .unwrap_or_default()
+        };
+        let id = read(&self.gateway.id_input).trim().to_owned();
+        let password = read(&self.gateway.password_input);
+        if id.is_empty() || password.is_empty() {
+            self.gateway.error = Some(LoginError::EmptyForm);
+            cx.notify();
+            return;
+        }
+        let (Ok(login_target), Ok(base_target)) =
+            (login_url(&self.preferences), base_url(&self.preferences))
+        else {
+            self.gateway.error = Some(LoginError::Invalid);
+            cx.notify();
+            return;
+        };
+        let node = self.node.clone();
+        self.gateway.submitting = true;
+        self.gateway.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = async {
+                let account = login(&login_target, &id, &password).await?;
+                save_account(&account).map_err(|_| LoginError::Storage)?;
+                if let Some(node) = node.as_ref() {
+                    register_provider(node, &account, &base_target).await?;
+                }
+                Ok::<GatewayAccount, LoginError>(account)
+            }
+            .await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.gateway.submitting = false;
+                match result {
+                    Ok(account) => {
+                        shell.gateway.error = None;
+                        shell.gateway.account = Some(account);
+                    }
+                    Err(error) => shell.gateway.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Forget the local account, clear the registered provider, and bring the
+    /// gate back. Keyring removal failure keeps the session logged in.
+    pub(super) fn gateway_logout(&mut self, cx: &mut Context<Self>) {
+        if let Err(()) = forget_account() {
+            self.show_workbench_notice(
+                self.tr(
+                    "无法清除已保存的登录凭据。",
+                    "Could not clear the saved credential.",
+                )
+                .to_owned(),
+                std::time::Duration::from_secs(6),
+                cx,
+            );
+            return;
+        }
+        if let Some(node) = self.node.clone() {
+            cx.spawn(async move |_this, _cx| {
+                cleanup_provider(&node).await;
+            })
+            .detach();
+        }
+        self.gateway.account = None;
+        self.gateway.error = None;
+        self.gateway.submitting = false;
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_status_codes_map_to_variants() {
+        let ok = br#"{"id":"alice","api_key":"sk-abc"}"#;
+        assert_eq!(parse_login_response(200, ok).unwrap().id, "alice");
+        assert_eq!(parse_login_response(401, ok), Err(LoginError::Unauthorized));
+        assert_eq!(parse_login_response(403, ok), Err(LoginError::Forbidden));
+        assert_eq!(parse_login_response(503, ok), Err(LoginError::Unavailable));
+        assert_eq!(parse_login_response(404, ok), Err(LoginError::Invalid));
+        assert_eq!(parse_login_response(500, ok), Err(LoginError::Invalid));
+    }
+
+    #[test]
+    fn login_bodies_must_carry_both_fields() {
+        assert!(matches!(
+            parse_login_response(200, br#"{"id":"a"}"#),
+            Err(LoginError::Invalid)
+        ));
+        assert!(matches!(
+            parse_login_response(200, br#"{"id":"a","api_key":" "}"#),
+            Err(LoginError::Invalid)
+        ));
+        assert!(matches!(
+            parse_login_response(200, b"not json"),
+            Err(LoginError::Invalid)
+        ));
+        let account = parse_login_response(200, br#"{"id":" a ","api_key":" sk-1 "}"#).unwrap();
+        assert_eq!(account.id, "a");
+        assert_eq!(&*account.api_key, "sk-1");
+    }
+
+    #[test]
+    fn model_lists_keep_order_and_drop_duplicates() {
+        let body = br#"{"object":"list","data":[{"id":"fast"},{"id":"gpt-x"},{"id":"fast"}]}"#;
+        assert_eq!(
+            parse_models_response(200, body).unwrap(),
+            ["fast", "gpt-x"].map(String::from)
+        );
+        assert_eq!(parse_models_response(200, b"{}"), Err(ModelsError::Invalid));
+        assert_eq!(
+            parse_models_response(200, br#"{"data":[{"nope":1}]}"#),
+            Err(ModelsError::Invalid)
+        );
+        assert_eq!(
+            parse_models_response(401, body),
+            Err(ModelsError::Unauthorized)
+        );
+        assert_eq!(parse_models_response(429, body), Err(ModelsError::Invalid));
+    }
+
+    #[test]
+    fn payloads_round_trip_and_reject_incomplete_accounts() {
+        let account = GatewayAccount {
+            id: "alice".into(),
+            api_key: Zeroizing::new("sk-1".into()),
+        };
+        let payload = account_payload(&account.id, &account.api_key);
+        assert_eq!(account_from_payload(&payload), Some(account));
+        assert_eq!(account_from_payload(r#"{"id":"","apiKey":"k"}"#), None);
+        assert_eq!(account_from_payload(r#"{"id":"a"}"#), None);
+        assert_eq!(account_from_payload("garbage"), None);
+    }
+
+    #[test]
+    fn overrides_take_precedence_over_bundled_urls() {
+        let overridden = resolve_url(
+            "PARA_PI_GATEWAY_LOGIN_URL",
+            Some("https://gw.test/v1/login"),
+        )
+        .unwrap();
+        assert_eq!(overridden, "https://gw.test/v1/login");
+        assert!(resolve_url("PARA_PI_GATEWAY_LOGIN_URL", Some("not a url")).is_err());
+        let bundled = resolve_url("PARA_PI_GATEWAY_LOGIN_URL", None).unwrap();
+        assert!(bundled.starts_with("https://"), "{bundled}");
+        assert!(resolve_url("PARA_PI_GATEWAY_BASE_URL", Some("  ")).is_ok());
+    }
+
+    #[test]
+    fn provider_definition_carries_models_and_wire_identity() {
+        let definition = provider_definition("https://gw.test/v1", &["fast".to_owned()]);
+        assert_eq!(definition.id, PROVIDER_ID);
+        assert_eq!(definition.name, PROVIDER_ID);
+        assert_eq!(definition.api, ProviderApi::OpenaiCompletions);
+        assert_eq!(definition.base_url, "https://gw.test/v1");
+        assert_eq!(definition.models.len(), 1);
+        assert_eq!(definition.models[0].id, "fast");
+        assert!(definition.models[0].reasoning.is_none());
+    }
+
+    #[test]
+    fn gateway_provider_detection_follows_the_observed_runtime() {
+        use work_client::RuntimeState;
+        let gateway = RuntimeState {
+            provider: Some(PROVIDER_ID.to_owned()),
+            ..Default::default()
+        };
+        assert!(observed_provider_is_gateway(Some(&gateway)));
+        let other = RuntimeState {
+            provider: Some("openai".to_owned()),
+            ..Default::default()
+        };
+        assert!(!observed_provider_is_gateway(Some(&other)));
+        assert!(!observed_provider_is_gateway(None));
+    }
+
+    #[test]
+    fn every_login_error_has_translation_text() {
+        for error in [
+            LoginError::EmptyForm,
+            LoginError::Network,
+            LoginError::Unauthorized,
+            LoginError::Forbidden,
+            LoginError::Unavailable,
+            LoginError::Storage,
+            LoginError::Registration,
+            LoginError::Invalid,
+        ] {
+            let (chinese, english) = login_error_text(error);
+            assert!(!chinese.is_empty() && !english.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_models_sends_the_bearer_key_and_parses_ids() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut byte = [0u8; 1];
+            loop {
+                let read = stream.read(&mut byte).await.unwrap();
+                assert_eq!(read, 1);
+                buffer.push(byte[0]);
+                if buffer.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let headers = String::from_utf8_lossy(&buffer).to_string();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"data\":[{\"id\":\"m1\"},{\"id\":\"m2\"}]}",
+                )
+                .await
+                .unwrap();
+            let _ = stream.shutdown().await;
+            headers
+        });
+        let models = fetch_models(&format!("http://{}/v1", address), "sk-test")
+            .await
+            .unwrap();
+        assert_eq!(models, ["m1", "m2"].map(String::from));
+        let headers = endpoint.await.unwrap();
+        assert!(headers.starts_with("GET /v1/models"), "{headers}");
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-test")
+        );
+    }
+
+    #[cfg(all(test, feature = "ui-tests"))]
+    #[gpui::test]
+    fn gate_covers_the_workbench_until_login(cx: &mut gpui::TestAppContext) {
+        use crate::{Workbench, data::Snapshot};
+        use gpui::{AppContext as _, px, size};
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        // Force the gate scenario: a node is connected and no account saved.
+        let shell = cx.update(|window, cx| {
+            Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active()
+        });
+        shell.update(cx, |shell, cx| {
+            shell.node = Some(Node::column_test_node());
+            shell.gateway.account = None;
+            cx.notify();
+        });
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| shell.read(cx).gateway_gate_active()));
+        // The gate covers the window and renders its login form.
+        assert!(cx.debug_bounds("gateway-gate").is_some());
+        // A completed login lifts the gate.
+        shell.update(cx, |shell, cx| {
+            shell.gateway.account = Some(GatewayAccount {
+                id: "alice".into(),
+                api_key: Zeroizing::new("sk-1".into()),
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| shell.read(cx).gateway_gate_active()));
+    }
+
+    #[tokio::test]
+    async fn login_posts_the_id_password_pair_and_parses_the_key() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut byte = [0u8; 1];
+            loop {
+                let read = stream.read(&mut byte).await.unwrap();
+                assert_eq!(read, 1);
+                buffer.push(byte[0]);
+                if buffer.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let headers = String::from_utf8_lossy(&buffer).to_string();
+            let length: usize = headers
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .starts_with("content-length:")
+                        .then(|| line.split(':').nth(1).unwrap().trim().parse().unwrap())
+                })
+                .unwrap_or(0);
+            let mut body = vec![0u8; length];
+            stream.read_exact(&mut body).await.unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"id\":\"alice\",\"api_key\":\"sk-issued\"}",
+                )
+                .await
+                .unwrap();
+            let _ = stream.shutdown().await;
+            (headers, String::from_utf8_lossy(&body).to_string())
+        });
+        let account = login(&format!("http://{}/v1/login", address), "alice", "secret")
+            .await
+            .unwrap();
+        assert_eq!(account.id, "alice");
+        assert_eq!(&*account.api_key, "sk-issued");
+        let (headers, body) = endpoint.await.unwrap();
+        assert!(headers.starts_with("POST /v1/login"), "{headers}");
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("content-type: application/json")
+        );
+        assert_eq!(body, r#"{"id":"alice","password":"secret"}"#);
+    }
+}

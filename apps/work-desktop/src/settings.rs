@@ -172,6 +172,13 @@ pub(super) struct GitPanelPreferences {
     pub(super) commit_model: Option<(String, String)>,
 }
 
+/// Optional overrides for the bundled llm-gateway endpoints. Empty values
+/// keep the defaults from `config/downloads.json`.
+pub(super) struct GatewayPreferences {
+    pub(super) login_url: Option<String>,
+    pub(super) base_url: Option<String>,
+}
+
 pub(super) struct Preferences {
     pub(super) locale: Locale,
     pub(super) agent_backend: String,
@@ -199,6 +206,7 @@ pub(super) struct Preferences {
     pub(super) close_to_tray: bool,
     pub(super) follow_source_in_tree: bool,
     pub(super) git_panel: GitPanelPreferences,
+    pub(super) gateway: GatewayPreferences,
     automatic_updates: bool,
     show_update_notices: bool,
     update_network: NetworkSettings,
@@ -243,6 +251,10 @@ impl Default for Preferences {
                 show_directory: true,
                 commit_instructions: String::new(),
                 commit_model: None,
+            },
+            gateway: GatewayPreferences {
+                login_url: None,
+                base_url: None,
             },
             automatic_updates: true,
             show_update_notices: true,
@@ -329,6 +341,18 @@ impl Preferences {
                 commit_model: file::read_commit_model(value["gitPanel"].get("commitModel"))
                     .unwrap_or_default(),
             },
+            gateway: GatewayPreferences {
+                login_url: value["gateway"]["loginUrl"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_owned),
+                base_url: value["gateway"]["baseUrl"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_owned),
+            },
             open_sessions_in_new_tabs: value["openSessionsInNewTabs"].as_bool().unwrap_or_default(),
             scratch_project_directory: value["scratchProjectDirectory"].as_str().map(str::to_owned),
             close_to_tray: value["closeToTray"]
@@ -391,6 +415,10 @@ impl Preferences {
                 "showDirectory": self.git_panel.show_directory,
                 "commitInstructions": self.git_panel.commit_instructions,
                 "commitModel": self.git_panel.commit_model.as_ref().map(|(provider, id)| json!({"provider": provider, "id": id})),
+            },
+            "gateway": {
+                "loginUrl": self.gateway.login_url,
+                "baseUrl": self.gateway.base_url,
             },
             "automaticUpdates": self.automatic_updates,
             "showUpdateNotices": self.show_update_notices,

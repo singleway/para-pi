@@ -294,6 +294,12 @@ impl Shell {
     ) {
         let Some(index) = self.session else { return };
         match action {
+            Recovery::Credentials if self.session_uses_gateway_provider() => {
+                // The gateway key is machine-managed: a rejected key means
+                // re-authenticate through the login gate, which forgets the
+                // stale key and re-registers the provider on success.
+                self.gateway_logout(cx);
+            }
             Recovery::Credentials => self.recover_provider_credentials(window, cx),
             Recovery::Model if self.can_choose_config(ConfigField::Model) => {
                 self.composer.config.close_menu();

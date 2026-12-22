@@ -296,6 +296,26 @@ pub(super) fn validate(value: &Value) -> io::Result<()> {
             }
         }
     }
+    if let Some(gateway) = object.get("gateway") {
+        if !gateway.is_object() {
+            return Err(invalid("gateway 必须是 JSON 对象。"));
+        }
+        for (key, config_key) in [
+            ("loginUrl", "PARA_PI_GATEWAY_LOGIN_URL"),
+            ("baseUrl", "PARA_PI_GATEWAY_BASE_URL"),
+        ] {
+            let valid = gateway.get(key).is_none_or(|value| {
+                value.is_null()
+                    || value.as_str().is_some_and(|text| {
+                        let text = text.trim();
+                        text.is_empty() || work_downloads::parse_url(config_key, text).is_ok()
+                    })
+            });
+            if !valid {
+                return Err(invalid(format!("gateway.{key} 必须是 URL 字符串或 null。")));
+            }
+        }
+    }
     if let Some(navigation) = value.get("navigation") {
         if !navigation.is_object() {
             return Err(invalid("navigation 必须是 JSON 对象。"));
@@ -991,6 +1011,58 @@ mod tests {
             assert_eq!(saved.close_to_tray, enabled);
             assert!(!saved.show_context);
         }
+    }
+
+    #[test]
+    fn gateway_urls_validate_and_round_trip() {
+        // A gateway section accepts URL strings, nulls, or nothing at all.
+        assert!(parse(Some(
+            br#"{"gateway":{"loginUrl":"https://gw.test/v1/login","baseUrl":"https://gw.test/v1"}}"#
+        ))
+        .is_ok());
+        assert!(parse(Some(br#"{"gateway":{"loginUrl":null,"baseUrl":null}}"#)).is_ok());
+        assert!(parse(Some(br#"{"gateway":{}}"#)).is_ok());
+        // Anything else is rejected with a field-level message.
+        assert!(parse(Some(br#"{"gateway":42}"#)).is_err());
+        assert!(parse(Some(br#"{"gateway":{"loginUrl":"not a url"}}"#)).is_err());
+        assert!(parse(Some(br#"{"gateway":{"baseUrl":42}}"#)).is_err());
+        // Reads keep only non-blank overrides; blank falls back to defaults.
+        let value = parse(Some(
+            br#"{"gateway":{"loginUrl":"https://gw.test/v1/login"}}"#,
+        ))
+        .unwrap();
+        let prefs = Preferences::from_value(&value);
+        assert_eq!(
+            prefs.gateway.login_url.as_deref(),
+            Some("https://gw.test/v1/login")
+        );
+        assert_eq!(prefs.gateway.base_url, None);
+        let blank = parse(Some(br#"{"gateway":{"baseUrl":"   "}}"#)).unwrap();
+        assert_eq!(Preferences::from_value(&blank).gateway.base_url, None);
+        // Writes emit the section, with nulls for absent overrides.
+        let mut prefs = Preferences::default();
+        prefs.gateway.login_url = Some("https://gw.test/v1/login".into());
+        assert_eq!(
+            prefs.value()["gateway"]["loginUrl"],
+            "https://gw.test/v1/login"
+        );
+        assert!(prefs.value()["gateway"]["baseUrl"].is_null());
+        // The saved file survives a load cycle with the override intact.
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        fs::write(&path, br#"{"gateway":{"baseUrl":"https://gw.test/v1"}}"#).unwrap();
+        let (mut file, mut preferences) = SettingsFile::load(Some(path.clone()));
+        preferences.gateway.login_url = Some("https://gw.test/v1/login".into());
+        file.save(&mut preferences).unwrap();
+        let (_, saved) = SettingsFile::load(Some(path.clone()));
+        assert_eq!(
+            saved.gateway.base_url.as_deref(),
+            Some("https://gw.test/v1")
+        );
+        assert_eq!(
+            saved.gateway.login_url.as_deref(),
+            Some("https://gw.test/v1/login")
+        );
     }
 
     #[test]
