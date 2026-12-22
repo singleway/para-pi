@@ -63,33 +63,33 @@ use crate::{
 const ABOUT_LINKS: [(&str, &str, &str, &str); 5] = [
     (
         "work-repo",
-        "WorkrPi 仓库",
-        "WorkrPi Repository",
-        "RPI_WORK_PROJECT_PAGE_URL",
+        "ParaPi 仓库",
+        "ParaPi Repository",
+        "PARA_PI_PROJECT_PAGE_URL",
     ),
     (
         "host-repo",
         "RPI 宿主",
         "RPI Host",
-        "RPI_WORK_HOST_PAGE_URL",
+        "PARA_PI_HOST_PAGE_URL",
     ),
     (
         "extensions-repo",
         "RPI 扩展",
         "RPI Extensions",
-        "RPI_WORK_EXTENSIONS_PAGE_URL",
+        "PARA_PI_EXTENSIONS_PAGE_URL",
     ),
     (
         "release-page",
         "发布页",
         "Releases",
-        "RPI_WORK_RELEASE_PAGE_URL",
+        "PARA_PI_RELEASE_PAGE_URL",
     ),
     (
         "open-donation-page",
         "捐赠",
         "Donate",
-        "RPI_WORK_DONATION_URL",
+        "PARA_PI_DONATION_URL",
     ),
 ];
 
@@ -631,7 +631,7 @@ impl Section {
                     id: "settings-about",
                     glyph: "info",
                     labels: ("关于", "About"),
-                    terms: "WorkrPi 仓库 捐赠 赞助 支持项目 repositories donate donation sponsor rpi 宿主 路径 可执行文件 host runtime executable path",
+                    terms: "ParaPi 仓库 捐赠 赞助 支持项目 repositories donate donation sponsor rpi 宿主 路径 可执行文件 host runtime executable path",
                 },
             ],
         ),
@@ -905,7 +905,7 @@ settings_fields! {
     QuickPhoneLogin {
         section: Collaboration,
         labels: ("显示本机二维码", "Show QR Code"),
-        description: ("用手机 WorkrPi 扫码登录本机。", "Scan with WorkrPi on your phone to sign in."),
+        description: ("用手机 ParaPi 扫码登录本机。", "Scan with ParaPi on your phone to sign in."),
         terms: "手机扫码登录 扫码授权 二维码 手机连接 phone show login qr code",
         control: "show-local-qr",
     },
@@ -913,8 +913,8 @@ settings_fields! {
         section: Collaboration,
         labels: ("允许在局域网被发现", "Allow Discovery on Local Network"),
         description: (
-            "开启「允许 WorkrPi 连接」后，同一局域网中的设备才能发现本机。",
-            "Devices on the local network can discover this computer when WorkrPi connections are allowed.",
+            "开启「允许 ParaPi 连接」后，同一局域网中的设备才能发现本机。",
+            "Devices on the local network can discover this computer when ParaPi connections are allowed.",
         ),
         terms: "发现附近节点 附近节点 局域网发现 nearby discovery",
         control: "node.discovery.write",
@@ -1081,8 +1081,8 @@ settings_fields! {
         section: Notifications,
         labels: ("显示更新提示", "Show update notices"),
         description: (
-            "有应用或 rpi 宿主更新时，在侧栏的 WorkrPi 名称旁显示提示。",
-            "Show an arrow beside WorkrPi in the sidebar when the app or rpi host has an update.",
+            "有应用或 rpi 宿主更新时，在侧栏的 ParaPi 名称旁显示提示。",
+            "Show an arrow beside ParaPi in the sidebar when the app or rpi host has an update.",
         ),
         terms: "更新提醒 桌面更新通知 update alert notification",
         control: "settings-show-update-notices",
@@ -1416,7 +1416,7 @@ impl Panel {
     }
 }
 
-const SETTINGS_CONTEXT: &str = "WorkrPiSettings";
+const SETTINGS_CONTEXT: &str = "ParaPiSettings";
 gpui::actions!(workbench, [NextSettingsControl, PreviousSettingsControl]);
 
 impl Shell {
@@ -3695,8 +3695,8 @@ impl Shell {
         let (message, feedback) = match &update.status {
             _ if translocated => (
                 self.tr(
-                    "请退出 WorkrPi，将 WorkrPi.app 移到「应用程序」，再从那里打开并更新。",
-                    "Quit WorkrPi, move WorkrPi.app to Applications, then reopen it there to update.",
+                    "请退出 ParaPi，将 ParaPi.app 移到「应用程序」，再从那里打开并更新。",
+                    "Quit ParaPi, move ParaPi.app to Applications, then reopen it there to update.",
                 ).into(),
                 None,
             ),
@@ -3781,7 +3781,7 @@ impl Shell {
                             self.tr("打开下载页", "Open Downloads"),
                             false,
                         )
-                        .on_click(self.configured_link_action("RPI_WORK_RELEASE_PAGE_URL")),
+                        .on_click(self.configured_link_action("PARA_PI_RELEASE_PAGE_URL")),
                     )
                 })
                 .when(update.enabled, |actions| {
@@ -4781,8 +4781,8 @@ impl Shell {
                 Delivery::Authorized => self.tr("已获得通知权限", "Notifications allowed"),
                 #[cfg(target_os = "macos")]
                 Delivery::Denied => self.tr(
-                    "请在系统设置的「通知」中允许 WorkrPi 发送通知",
-                    "Allow WorkrPi notifications in System Settings",
+                    "请在系统设置的「通知」中允许 ParaPi 发送通知",
+                    "Allow ParaPi notifications in System Settings",
                 ),
             });
         vec![

@@ -96,7 +96,7 @@ pub(super) fn root_endpoint(value: &str) -> Option<Url> {
 
 fn auth_cookie_name(name: &str) -> bool {
     // The shared desktop/standalone HTTP server namespaces auth by node identity.
-    name.strip_prefix("rpi_work_desktop_")
+    name.strip_prefix("para_pi_desktop_")
         .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
@@ -213,8 +213,8 @@ mod tests {
         time::Duration,
     };
 
-    const COOKIE: &str = "rpi_work_desktop_0123456789abcdef";
-    const SECOND: &str = "rpi_work_desktop_fedcba9876543210";
+    const COOKIE: &str = "para_pi_desktop_0123456789abcdef";
+    const SECOND: &str = "para_pi_desktop_fedcba9876543210";
 
     #[test]
     fn pinned_session_cannot_be_exported_without_its_certificate_pin() {

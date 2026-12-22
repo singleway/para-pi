@@ -107,7 +107,7 @@ async fn login() -> impl IntoResponse {
     (
         [(
             "set-cookie",
-            "rpi-work-peer=isolated; HttpOnly; Path=/; SameSite=Strict",
+            "para-pi-peer=isolated; HttpOnly; Path=/; SameSite=Strict",
         )],
         Json(json!({"authenticated":true})),
     )

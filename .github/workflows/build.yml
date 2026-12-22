@@ -66,8 +66,8 @@ jobs:
         working-directory: apps/work-desktop
     env:
       GPUI_TARGET: ${{ matrix.target }}
-      GPUI_PACKAGE: WorkrPi-${{ matrix.package }}
-      CLI_PACKAGE: rpi-work-cli-${{ matrix.package }}
+      GPUI_PACKAGE: ParaPi-${{ matrix.package }}
+      CLI_PACKAGE: pi-para-cli-${{ matrix.package }}
       GPUI_MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@v6
@@ -112,17 +112,17 @@ jobs:
       - name: Build GPUI release from source
         shell: bash
         env:
-          RPI_WORK_GPUI_DISTRIBUTION: '1'
-          RPI_WORK_UPDATE_METADATA_URL: ${{ vars.RPI_WORK_UPDATE_METADATA_URL }}
-          RPI_WORK_UPDATE_RELEASES_URL: ${{ vars.RPI_WORK_UPDATE_RELEASES_URL }}
-          RPI_WORK_RELAY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.RPI_WORK_RELAY_PASSWORD || '' }}
-          RPI_WORK_RELAY_SHA256: ${{ vars.RPI_WORK_RELAY_SHA256 }}
+          PARA_PI_GPUI_DISTRIBUTION: '1'
+          PARA_PI_UPDATE_METADATA_URL: ${{ vars.PARA_PI_UPDATE_METADATA_URL }}
+          PARA_PI_UPDATE_RELEASES_URL: ${{ vars.PARA_PI_UPDATE_RELEASES_URL }}
+          PARA_PI_RELAY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.PARA_PI_RELAY_PASSWORD || '' }}
+          PARA_PI_RELAY_SHA256: ${{ vars.PARA_PI_RELAY_SHA256 }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" && ( "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ) ]]; then
             python ../../scripts/ci/relay-access.py
           fi
           cargo build --locked --release --target ${{ matrix.target }}
-          if [[ -n "$RPI_WORK_RELAY_PASSWORD" ]]; then
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" ]]; then
             binary="target/$GPUI_TARGET/release/work-desktop"
             if [[ "$RUNNER_OS" == Windows ]]; then binary+=".exe"; fi
             python ../../scripts/ci/relay-access.py --verify "$binary"
@@ -135,7 +135,7 @@ jobs:
           dist=target/ci-dist
           archive="$GPUI_PACKAGE.zip"
           package_dir=$(mktemp -d "$RUNNER_TEMP/work-desktop-package.XXXXXXXX")
-          app="$package_dir/WorkrPi.app"
+          app="$package_dir/ParaPi.app"
           bash ./apps/work-desktop/bundle-macos.sh "apps/work-desktop/target/$GPUI_TARGET/release/work-desktop" "$app"
           mkdir -p "$dist"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$dist/$archive"
@@ -143,10 +143,10 @@ jobs:
           extracted=$(mktemp -d "$RUNNER_TEMP/work-desktop-verify.XXXXXXXX")
           unzip -tq "$archive"
           ditto -x -k "$archive" "$extracted"
-          app="$extracted/WorkrPi.app"
+          app="$extracted/ParaPi.app"
           codesign --verify --strict "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/WorkrPi")" = "$GPUI_MACHINE"
-          test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" = 'WorkrPi'
+          test "$(lipo -archs "$app/Contents/MacOS/ParaPi")" = "$GPUI_MACHINE"
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" = 'ParaPi'
           cmp "$GITHUB_WORKSPACE/assets/branding/rpi.icns" "$app/Contents/Resources/rpi.icns"
           shasum -a 256 "$archive" > "$archive.sha256"
           shasum -a 256 -c "$archive.sha256"
@@ -160,12 +160,12 @@ jobs:
           archive="$GPUI_PACKAGE.tar.gz"
           mkdir -p "$dist"
           package_dir=$(mktemp -d "$RUNNER_TEMP/work-desktop-package.XXXXXXXX")
-          install -m 0755 "apps/work-desktop/target/$GPUI_TARGET/release/work-desktop" "$package_dir/WorkrPi"
-          tar -czf "$dist/$archive" -C "$package_dir" WorkrPi
+          install -m 0755 "apps/work-desktop/target/$GPUI_TARGET/release/work-desktop" "$package_dir/ParaPi"
+          tar -czf "$dist/$archive" -C "$package_dir" ParaPi
           extracted=$(mktemp -d "$RUNNER_TEMP/work-desktop-verify.XXXXXXXX")
           tar -xzf "$dist/$archive" -C "$extracted"
-          test -x "$extracted/WorkrPi"
-          machine=$(readelf -h "$extracted/WorkrPi" | awk -F ': *' '$1 ~ /Machine$/ { print $2 }')
+          test -x "$extracted/ParaPi"
+          machine=$(readelf -h "$extracted/ParaPi" | awk -F ': *' '$1 ~ /Machine$/ { print $2 }')
           test "$machine" = "$GPUI_MACHINE"
           cd "$dist"
           sha256sum "$archive" > "$archive.sha256"
@@ -180,12 +180,12 @@ jobs:
           $binary = "apps/work-desktop/target/$env:GPUI_TARGET/release/work-desktop.exe"
           $packageDir = Join-Path $env:RUNNER_TEMP "work-desktop-package-$env:GPUI_TARGET"
           New-Item -ItemType Directory -Path $dist, $packageDir -Force | Out-Null
-          $exe = Join-Path $packageDir 'WorkrPi.exe'
+          $exe = Join-Path $packageDir 'ParaPi.exe'
           Copy-Item -LiteralPath $binary -Destination $exe
           Compress-Archive -LiteralPath $exe -DestinationPath "$dist/$archive"
           $extracted = Join-Path $env:RUNNER_TEMP 'work-desktop-verify'
           Expand-Archive -LiteralPath "$dist/$archive" -DestinationPath $extracted
-          $exe = Join-Path $extracted 'WorkrPi.exe'
+          $exe = Join-Path $extracted 'ParaPi.exe'
           $bytes = Get-Content -LiteralPath $exe -AsByteStream -Raw
           $header = [BitConverter]::ToInt32($bytes, 60)
           $signature = [BitConverter]::ToUInt32($bytes, $header)
@@ -199,8 +199,8 @@ jobs:
             throw ('Expected IMAGE_SUBSYSTEM_WINDOWS_GUI (2), found {0}' -f $subsystem)
           }
           $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-          if ($info.ProductName -cne 'WorkrPi' -or $info.FileDescription -cne 'WorkrPi' -or $info.OriginalFilename -cne 'WorkrPi.exe') {
-            throw 'Expected WorkrPi product information in the Windows executable'
+          if ($info.ProductName -cne 'ParaPi' -or $info.FileDescription -cne 'ParaPi' -or $info.OriginalFilename -cne 'ParaPi.exe') {
+            throw 'Expected ParaPi product information in the Windows executable'
           }
           Add-Type @'
           using System;
@@ -215,23 +215,23 @@ jobs:
           }
           $hash = (Get-FileHash -LiteralPath "$dist/$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $archive`n" | Set-Content -LiteralPath "$dist/$archive.sha256" -Encoding ascii -NoNewline
-      - name: Build the rpi-work CLI
+      - name: Build the para-pi CLI
         shell: bash
         working-directory: ${{ github.workspace }}
         env:
-          RPI_WORK_RELAY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.RPI_WORK_RELAY_PASSWORD || '' }}
-          RPI_WORK_RELAY_SHA256: ${{ vars.RPI_WORK_RELAY_SHA256 }}
+          PARA_PI_RELAY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.PARA_PI_RELAY_PASSWORD || '' }}
+          PARA_PI_RELAY_SHA256: ${{ vars.PARA_PI_RELAY_SHA256 }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" && ( "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ) ]]; then
             python scripts/ci/relay-access.py
           fi
-          cargo build --locked --release -p work-cli --bin rpi-work --target "$GPUI_TARGET"
-          if [[ -n "$RPI_WORK_RELAY_PASSWORD" ]]; then
-            binary="target/$GPUI_TARGET/release/rpi-work"
+          cargo build --locked --release -p work-cli --bin para-pi --target "$GPUI_TARGET"
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" ]]; then
+            binary="target/$GPUI_TARGET/release/para-pi"
             if [[ "$RUNNER_OS" == Windows ]]; then binary+=".exe"; fi
             python scripts/ci/relay-access.py --verify "$binary"
           fi
-      - name: Package the rpi-work CLI
+      - name: Package the para-pi CLI
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -292,15 +292,15 @@ jobs:
       - name: Configure Maven Central mirror for Android CI
         run: |
           init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
-          install -Dm644 scripts/ci/android-repositories.gradle "$init_dir/workrpi.gradle"
+          install -Dm644 scripts/ci/android-repositories.gradle "$init_dir/parapi.gradle"
       - name: Build the ARM64 APK
         working-directory: apps/work-mobile
         shell: bash
         env:
-          RPI_WORK_UPDATE_METADATA_URL: ${{ vars.RPI_WORK_UPDATE_METADATA_URL }}
-          RPI_WORK_UPDATE_RELEASES_URL: ${{ vars.RPI_WORK_UPDATE_RELEASES_URL }}
-          RPI_WORK_RELAY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.RPI_WORK_RELAY_PASSWORD || '' }}
-          RPI_WORK_RELAY_SHA256: ${{ vars.RPI_WORK_RELAY_SHA256 }}
+          PARA_PI_UPDATE_METADATA_URL: ${{ vars.PARA_PI_UPDATE_METADATA_URL }}
+          PARA_PI_UPDATE_RELEASES_URL: ${{ vars.PARA_PI_UPDATE_RELEASES_URL }}
+          PARA_PI_RELAY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.PARA_PI_RELAY_PASSWORD || '' }}
+          PARA_PI_RELAY_SHA256: ${{ vars.PARA_PI_RELAY_SHA256 }}
         run: |
           version_args=()
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -316,14 +316,14 @@ jobs:
             fi
             version_args=(--build-name "${GITHUB_REF_NAME#v}" --build-number "$code")
           fi
-          if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" && ( "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ) ]]; then
             scratch=$(mktemp -d "$RUNNER_TEMP/relay.XXXXXXXX")
             trap 'rm -rf -- "$scratch"' EXIT
             python3 ../../scripts/ci/relay-access.py --dart-file "$scratch/relay.env"
             version_args+=("--dart-define-from-file=$scratch/relay.env")
           fi
           flutter build apk --release --no-pub --split-per-abi --target-platform android-arm64 "${version_args[@]}"
-          if [[ -n "$RPI_WORK_RELAY_PASSWORD" ]]; then
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" ]]; then
             python3 ../../scripts/ci/relay-access.py --verify build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           fi
       - name: Sign and verify the APK
@@ -334,8 +334,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
-          name: WorkrPi-android-arm64
-          path: target/ci-dist/WorkrPi-android-arm64*.apk*
+          name: ParaPi-android-arm64
+          path: target/ci-dist/ParaPi-android-arm64*.apk*
           if-no-files-found: error
           retention-days: ${{ github.ref_type == 'tag' && 3 || 14 }}
           compression-level: 0
@@ -354,6 +354,7 @@ jobs:
           node --test tests/structure/check-structure.test.cjs crates/foundation/work-plugin-api/sdk/*.test.mjs
           node tools/review/check-structure.cjs
           node tools/review/check-node-boundaries.cjs
+          node tools/review/check-fork-naming.cjs --strict
           python3 tests/unit/test_relay_access.py
       - name: Install Rust build dependencies
         run: |
@@ -397,7 +398,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          pattern: WorkrPi-*
+          pattern: ParaPi-*
           path: target/release-assets
       - name: Verify packages and sign the GPUI update manifest
         shell: bash
@@ -427,7 +428,7 @@ jobs:
             }
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "WorkrPi $tag" --notes-file ../../apps/work-desktop/RELEASE.md
+              --title "ParaPi $tag" --notes-file ../../apps/work-desktop/RELEASE.md
           fi
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
           uploaded_assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
@@ -444,7 +445,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     concurrency:
-      group: rpi-work-release-cdn
+      group: para-pi-release-cdn
       queue: max
     steps:
       - uses: actions/checkout@v6
@@ -461,7 +462,7 @@ jobs:
           RPI_CDN_BASE_URL: ${{ secrets.RPI_CDN_BASE_URL || vars.RPI_CDN_BASE_URL || 'https://assets.bigfisharc.cn' }}
         run: |
           # Use smaller, independently retried parts on slow cross-region links.
-          export AWS_CONFIG_FILE="$RUNNER_TEMP/workrpi-mirror-aws-config"
+          export AWS_CONFIG_FILE="$RUNNER_TEMP/parapi-mirror-aws-config"
           aws configure set default.s3.preferred_transfer_client classic
           aws configure set default.s3.multipart_chunksize 5MB
           aws configure set default.s3.max_concurrent_requests 2

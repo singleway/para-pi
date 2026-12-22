@@ -12,10 +12,10 @@ fn acp_unified_connect_and_restore() {
                 .args(["--exact", "acp_unified_connect_and_restore", "--nocapture"])
                 .env("WORK_ACCESS_FIXTURE_WORKER", "1")
                 .env(
-                    "RPI_WORK_CODEX_ACP_BIN",
+                    "PARA_PI_CODEX_ACP_BIN",
                     env!("CARGO_BIN_EXE_acp-workspace-fixture")
                 )
-                .env("RPI_WORK_CODEX_ACP_ARGS", r#"["--short-replay"]"#)
+                .env("PARA_PI_CODEX_ACP_ARGS", r#"["--short-replay"]"#)
                 .status()
                 .unwrap()
                 .success()

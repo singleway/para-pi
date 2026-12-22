@@ -7,9 +7,9 @@ use work_component_api::Call;
 async fn desktop_owns_the_workspace_without_a_node_extension() {
     assert_eq!(std::env::var("RPI_TEST_ISOLATED").as_deref(), Ok("1"));
     for name in [
-        "RPI_WORK_DATA_DIR",
+        "PARA_PI_DATA_DIR",
         "RPI_CODING_AGENT_DIR",
-        "RPI_WORK_RPI_BIN",
+        "PARA_PI_RPI_BIN",
     ] {
         assert!(std::env::var_os(name).is_some(), "Missing isolated {name}");
     }
@@ -39,7 +39,7 @@ async fn desktop_owns_the_workspace_without_a_node_extension() {
             let grant = work_host::http::issue_qr_authorization().await.unwrap();
             assert_eq!(grant.node_id, sharing.node_id);
             let project_root =
-                std::path::PathBuf::from(std::env::var_os("RPI_WORK_DATA_DIR").unwrap())
+                std::path::PathBuf::from(std::env::var_os("PARA_PI_DATA_DIR").unwrap())
                     .join("exact-project");
             let project = client
                 .create_project_directory("Work-owned project", &project_root, false)

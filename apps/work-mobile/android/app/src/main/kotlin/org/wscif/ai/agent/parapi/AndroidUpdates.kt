@@ -1,4 +1,4 @@
-package com.pirust.rpiwork
+package org.wscif.ai.agent.parapi
 
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -27,14 +27,14 @@ internal class AndroidUpdates(private val activity: MainActivity) {
     )
 
     private val defaults = mapOf(
-        "metadata" to BuildConfig.RPI_WORK_UPDATE_METADATA_URL,
-        "releases" to BuildConfig.RPI_WORK_UPDATE_RELEASES_URL,
+        "metadata" to BuildConfig.PARA_PI_UPDATE_METADATA_URL,
+        "releases" to BuildConfig.PARA_PI_UPDATE_RELEASES_URL,
         "cdn" to BuildConfig.RPI_CDN_BASE_URL,
         "accelerator" to BuildConfig.RPI_GITHUB_DOWNLOAD_PREFIX,
     )
     private fun sourceOverride(key: String) = preferences.getString("source.$key", null).orEmpty()
     private fun source(key: String) = sourceOverride(key).ifEmpty { defaults.getValue(key) }
-    private val assetHosts = BuildConfig.RPI_WORK_ANDROID_ASSET_REDIRECT_HOSTS.split(',')
+    private val assetHosts = BuildConfig.PARA_PI_ANDROID_ASSET_REDIRECT_HOSTS.split(',')
         .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
 
     private val manager = activity.packageManager
@@ -253,7 +253,7 @@ internal class AndroidUpdates(private val activity: MainActivity) {
 
     private fun openInstaller(file: File): String {
         if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) {
-            throw UpdateError("请返回 WorkrPi 后重试安装。")
+            throw UpdateError("请返回 ParaPi 后重试安装。")
         }
         if (Build.VERSION.SDK_INT >= 26 && !manager.canRequestPackageInstalls()) {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
@@ -369,8 +369,8 @@ internal class AndroidUpdates(private val activity: MainActivity) {
     private class UpdateError(message: String) : IOException(message)
 
     private companion object {
-        val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "rpi-work-update") }
-        val APK_NAMES = setOf("WorkrPi-android-arm64.apk", "rpi-work-android-arm64.apk")
+        val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "para-pi-update") }
+        val APK_NAMES = setOf("ParaPi-android-arm64.apk", "para-pi-android-arm64.apk")
         const val MAX_NOTES = 24 * 1024
         const val MAX_APK = 128L * 1024 * 1024
         val VERSION = Regex("(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)")

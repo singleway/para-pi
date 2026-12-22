@@ -1,4 +1,4 @@
-# WorkrPi plugin archive specification
+# ParaPi plugin archive specification
 
 **English** · [简体中文](work-plugin-spec.zh-CN.md)
 
@@ -19,16 +19,16 @@ Export TAR from the installed plugin card to save the original bytes. Import and
 
 ## Command-line installation
 
-Extract `rpi-work-cli-*` for your platform and put `rpi-work` (`rpi-work.exe` on Windows) on PATH. Alternatively run `cargo install --locked --path apps/work-cli --bin rpi-work`. CLI and desktop share a device registry.
+Extract `pi-para-cli-*` for your platform and put `para-pi` (`para-pi.exe` on Windows) on PATH. Alternatively run `cargo install --locked --path apps/work-cli --bin para-pi`. CLI and desktop share a device registry.
 
 ```sh
-rpi-work search review
-rpi-work install review-workbench
-rpi-work install ./review-workbench.tar
-rpi-work list
-rpi-work update review-workbench
-rpi-work update --all
-rpi-work remove review-workbench
+para-pi search review
+para-pi install review-workbench
+para-pi install ./review-workbench.tar
+para-pi list
+para-pi update review-workbench
+para-pi update --all
+para-pi remove review-workbench
 ```
 
 Install, update and remove accept unique short names. Installing from a TAR or selected source trusts its bundled native code. Native resources or dependencies require local rpi. Exit any desktop or headless owner using that data directory before CLI installation or update. The CLI starts the local owner temporarily. Queries, removal and UI-only plugins without native dependencies work directly. Desktop reloads registration on window activation.
@@ -38,12 +38,12 @@ Updates reuse the saved catalog. `update --all` skips TAR-only installations. As
 ### Release sources and CDN
 
 ```sh
-rpi-work install review-workbench --source cdn
-rpi-work update review-workbench --source github
-rpi-work search --source https://mirror.example/plugins/plugin-index.json
+para-pi install review-workbench --source cdn
+para-pi update review-workbench --source github
+para-pi search --source https://mirror.example/plugins/plugin-index.json
 ```
 
-Default index is `https://github.com/pi-rust/rpi-plugins/releases/latest/download/plugin-index.json`. Override with `RPI_WORK_PLUGIN_INDEX_URL`. The CDN uses `https://assets.bigfisharc.cn/rpi-plugins/releases/latest/download/plugin-index.json` or `RPI_WORK_PLUGIN_CDN_INDEX_URL`. `--source github` selects the official GitHub catalog. Verified source changes persist for updates.
+Default index is `https://github.com/pi-rust/rpi-plugins/releases/latest/download/plugin-index.json`. Override with `PARA_PI_PLUGIN_INDEX_URL`. The CDN uses `https://assets.bigfisharc.cn/rpi-plugins/releases/latest/download/plugin-index.json` or `PARA_PI_PLUGIN_CDN_INDEX_URL`. `--source github` selects the official GitHub catalog. Verified source changes persist for updates.
 
 Discover → Plugins combines `/api/packages?type=plugin`, paged stable releases and the legacy index (CDN first, GitHub fallback). Partial failures leave verified entries available with a warning. Only verified releases offer installation. Downloads pin each version and check size, digest and manifest, retrying the same GitHub release after CDN failure.
 
@@ -150,7 +150,7 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-ui.tar \
   -C examples/work-plugin-ui plugin.json
 ```
 
-Install with `rpi-work install ./review-workbench-ui.tar` or import in the desktop plugin list. Select a project and open the review checklist from Home or the sidebar. Copy a message or append a request to a draft. Settings control turn cards and footer metrics. [Manifest](../../examples/work-plugin-ui/plugin.json)
+Install with `para-pi install ./review-workbench-ui.tar` or import in the desktop plugin list. Select a project and open the review checklist from Home or the sidebar. Copy a message or append a request to a draft. Settings control turn cards and footer metrics. [Manifest](../../examples/work-plugin-ui/plugin.json)
 
 | Slot | Behavior |
 | --- | --- |
@@ -218,7 +218,7 @@ Key `tool-message-status` and `tool-message-progress` by exact tool name after s
 
 ### Development reload
 
-Set `RPI_WORK_PLUGIN_DEV_ARCHIVE` to an absolute local TAR before startup. Replace it to revalidate and update matching panels while retaining disabled state. Remove it to unload. Use isolated absolute `RPI_WORK_CONFIG_DIR` for desktop and CLI. Development reload supports declarative UI and modules without requested host capabilities. Import normally for native resources and grants.
+Set `PARA_PI_PLUGIN_DEV_ARCHIVE` to an absolute local TAR before startup. Replace it to revalidate and update matching panels while retaining disabled state. Remove it to unload. Use isolated absolute `PARA_PI_CONFIG_DIR` for desktop and CLI. Development reload supports declarative UI and modules without requested host capabilities. Import normally for native resources and grants.
 
 ## Rich panels
 
@@ -227,7 +227,7 @@ Include `panels/component.json` and referenced UTF-8 HTML. Use Bundle schema 1 w
 ```sh
 COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-panel.tar \
   -C examples/work-plugin-rich-panel plugin.json panels
-rpi-work install ./review-workbench-panel.tar
+para-pi install ./review-workbench-panel.tar
 ```
 
 Open the [example](../../examples/work-plugin-rich-panel/panels/component.json) from a project card or tab. Without actions or modules, desktop renders native headings, lists (nonnegative start), tables, code and formatted text. Links and images show text only. Scripts, styles and forms are omitted. Scope, visibility and ordering follow the contribution. Missing or empty documents fall back to its text.
@@ -315,7 +315,7 @@ Grant `desktop.queryUsageEntries` separately and select a node from `desktop.usa
 
 ```json
 {
-  "nodeId": "rpi-work://local",
+  "nodeId": "para-pi://local",
   "entries": [{"sessionId":"s1","entryId":"e1","timestamp":100,"provider":"example","model":"m","input":8,"output":4,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":0.01}],
   "removed": [{"sessionId":"s1","entryId":"e0"}],
   "nextCursor": "opaque", "hasMore": false, "reset": false,
@@ -348,7 +348,7 @@ The `desktop.` prefix is reserved. Confirm permissions per archive SHA-256 or pa
 ```sh
 COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-interactive.tar \
   -C examples/work-plugin-interactive-panel plugin.json panels
-rpi-work install ./review-workbench-interactive.tar \
+para-pi install ./review-workbench-interactive.tar \
   --grant-panel desktop.insertDraft --grant-panel node.sharing.read
 ```
 

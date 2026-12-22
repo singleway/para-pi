@@ -117,7 +117,7 @@ impl NodeHistory {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn forget_desktop(&mut self, address: Option<&str>, node_id: Option<&str>) -> bool {
         let matches = |candidate: &str| {
-            candidate != "rpi-work://local"
+            candidate != "para-pi://local"
                 && match (node_id, self.node_ids.get(candidate)) {
                     (Some(id), Some(known)) => id == known,
                     _ => address == Some(candidate),
@@ -141,7 +141,7 @@ impl NodeHistory {
         let Some(address) = selection_address(address, true) else {
             return;
         };
-        if address != "rpi-work://local" {
+        if address != "para-pi://local" {
             if let Some(node_id) = node_id.filter(|id| valid_node_id(id)) {
                 let aliases: Vec<_> = self
                     .recent
@@ -212,8 +212,8 @@ fn valid_node_id(id: &str) -> bool {
 }
 
 fn selection_address(raw: &str, allow_local: bool) -> Option<String> {
-    if raw.trim() == "rpi-work://local" {
-        return allow_local.then(|| "rpi-work://local".to_owned());
+    if raw.trim() == "para-pi://local" {
+        return allow_local.then(|| "para-pi://local".to_owned());
     }
     normalize_address(raw, false).ok()
 }
@@ -242,7 +242,7 @@ pub fn startup_address(
                 .find_map(|raw| normalize_address(raw, false).ok())
         })
         .unwrap_or_else(|| {
-            if !allow_local && fallback.trim() == "rpi-work://local" {
+            if !allow_local && fallback.trim() == "para-pi://local" {
                 "about:blank".to_owned()
             } else {
                 fallback.to_owned()
@@ -334,7 +334,7 @@ mod password_tests {
 
     #[test]
     fn invalid_or_empty_drafts_never_produce_a_password() {
-        for address in ["about:blank", "rpi-work://local", "not a node"] {
+        for address in ["about:blank", "para-pi://local", "not a node"] {
             let mut password = NodePassword::new("secret".into(), address);
             assert_eq!(password.take_for(address), None);
         }
@@ -841,7 +841,7 @@ mod tests {
         }));
         assert!(history.selected.is_none());
         assert_eq!(
-            startup_address(None, &history, "rpi-work://local", true),
+            startup_address(None, &history, "para-pi://local", true),
             "https://old.test"
         );
         history.select("https://OTHER.test/");
@@ -898,11 +898,11 @@ mod tests {
         let mut restored = NodeHistory::restore_desktop(&history.value());
         assert_eq!(restored.identity("https://reused.test"), Some("b"));
         assert!(!restored.forget_desktop(Some("https://reused.test"), Some("a")));
-        restored.select("rpi-work://local");
+        restored.select("para-pi://local");
         assert!(restored.forget_desktop(Some("https://legacy.test"), None));
         assert_eq!(restored.recent, ["https://reused.test"]);
-        assert!(!restored.forget_desktop(Some("rpi-work://local"), None));
-        assert_eq!(restored.selected.as_deref(), Some("rpi-work://local"));
+        assert!(!restored.forget_desktop(Some("para-pi://local"), None));
+        assert_eq!(restored.selected.as_deref(), Some("para-pi://local"));
     }
 
     #[test]
@@ -973,14 +973,14 @@ mod tests {
     fn local_selection_preserves_remote_recent_and_remote_selection_updates_both() {
         let mut history = NodeHistory::default();
         history.remember("https://remote.test/");
-        history.select("rpi-work://local");
-        assert_eq!(history.selected.as_deref(), Some("rpi-work://local"));
+        history.select("para-pi://local");
+        assert_eq!(history.selected.as_deref(), Some("para-pi://local"));
         assert_eq!(history.recent, ["https://remote.test"]);
         assert_eq!(
             startup_address(None, &history, "about:blank", true),
-            "rpi-work://local"
+            "para-pi://local"
         );
-        history.remember("rpi-work://local");
+        history.remember("para-pi://local");
         assert_eq!(history.recent, ["https://remote.test"]);
         history.select("https://NEXT.test/");
         assert_eq!(history.selected.as_deref(), Some("https://next.test"));
@@ -992,10 +992,10 @@ mod tests {
     fn local_selection_round_trips_without_entering_recent() {
         let history = NodeHistory::restore(&json!({
             "version": 1,
-            "selected": "rpi-work://local",
-            "recent": ["rpi-work://local", "https://remote.test"]
+            "selected": "para-pi://local",
+            "recent": ["para-pi://local", "https://remote.test"]
         }));
-        assert_eq!(history.selected.as_deref(), Some("rpi-work://local"));
+        assert_eq!(history.selected.as_deref(), Some("para-pi://local"));
         let restored = NodeHistory::restore(&history.value());
         assert_eq!(restored.selected, history.selected);
         assert_eq!(restored.recent, ["https://remote.test"]);
@@ -1011,7 +1011,7 @@ mod tests {
             "javascript:alert(1)",
             "https://user:secret@host.test",
             "http://host.test:0",
-            "rpi-work://other",
+            "para-pi://other",
         ] {
             history.select(address);
             history.remember(address);
@@ -1037,26 +1037,26 @@ mod tests {
             "https://user:secret@host.test",
         ] {
             assert_eq!(
-                startup_address(Some(explicit), &history, "rpi-work://local", true),
+                startup_address(Some(explicit), &history, "para-pi://local", true),
                 explicit
             );
         }
         history.selected = Some("https://selected.test".into());
         assert_eq!(
-            startup_address(None, &history, "rpi-work://local", true),
+            startup_address(None, &history, "para-pi://local", true),
             "https://selected.test"
         );
         assert_eq!(
-            startup_address(None, &NodeHistory::default(), "rpi-work://local", true),
-            "rpi-work://local"
+            startup_address(None, &NodeHistory::default(), "para-pi://local", true),
+            "para-pi://local"
         );
     }
 
     #[test]
     fn remote_only_startup_never_restores_local_and_ignores_invalid_history() {
         let mut history = NodeHistory {
-            selected: Some("rpi-work://local".into()),
-            recent: vec!["rpi-work://local".into(), "https://remote.test/".into()],
+            selected: Some("para-pi://local".into()),
+            recent: vec!["para-pi://local".into(), "https://remote.test/".into()],
             ..NodeHistory::default()
         };
         assert_eq!(
@@ -1074,7 +1074,7 @@ mod tests {
             "https://origin.test/"
         );
         assert_eq!(
-            startup_address(None, &history, "rpi-work://local", false),
+            startup_address(None, &history, "para-pi://local", false),
             "about:blank"
         );
     }

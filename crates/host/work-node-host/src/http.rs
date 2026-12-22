@@ -278,7 +278,7 @@ pub fn configure(request: Configure) -> Result<(), String> {
             .as_ref()
             .is_none_or(|status| status.overridden)
     {
-        return Err("Web 公网地址由 RPI_WORK_WEB_PUBLIC_URL 指定或当前不可配置。".into());
+        return Err("Web 公网地址由 PARA_PI_WEB_PUBLIC_URL 指定或当前不可配置。".into());
     }
     let enrollment = if request.login_code_required == Some(true) {
         let totp = state
@@ -446,7 +446,7 @@ pub fn set_web_port(port: Option<u16>) -> Result<(), String> {
         .map_err(|_| "Web 状态不可用")?;
     let status = state.info.web_port.as_ref().ok_or("Web 端口不可配置")?;
     if status.overridden {
-        return Err("Web 端口由 RPI_WORK_WEB_LISTEN_PORT 指定。".into());
+        return Err("Web 端口由 PARA_PI_WEB_LISTEN_PORT 指定。".into());
     }
     if port == Some(0) {
         return Err("请输入 1 到 65535 之间的端口。".into());
@@ -615,7 +615,7 @@ pub(crate) fn start(
     let startup_web_port = read_web_port(&web_port_file);
     let mut web_port = WebPort {
         configured: startup_web_port.as_ref().copied().unwrap_or_default(),
-        overridden: std::env::var_os("RPI_WORK_WEB_LISTEN_PORT").is_some(),
+        overridden: std::env::var_os("PARA_PI_WEB_LISTEN_PORT").is_some(),
         ..WebPort::default()
     };
     let result = prepare(
@@ -822,30 +822,30 @@ fn prepare(
         .bind
         .map(|v| v.to_string())
         .or_else(|| saved_configuration.map(|config| config.bind.clone()))
-        .or_else(|| std::env::var("RPI_WORK_HTTP_BIND").ok())
+        .or_else(|| std::env::var("PARA_PI_HTTP_BIND").ok())
         .unwrap_or_else(|| address::DEFAULT_BIND.to_string())
         .parse::<IpAddr>()
-        .map_err(|_| "RPI_WORK_HTTP_BIND must be an IP address")?;
+        .map_err(|_| "PARA_PI_HTTP_BIND must be an IP address")?;
     let port = options
         .port
         .map(|v| v.to_string())
         .or_else(|| saved_configuration.map(|config| config.port.to_string()))
-        .or_else(|| std::env::var("RPI_WORK_HTTP_PORT").ok())
+        .or_else(|| std::env::var("PARA_PI_HTTP_PORT").ok())
         .unwrap_or_else(|| "13031".into())
         .parse::<u16>()
-        .map_err(|_| "invalid RPI_WORK_HTTP_PORT")?;
+        .map_err(|_| "invalid PARA_PI_HTTP_PORT")?;
     let (password, explicit_password) = match options
         .password
         .clone()
         .ok_or(std::env::VarError::NotPresent)
-        .or_else(|_| std::env::var("RPI_WORK_HTTP_PASSWORD"))
+        .or_else(|_| std::env::var("PARA_PI_HTTP_PASSWORD"))
         .or_else(|_| std::env::var("RPI_HTTP_PASSWORD"))
     {
         Ok(value) if value.is_empty() => return Err("HTTP password must not be empty".into()),
         Ok(value) => (value, true),
         Err(_) => (work_node_service::random_secret()?, false),
     };
-    let mut allowed_hosts: Vec<String> = std::env::var("RPI_WORK_HTTP_ALLOWED_HOSTS")
+    let mut allowed_hosts: Vec<String> = std::env::var("PARA_PI_HTTP_ALLOWED_HOSTS")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
@@ -855,7 +855,7 @@ fn prepare(
     let public_override = if collaboration && !options.strict_security_mode {
         match saved_configuration {
             Some(config) => (!config.public_url.is_empty()).then(|| config.public_url.clone()),
-            None => std::env::var("RPI_WORK_HTTP_PUBLIC_URL").ok(),
+            None => std::env::var("PARA_PI_HTTP_PUBLIC_URL").ok(),
         }
     } else {
         None
@@ -864,11 +864,14 @@ fn prepare(
         Some(value) => {
             let (url, authority) = work_node_service::public_address(&value)?;
             if bind.is_loopback()
-                && std::env::var("RPI_WORK_HTTP_ALLOWED_HOSTS")
+                && std::env::var("PARA_PI_HTTP_ALLOWED_HOSTS")
                     .unwrap_or_default()
                     .is_empty()
             {
-                return Err("局域网分享需显式配置监听地址，或为同源反向代理配置 RPI_WORK_HTTP_ALLOWED_HOSTS".into());
+                return Err(
+                    "局域网分享需显式配置监听地址，或为同源反向代理配置 PARA_PI_HTTP_ALLOWED_HOSTS"
+                        .into(),
+                );
             }
             allowed_hosts.push(authority);
             url
@@ -888,15 +891,15 @@ fn prepare(
     let selected_assets = options
         .assets
         .clone()
-        .or_else(|| std::env::var_os("RPI_WORK_HTTP_ASSETS").map(PathBuf::from));
+        .or_else(|| std::env::var_os("PARA_PI_HTTP_ASSETS").map(PathBuf::from));
     let assets = selected_assets;
-    let web_port = match std::env::var("RPI_WORK_HTTP_WEB_PORT") {
+    let web_port = match std::env::var("PARA_PI_HTTP_WEB_PORT") {
         Ok(value) if !value.trim().is_empty() => Some(
             value
                 .parse::<u16>()
                 .ok()
                 .filter(|port| *port != 0)
-                .ok_or("RPI_WORK_HTTP_WEB_PORT must be a nonzero port")?,
+                .ok_or("PARA_PI_HTTP_WEB_PORT must be a nonzero port")?,
         ),
         _ => None,
     };
@@ -972,7 +975,7 @@ fn prepare(
         Some(Err(error)) => (error.clone(), String::new()),
         None => (String::new(), String::new()),
     };
-    let web_override = std::env::var("RPI_WORK_WEB_PUBLIC_URL").ok();
+    let web_override = std::env::var("PARA_PI_WEB_PUBLIC_URL").ok();
     let configured_web_url = web_override.as_deref().or_else(|| {
         saved
             .as_ref()
@@ -985,7 +988,7 @@ fn prepare(
         allow_prompts: saved
             .as_ref()
             .and_then(|saved| saved.web_allow_prompts)
-            .unwrap_or_else(|| std::env::var("RPI_WORK_WEB_ALLOW_PROMPTS").as_deref() == Ok("1")),
+            .unwrap_or_else(|| std::env::var("PARA_PI_WEB_ALLOW_PROMPTS").as_deref() == Ok("1")),
         trusted_hosts: saved
             .as_ref()
             .and_then(|saved| saved.web_trusted_hosts.clone())
@@ -1049,7 +1052,7 @@ fn prepare(
         Some(Ok((server, url, issuer))) => {
             servers.push(server);
             let hint = if url.is_empty() {
-                "未找到可用于 App TLS 的局域网地址，请配置 RPI_WORK_APP_TLS_PUBLIC_URL。"
+                "未找到可用于 App TLS 的局域网地址，请配置 PARA_PI_APP_TLS_PUBLIC_URL。"
             } else {
                 "App 授权使用独立的 HTTPS 入口，请确认手机可以访问该地址。"
             };
@@ -1127,7 +1130,7 @@ fn prepare(
 }
 
 fn allow_project_file_writes() -> bool {
-    std::env::var("RPI_WORK_REMOTE_PROJECT_FILE_WRITES").as_deref() == Ok("1")
+    std::env::var("PARA_PI_REMOTE_PROJECT_FILE_WRITES").as_deref() == Ok("1")
 }
 
 fn prepare_mobile(
@@ -1139,20 +1142,20 @@ fn prepare_mobile(
     routed_ip: Option<std::net::Ipv4Addr>,
     private_pairing: Option<&Result<PrivatePairingServer, String>>,
 ) -> Result<(HttpServer, String, MobileIssuer), String> {
-    let port = match std::env::var("RPI_WORK_APP_TLS_PORT") {
+    let port = match std::env::var("PARA_PI_APP_TLS_PORT") {
         Err(std::env::VarError::NotPresent) => 13033,
         value => value
             .ok()
             .and_then(|value| value.parse::<u16>().ok())
             .filter(|port| *port != 0)
-            .ok_or("RPI_WORK_APP_TLS_PORT must be a nonzero port")?,
+            .ok_or("PARA_PI_APP_TLS_PORT must be a nonzero port")?,
     };
     config.bind.set_port(port);
-    let public_url = match std::env::var("RPI_WORK_APP_TLS_PUBLIC_URL") {
+    let public_url = match std::env::var("PARA_PI_APP_TLS_PUBLIC_URL") {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => {
-            return Err("RPI_WORK_APP_TLS_PUBLIC_URL must be an HTTPS origin".into());
+            return Err("PARA_PI_APP_TLS_PUBLIC_URL must be an HTTPS origin".into());
         }
     };
     let tunnel = if config.bind.ip().is_unspecified() || config.bind.ip().is_loopback() {
@@ -1176,7 +1179,7 @@ fn prepare_mobile(
     };
     let origin = origin.or_else(|| {
         pairing.as_ref().map(|_| {
-            let authority = format!("workrpi.invalid:{port}");
+            let authority = format!("parapi.invalid:{port}");
             (format!("https://{authority}"), authority)
         })
     });
@@ -1259,17 +1262,17 @@ fn save_web_port(path: &Path, port: Option<u16>) -> Result<(), String> {
 }
 
 fn web_listen_port(main_port: u16, saved_port: Result<Option<u16>, String>) -> Result<u16, String> {
-    match std::env::var("RPI_WORK_WEB_LISTEN_PORT") {
+    match std::env::var("PARA_PI_WEB_LISTEN_PORT") {
         Ok(port) => port
             .parse::<u16>()
-            .map_err(|_| "RPI_WORK_WEB_LISTEN_PORT 无效".into()),
-        Err(std::env::VarError::NotUnicode(_)) => Err("RPI_WORK_WEB_LISTEN_PORT 无效".into()),
+            .map_err(|_| "PARA_PI_WEB_LISTEN_PORT 无效".into()),
+        Err(std::env::VarError::NotUnicode(_)) => Err("PARA_PI_WEB_LISTEN_PORT 无效".into()),
         Err(std::env::VarError::NotPresent) => match saved_port? {
             Some(port) => Ok(port),
             None if main_port == 0 => Ok(0),
             None => main_port
                 .checked_add(1)
-                .ok_or_else(|| "Web 端口超出范围，请配置 RPI_WORK_WEB_LISTEN_PORT".into()),
+                .ok_or_else(|| "Web 端口超出范围，请配置 PARA_PI_WEB_LISTEN_PORT".into()),
         },
     }
 }

@@ -1,4 +1,4 @@
-package com.pirust.rpiwork
+package org.wscif.ai.agent.parapi
 
 import android.content.ClipboardManager
 import android.net.Uri
@@ -29,16 +29,16 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.platformViewsController.registry.registerViewFactory(
-            "rpi_work/html_preview", HtmlPreviewFactory(),
+            "para_pi/html_preview", HtmlPreviewFactory(),
         )
         networkMonitor = NetworkMonitor(this, flutterEngine.dartExecutor.binaryMessenger)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/app_info")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/app_info")
             .setMethodCallHandler { call, result ->
                 if (call.method == "version") result.success(BuildConfig.VERSION_NAME)
                 else if (call.method == "model") result.success(android.os.Build.MODEL)
                 else result.notImplemented()
             }
-        dropChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/external_drop").apply {
+        dropChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/external_drop").apply {
             setMethodCallHandler { call, result ->
                 if (call.method == "target") {
                     dropTarget = call.arguments as? Int
@@ -46,20 +46,20 @@ class MainActivity : FlutterActivity() {
                 } else result.notImplemented()
             }
         }
-        deliveryChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/follow_up_delivery").also {
+        deliveryChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/follow_up_delivery").also {
             FollowUpService.register(applicationContext, it)
         }
         taskNotifications = TaskNotifications(this,
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/task_notifications"),
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/task_notifications"),
         )
         replySpeech = ReplySpeech(
             this,
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/reply_read_aloud"),
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/reply_read_aloud"),
         )
         AndroidUpdates(this).register(
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/android_updates"),
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/android_updates"),
         )
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/reading_mode")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/reading_mode")
             .setMethodCallHandler { call, result ->
                 if (call.method != "set") {
                     result.notImplemented()
@@ -75,7 +75,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         val language = getSharedPreferences("work_language", MODE_PRIVATE)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/language")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/language")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "get" -> result.success(language.getString("locale", null))
@@ -92,7 +92,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         val presentation = getSharedPreferences("conversation_presentation", MODE_PRIVATE)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/conversation_presentation")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/conversation_presentation")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getAggregateActivity" -> result.success(presentation.getBoolean("aggregate_activity", true))
@@ -108,7 +108,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rpi_work/clipboard_attachments")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/clipboard_attachments")
             .setMethodCallHandler { call, result ->
                 if (call.method != "read") {
                     result.notImplemented()

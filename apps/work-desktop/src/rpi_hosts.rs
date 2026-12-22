@@ -1,4 +1,4 @@
-//! Settings for WorkrPi's session launch mode.
+//! Settings for ParaPi's session launch mode.
 use gpui::{
     Context, Div, Entity, FocusHandle, FontWeight, PromptButton, PromptLevel, Window, div,
     prelude::*,
@@ -217,8 +217,8 @@ impl Shell {
                 body.child(self.text(
                     if cfg!(unix) {
                         self.tr(
-                            "当前 rpi 版本暂不支持 WorkrPi Host 模式。",
-                            "This rpi version does not yet support WorkrPi Host mode.",
+                            "当前 rpi 版本暂不支持 ParaPi Host 模式。",
+                            "This rpi version does not yet support ParaPi Host mode.",
                         )
                     } else {
                         self.tr(

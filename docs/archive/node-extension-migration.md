@@ -46,7 +46,7 @@
 
 ## 当前源码位置
 
-- Work：`D:/Projects/rpi-work`。
+- Work：`D:/Projects/para-pi`。
 - 当前组件源码在 Work 仓库：`crates/work-component-api`（通用桥与包契约）和
   `crates/work-http-component`（远程访问专用面板）。
 - rpi 能力与 HTTP 适配属于 rpi 仓库：`rpi/extcore` 执行能力，`rpi-http` 提供
@@ -140,9 +140,9 @@ D 盘在宽范围构建时已满。批量递归缓存删除被自动审核拒绝
   （旧 D:/Projects/pi-rust-http-bootstrap/target/debug/rpi.exe 已被 cargo clean 移除）。
 - 核心测试 target：`C:/Users/bigfish/AppData/Local/Temp/rpi-components-validation-target`。
 - 最终原生 UI、CLI 和 DLL：
-  `C:/Users/bigfish/AppData/Local/Temp/rpi-work-validation-target/debug/`。
+  `C:/Users/bigfish/AppData/Local/Temp/para-pi-validation-target/debug/`。
   原生 UI 完整链接通过；D 盘默认 target 的 UI 不是本轮验证构建。
-- WASM：`D:/Projects/rpi-work/target/component-review/parity-web`；已有正式浏览器验证。
+- WASM：`D:/Projects/para-pi/target/component-review/parity-web`；已有正式浏览器验证。
 - 最新新 rpi 构建成功，registry 10 项通过；Work core 47 项通过。
 
 不要用为父 rpi 注入假模型密钥的方式交付生产启动；那只是第一轮 ABI 加载验证。

@@ -1,4 +1,4 @@
-# WorkrPi pair bridge
+# ParaPi pair bridge
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -8,7 +8,7 @@ One broker process pairs outbound WebSockets from nodes and mobile clients. The 
 
 Caddy checks every WebSocket upgrade on the managed host. The bridge uses an Authorization header. EasyTier only accepts URLs, so it uses a separate derived path token that Caddy strips before forwarding. Keep the bridge on loopback and the EasyTier upstream private to the proxy. Protect proxy configuration, control files and logs. Direct public access to either upstream would bypass the gate. The managed EasyTier service uses `disable_relay_data = true` for signaling only. The bridge can still forward pinned TLS streams.
 
-1. Generate 32 random bytes as 64 lowercase hexadecimal characters. Store this string without a newline in GitHub Actions secret `RPI_WORK_RELAY_PASSWORD` and its lowercase SHA-256 hex digest in Actions variable `RPI_WORK_RELAY_SHA256`. Keep a private backup. Use a dedicated secret independent of node passwords, device keys and signing keys.
+1. Generate 32 random bytes as 64 lowercase hexadecimal characters. Store this string without a newline in GitHub Actions secret `PARA_PI_RELAY_PASSWORD` and its lowercase SHA-256 hex digest in Actions variable `PARA_PI_RELAY_SHA256`. Keep a private backup. Use a dedicated secret independent of node passwords, device keys and signing keys.
 2. Supply both values in the deployment environment. Run `python3 scripts/ci/relay-access.py --caddy-dir "$PRIVATE_DIR" --upstream "$EASYTIER_UPSTREAM"` with a hostname or IPv4 address and port. Install both private snippets under the managed Caddy host, remove the old open routes, validate and reload. Verify both endpoints reject missing and incorrect credentials and accept the current key.
 3. Tag and manual builds check the fingerprint and verify the desktop, CLI and APK binaries. Rust uses the build environment and Flutter uses a temporary `--dart-define-from-file`. PR builds receive no release key. Rotation requires updating desktops and phones together. Custom hosts receive no managed credentials.
 
@@ -20,8 +20,8 @@ Build from the workspace root with `cargo build --release -p work-pair-bridge`. 
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `RPI_WORK_BRIDGE_BIND` | `127.0.0.1:13034` | Literal socket address |
-| `RPI_WORK_BRIDGE_PATH` | `/workrpi/v1/bridge` | Exact request path, including the leading slash |
+| `PARA_PI_BRIDGE_BIND` | `127.0.0.1:13034` | Literal socket address |
+| `PARA_PI_BRIDGE_PATH` | `/workrpi/v1/bridge` | Exact request path, including the leading slash |
 
 Use a public certificate trusted by WebPKI. Route every connection for the endpoint to the same broker process. Tickets and registrations live only in memory. A broker restart closes active streams and nodes register again automatically. Clients must open fresh streams.
 

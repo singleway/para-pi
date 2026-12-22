@@ -1,4 +1,4 @@
-package com.pirust.rpiwork
+package org.wscif.ai.agent.parapi
 
 import android.content.Context
 import android.media.AudioAttributes

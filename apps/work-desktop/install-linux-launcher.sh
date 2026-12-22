@@ -2,16 +2,13 @@
 set -euo pipefail
 
 bundle=$(cd -- "$(dirname -- "$0")" && pwd -P)
-binary="$bundle/WorkrPi"
-if [[ ! -x "$binary" ]]; then
-    binary="$bundle/RpiWork"
-fi
+binary="$bundle/ParaPi"
 [[ -x "$binary" && -f "$bundle/rpi-512.png" ]]
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 [[ "$data" == /* ]] || data="$HOME/.local/share"
 icon_dir="$data/icons/hicolor/512x512/apps"
 applications="$data/applications"
-app_id=com.pirust.rpiwork
+app_id=org.wscif.ai.agent.parapi
 
 # Launch through a symlink so the desktop entry needs only a stable path.
 launcher_dir="$data/$app_id"
@@ -33,7 +30,7 @@ trap 'rm -f -- "$entry"' EXIT
 cat > "$entry" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=WorkrPi
+Name=ParaPi
 Exec="$exec_path"
 Icon=$app_id
 StartupWMClass=$app_id

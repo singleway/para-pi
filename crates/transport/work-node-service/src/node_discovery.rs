@@ -8,7 +8,7 @@ use rpi_node_core::{
 };
 use work_node_api::api::Capabilities;
 
-const WORK_PROTOCOL: &str = "rpi-work";
+const WORK_PROTOCOL: &str = "para-pi";
 const WORK_VERSION: &str = "1";
 const HTTP_PATH: &str = "/api/v1";
 const REALTIME_PATH: &str = "/api/v1/realtime";
@@ -72,7 +72,7 @@ pub(crate) fn document(
     }
 
     let manifest = NodeManifest {
-        extension_id: "rpi-work".to_owned(),
+        extension_id: "para-pi".to_owned(),
         extension_version: env!("CARGO_PKG_VERSION").to_owned(),
         protocol: rpi_node_core::PROTOCOL.into(),
         protocol_version: rpi_node_core::VERSION,

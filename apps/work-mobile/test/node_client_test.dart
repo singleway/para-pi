@@ -14,7 +14,7 @@ import 'support/node_tls.dart';
 
 const _nodeId = 'node-fixture';
 const _sessionId = 'session-fixture';
-const _protocol = 'rpi-work.realtime.v1';
+const _protocol = 'para-pi.realtime.v1';
 const _capabilities = <String, Object>{
   'jsonText': true,
   'binary': false,
@@ -28,7 +28,7 @@ final _nodeHash = sha256
     .convert(utf8.encode('mobile-tls:$_nodeId'))
     .toString()
     .substring(0, 16);
-final _cookie = 'rpi_work_desktop_$_nodeHash=$_token';
+final _cookie = 'para_pi_desktop_$_nodeHash=$_token';
 
 Json _cachedSummary(String id) => {
   'sessionId': id,
@@ -506,7 +506,7 @@ void main() {
   );
 
   test('clear waits behind a snapshot already writing to disk', () async {
-    final folder = await Directory.systemTemp.createTemp('workrpi-writing.');
+    final folder = await Directory.systemTemp.createTemp('parapi-writing.');
     addTearDown(() => folder.delete(recursive: true));
     FlutterSecureStorage.setMockInitialValues({});
     final started = Completer<void>();
@@ -538,7 +538,7 @@ void main() {
       '$action blocks stale catalog, direct and prefetch writes for one node',
       () async {
         final folder = await Directory.systemTemp.createTemp(
-          'workrpi-offline.',
+          'parapi-offline.',
         );
         addTearDown(() => folder.delete(recursive: true));
         FlutterSecureStorage.setMockInitialValues({});
@@ -1114,7 +1114,7 @@ void main() {
     final registration = commands.singleWhere(
       (c) => c['type'] == 'register_client_profile',
     );
-    expect(registration['appendSystemPrompt'], contains('WorkrPi App'));
+    expect(registration['appendSystemPrompt'], contains('ParaPi App'));
     expect((registration['tools'] as List).map((tool) => tool['name']), [
       'app-docs',
       'app-tools',
@@ -1298,7 +1298,7 @@ void main() {
   test('pinned login checks identity and persists the login method', () async {
     final fixture = await _Fixture.start(verificationCode: '043218');
     final folder = await Directory.systemTemp.createTemp(
-      'workrpi-pinned-login.',
+      'parapi-pinned-login.',
     );
     addTearDown(() => folder.delete(recursive: true));
     FlutterSecureStorage.setMockInitialValues({});

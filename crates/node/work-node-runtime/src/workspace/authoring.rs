@@ -215,7 +215,7 @@ fn templates(id: &str, kind: NativeKind) -> BTreeMap<String, String> {
     let pairs = match kind {
         NativeKind::Package => vec![("prompts/system.md", format!("# {id}\nFollow the user's task precisely. Explain observed results honestly.\n")), ("skills/author-help/SKILL.md", "---\nname: author-help\ndescription: Guidance for this locally authored Package.\n---\nInspect project files before editing.\n".into()), ("examples/test.md", "Ask the agent to explain its selected Package instructions and run a small permitted task.\n".into())],
         NativeKind::Skill => vec![("SKILL.md", format!("---\nname: {id}\ndescription: Locally authored project skill.\n---\nInspect the current project and report evidence for the requested task.\n")), ("examples/test.md", "Ask the model to read this skill and follow its instructions.\n".into())],
-        NativeKind::Extension => vec![("src/lib.rs", "// Native extension source. Build separately using the actual compatible native SDK.\n// Work validation does not compile, load or promise ABI compatibility.\n".into()), ("README.md", "A native extension requires a separately authorized build. Rust text is not an installed DLL.\n".into())],
+        NativeKind::Extension => vec![("src/lib.rs", "// Native extension source. Build separately using the actual compatible native SDK.\n// ParaPi validation does not compile, load or promise ABI compatibility.\n".into()), ("README.md", "A native extension requires a separately authorized build. Rust text is not an installed DLL.\n".into())],
     };
     pairs.into_iter().map(|(p, t)| (p.into(), t)).collect()
 }

@@ -12,7 +12,7 @@ import '../work_controls.dart';
 import '../work_language.dart';
 import '../work_notice.dart';
 
-const _channel = MethodChannel('rpi_work/reply_read_aloud');
+const _channel = MethodChannel('para_pi/reply_read_aloud');
 typedef SynthesizeReply = Future<Uint8List> Function(String text, String voice);
 typedef _ReplyIdentity = ({String sessionId, String replyId});
 

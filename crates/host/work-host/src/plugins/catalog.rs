@@ -13,8 +13,8 @@ pub use desktop::{
     desktop_portal_page, is_official_source,
 };
 
-const INDEX_URL: &str = "RPI_WORK_PLUGIN_INDEX_URL";
-const CDN_INDEX_URL: &str = "RPI_WORK_PLUGIN_CDN_INDEX_URL";
+const INDEX_URL: &str = "PARA_PI_PLUGIN_INDEX_URL";
+const CDN_INDEX_URL: &str = "PARA_PI_PLUGIN_CDN_INDEX_URL";
 const MAX_INDEX_BYTES: usize = 256 * 1024;
 
 pub fn source(selected: Option<&str>, saved: Option<&str>) -> Result<Url, String> {

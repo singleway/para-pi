@@ -27,9 +27,9 @@ esac
     let invoke = |flags: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_work-desktop"))
             .current_dir(root.path())
-            .env("RPI_WORK_HOME", root.path())
-            .env("RPI_WORK_DESKTOP_AGENT_LIBRARY", &library)
-            .env("RPI_WORK_RPI_BIN", &bin)
+            .env("PARA_PI_HOME", root.path())
+            .env("PARA_PI_DESKTOP_AGENT_LIBRARY", &library)
+            .env("PARA_PI_RPI_BIN", &bin)
             .args(flags)
             .output()
             .unwrap();

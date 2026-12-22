@@ -1,7 +1,7 @@
 part of 'work_node.dart';
 
 const _appSystemPrompt =
-    'This turn was started in WorkrPi App. Use app-docs for the mobile '
+    'This turn was started in ParaPi App. Use app-docs for the mobile '
     'interface and app-tools for the current App context. Use the existing '
     'workspace tools for project work. Give verified project files as '
     'project-relative Markdown links with optional #L line anchors. The user '
@@ -53,7 +53,7 @@ class _AppClientProfile {
               'tools': [
                 {
                   'name': 'app-docs',
-                  'description': 'Read the WorkrPi App guide in English or Simplified Chinese.',
+                  'description': 'Read the ParaPi App guide in English or Simplified Chinese.',
                   'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -67,7 +67,7 @@ class _AppClientProfile {
                 },
                 {
                   'name': 'app-tools',
-                  'description': 'Read the current WorkrPi App session and supported UI features.',
+                  'description': 'Read the current ParaPi App session and supported UI features.',
                   'inputSchema': {
                     'type': 'object',
                     'properties': {

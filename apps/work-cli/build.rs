@@ -6,5 +6,5 @@ fn main() {
         .lines()
         .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
         .expect("desktop package version");
-    println!("cargo:rustc-env=RPI_WORK_DESKTOP_VERSION={version}");
+    println!("cargo:rustc-env=PARA_PI_DESKTOP_VERSION={version}");
 }

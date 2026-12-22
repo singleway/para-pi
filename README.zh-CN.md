@@ -1,22 +1,22 @@
-# WorkrPi
+# ParaPi
 
 [English](README.md) · **简体中文**
 
-> WorkrPi 提供桌面工作台和移动客户端。
+> ParaPi 提供桌面工作台和移动客户端。
 
-[下载最新版](https://github.com/pi-rust/rpi-work/releases/latest) · [全部版本](https://github.com/pi-rust/rpi-work/releases) · [构建状态](https://github.com/pi-rust/rpi-work/actions/workflows/build.yml) · [文档](#文档)
+[下载最新版](https://github.com/singleway/para-pi/releases/latest) · [全部版本](https://github.com/singleway/para-pi/releases) · [构建状态](https://github.com/singleway/para-pi/actions/workflows/build.yml) · [文档](#文档)
 
 > 本项目采用 [MIT License](LICENSE)。个人商业计划、官方服务和商业支持方案仍在规划中；MIT 授权本身允许商业使用，完整说明见[法律与商业状态](docs/legal/licensing.md)。
 
 ## 发布包
 
-按系统和处理器架构下载对应的 `WorkrPi-<平台>-<架构>` 桌面包。解压后，macOS 打开 `WorkrPi.app`，Windows 运行 `WorkrPi.exe`，Linux 运行 `WorkrPi`。
+按系统和处理器架构下载对应的 `ParaPi-<平台>-<架构>` 桌面包。解压后，macOS 打开 `ParaPi.app`，Windows 运行 `ParaPi.exe`，Linux 运行 `ParaPi`。
 
-Android ARM64 版以独立的 `WorkrPi-android-arm64.apk` 发布。
+Android ARM64 版以独立的 `ParaPi-android-arm64.apk` 发布。
 
 首次使用可从[桌面使用指南](docs/guides/desktop-user-guide.zh-CN.md)或[移动端指南](apps/work-mobile/README.zh-CN.md)开始。查看[全部文档](docs/README.zh-CN.md)。
 
-## 从源码启动 WorkrPi 桌面版
+## 从源码启动 ParaPi 桌面版
 
 在仓库根目录运行：
 
@@ -36,7 +36,7 @@ cargo run --locked --manifest-path apps/work-desktop/Cargo.toml
 task desktop -- --connect http://127.0.0.1:13031
 ```
 
-需要认证时，在环境或 `.env.local` 中设置 `RPI_WORK_PASSWORD`。桌面端支持纯文本发送、实时回复与断线恢复。参见 [桌面端构建说明](apps/work-desktop/README.zh-CN.md)。
+需要认证时，在环境或 `.env.local` 中设置 `PARA_PI_PASSWORD`。桌面端支持纯文本发送、实时回复与断线恢复。参见 [桌面端构建说明](apps/work-desktop/README.zh-CN.md)。
 
 ## 架构
 
@@ -60,13 +60,13 @@ cargo clippy --manifest-path apps/work-desktop/Cargo.toml --all-targets -- -D wa
 CLI 示例：
 
 ```bash
-cargo run --locked -p work-cli --bin rpi-work -- --help
+cargo run --locked -p work-cli --bin para-pi -- --help
 cargo run --locked -p work-cli -- projects
 cargo run --locked -p work-cli -- sessions
 cargo run --locked -p work-cli -- watch SESSION_ID
 ```
 
-使用 `rpi-work install`、`update`、`remove` 和 `list` 管理桌面插件，支持 GitHub、CDN、自定义目录和本地 TAR。参见[插件命令与发行源](docs/guides/work-plugin-spec.zh-CN.md#命令行安装)。
+使用 `para-pi install`、`update`、`remove` 和 `list` 管理桌面插件，支持 GitHub、CDN、自定义目录和本地 TAR。参见[插件命令与发行源](docs/guides/work-plugin-spec.zh-CN.md#命令行安装)。
 
 更多开发入口见 [`Taskfile.yml`](Taskfile.yml)、[本机构建步骤](docs/guides/ci-builds.zh-CN.md) 和[测试与产物](docs/guides/testing-artifacts.zh-CN.md)。
 
@@ -97,4 +97,4 @@ cargo run --locked -p work-cli -- watch SESSION_ID
 
 ## 历史发布
 
-[历史版本 v0.1.22](https://github.com/pi-rust/rpi-work/releases/tag/v0.1.22) 使用 Dioxus。
+[历史版本 v0.1.22](https://github.com/singleway/para-pi/releases/tag/v0.1.22) 使用 Dioxus。

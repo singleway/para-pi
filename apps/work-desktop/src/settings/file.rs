@@ -685,7 +685,7 @@ mod tests {
         assert!(preferences.update_network == NetworkSettings::default());
         let network = NetworkSettings::parse(
             "http://127.0.0.1:7890",
-            "https://cdn.example.test/rpi-work/releases",
+            "https://cdn.example.test/para-pi/releases",
             "https://gh-proxy.com/",
         )
         .unwrap();

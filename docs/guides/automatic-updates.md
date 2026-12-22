@@ -2,11 +2,11 @@
 
 **English** · [简体中文](automatic-updates.zh-CN.md)
 
-Get desktop archives and the Android APK from the [latest stable release](https://github.com/pi-rust/rpi-work/releases/latest).
+Get desktop archives and the Android APK from the [latest stable release](https://github.com/singleway/para-pi/releases/latest).
 
 ## Desktop
 
-Desktop verifies `workrpi-update.json` against `workrpi-update.json.sig` with the built-in Ed25519 public key. It downloads `WorkrPi-<platform>-<architecture>` for your system and checks SHA-256. Manual installs use the same archive. In-place updates retain the installed executable or app name. New clients also read historical signed manifests.
+Desktop verifies `workrpi-update.json` against `workrpi-update.json.sig` with the built-in Ed25519 public key. It downloads `ParaPi-<platform>-<architecture>` for your system and checks SHA-256. Manual installs use the same archive. In-place updates retain the installed executable or app name. New clients also read historical signed manifests.
 
 **Version v0.1.56 and earlier** require one manual upgrade on macOS, Windows and Linux after the manifest rename. Quit, download, extract and reopen. Settings and sessions persist and automatic updates resume.
 
@@ -25,8 +25,8 @@ Catalogs default to `rpi.bigfisharc.cn` and archives prefer the regional mirror.
 Desktop saves URL keys from [downloads.json](../../config/downloads.json) in `settings.json` under `updateNetwork.urls` ahead of process and build variables. Local CLI plugin commands prefer `--source` and saved custom sources over desktop settings. For headless deployments use environment variables.
 
 ```env
-RPI_WORK_UPDATE_METADATA_URL=https://assets.bigfisharc.cn/rpi-work/releases/latest.json
-RPI_WORK_UPDATE_RELEASES_URL=https://assets.bigfisharc.cn/rpi-work/releases
+PARA_PI_UPDATE_METADATA_URL=https://assets.bigfisharc.cn/para-pi/releases/latest.json
+PARA_PI_UPDATE_RELEASES_URL=https://assets.bigfisharc.cn/para-pi/releases
 ```
 
 Versioned files use `download/v<version>/<file>` and APK QR links use `latest/download/` with aliases for old and new names. [Build, signing and CDN publishing](ci-builds.md#rustfs-cdn-mirror)

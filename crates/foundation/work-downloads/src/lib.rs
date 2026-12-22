@@ -32,8 +32,8 @@ pub fn optional_url(key: &str) -> Result<Option<Url>, String> {
         .get(key)
         .ok_or_else(|| format!("Unknown download setting {key}"))?;
     let build_value = match key {
-        "RPI_WORK_UPDATE_METADATA_URL" => option_env!("RPI_WORK_UPDATE_METADATA_URL"),
-        "RPI_WORK_UPDATE_RELEASES_URL" => option_env!("RPI_WORK_UPDATE_RELEASES_URL"),
+        "PARA_PI_UPDATE_METADATA_URL" => option_env!("PARA_PI_UPDATE_METADATA_URL"),
+        "PARA_PI_UPDATE_RELEASES_URL" => option_env!("PARA_PI_UPDATE_RELEASES_URL"),
         _ => None,
     };
     override_value
@@ -63,7 +63,7 @@ pub fn parse_url(key: &str, value: &str) -> Result<Url, String> {
     let (scheme, rest) = value.split_once("://").ok_or_else(invalid)?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let browser_link =
-        key.ends_with("_PAGE_URL") || key.ends_with("_GUIDE_URL") || key == "RPI_WORK_DONATION_URL";
+        key.ends_with("_PAGE_URL") || key.ends_with("_GUIDE_URL") || key == "PARA_PI_DONATION_URL";
     let https = scheme.eq_ignore_ascii_case("https");
     let http = scheme.eq_ignore_ascii_case("http");
     if !(https || http)
@@ -81,9 +81,9 @@ pub fn parse_url(key: &str, value: &str) -> Result<Url, String> {
     let host = url.host_str().ok_or_else(invalid)?;
     let local_mirror = matches!(
         key,
-        "RPI_WORK_PACKAGE_RELEASES_URL"
-            | "RPI_WORK_PLUGIN_INDEX_URL"
-            | "RPI_WORK_PLUGIN_CDN_INDEX_URL"
+        "PARA_PI_PACKAGE_RELEASES_URL"
+            | "PARA_PI_PLUGIN_INDEX_URL"
+            | "PARA_PI_PLUGIN_CDN_INDEX_URL"
     ) && matches!(host, "127.0.0.1" | "[::1]" | "localhost");
     if https || key.ends_with("PORTAL_URL") || local_mirror {
         Ok(url)
@@ -115,11 +115,7 @@ mod tests {
                 assert!(parse_url(key, value).is_ok(), "{key}");
             }
         }
-        let base = parse_url(
-            "RPI_WORK_UPDATE_RELEASES_URL",
-            "https://mirror.test/prefix/",
-        )
-        .unwrap();
+        let base = parse_url("PARA_PI_UPDATE_RELEASES_URL", "https://mirror.test/prefix/").unwrap();
         assert_eq!(
             append_path(base, &["download", "v0.1.34", "gpui-update.json"]).as_str(),
             "https://mirror.test/prefix/download/v0.1.34/gpui-update.json"
@@ -139,27 +135,21 @@ mod tests {
         ] {
             assert!(parse_url("RPI_PORTAL_URL", value).is_err(), "{value}");
         }
+        assert!(parse_url("PARA_PI_SKILLS_PORTAL_URL", "http://localhost:9100/catalog").is_ok());
         assert!(
             parse_url(
-                "RPI_WORK_SKILLS_PORTAL_URL",
-                "http://localhost:9100/catalog"
-            )
-            .is_ok()
-        );
-        assert!(
-            parse_url(
-                "RPI_WORK_UPDATE_RELEASES_URL",
+                "PARA_PI_UPDATE_RELEASES_URL",
                 "http://localhost:9100/releases"
             )
             .is_err()
         );
         assert!(
             parse_url(
-                "RPI_WORK_PACKAGE_RELEASES_URL",
+                "PARA_PI_PACKAGE_RELEASES_URL",
                 "http://127.0.0.1:9100/mirror"
             )
             .is_ok()
         );
-        assert!(parse_url("RPI_WORK_PACKAGE_RELEASES_URL", "http://mirror.test/mirror").is_err());
+        assert!(parse_url("PARA_PI_PACKAGE_RELEASES_URL", "http://mirror.test/mirror").is_err());
     }
 }

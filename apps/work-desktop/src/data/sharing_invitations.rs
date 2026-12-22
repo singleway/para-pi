@@ -71,7 +71,7 @@ impl Request {
                     serde_json::from_value(value).map_err(|_| invalid())?;
                 if !created
                     .link
-                    .strip_prefix("workrpi://pair#")
+                    .strip_prefix("parapi://pair#")
                     .is_some_and(|payload| !payload.is_empty())
                 {
                     return Err(invalid());
@@ -160,11 +160,11 @@ mod tests {
             invite_seconds: None,
             access_seconds: None,
         })
-        .decode(json!({"id":"invite", "link":"workrpi://pair#example", "inviteExpiresAt":null}))
+        .decode(json!({"id":"invite", "link":"parapi://pair#example", "inviteExpiresAt":null}))
         .unwrap() else {
             panic!("Expected created invitation");
         };
-        assert_eq!(created.link, "workrpi://pair#example");
+        assert_eq!(created.link, "parapi://pair#example");
         assert_eq!(created.invite_expires_at, None);
 
         for (request, op, receipt) in [

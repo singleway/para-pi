@@ -26,3 +26,8 @@ design/clarity-workbench/screenshots/
 /rpi-attachments/
 
 # Workbench production/test build output (never shipped together)
+
+# Machine-local signing material: release keystore, passwords and private
+# keys. The values live in GitHub repository secrets; this directory is the
+# local backup and must never be committed.
+/secrets/

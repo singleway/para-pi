@@ -1,4 +1,4 @@
-//! UI- and transport-independent contracts and state projection for `WorkrPi`.
+//! UI- and transport-independent contracts and state projection for `ParaPi`.
 //!
 //! [`api`] defines shared node payloads and a small in-process service boundary.
 //! The run projection itself remains independent of wire formats, networking,

@@ -82,12 +82,12 @@ async fn release_metadata(
 
     let client = http_client(network)?;
     let primary = network
-        .url("RPI_WORK_RUNTIME_METADATA_URL")?
+        .url("PARA_PI_RUNTIME_METADATA_URL")?
         .ok_or("缺少 rpi 宿主版本地址")?;
-    let fallback = work_downloads::bundled_url("RPI_WORK_RUNTIME_METADATA_URL")?;
+    let fallback = work_downloads::bundled_url("PARA_PI_RUNTIME_METADATA_URL")?;
     let mut failure = "无法读取 rpi 宿主版本".into();
     let base = network
-        .url("RPI_WORK_RUNTIME_RELEASES_URL")?
+        .url("PARA_PI_RUNTIME_RELEASES_URL")?
         .ok_or("缺少 rpi 宿主发布目录")?;
     let cdn = network
         .url("RPI_CDN_BASE_URL")?
@@ -99,7 +99,7 @@ async fn release_metadata(
     let exclusive = work_downloads::tls::exclusive(Some(network))?;
     let mut seen = std::collections::HashSet::new();
     let configured = network
-        .url_override("RPI_WORK_RUNTIME_METADATA_URL")
+        .url_override("PARA_PI_RUNTIME_METADATA_URL")
         .is_some()
         || primary != fallback;
     for url in configured
@@ -379,7 +379,7 @@ async fn prepare_archive(
         .map_err(|error| error.to_string())?;
     let archive = staging.path().join(&release.archive_name);
     let url = Url::parse(&release.archive_url).map_err(|error| error.to_string())?;
-    let official = work_downloads::bundled_url("RPI_WORK_RUNTIME_RELEASES_URL")?;
+    let official = work_downloads::bundled_url("PARA_PI_RUNTIME_RELEASES_URL")?;
     let tag = format!("v{}", release.version);
     let official_archive =
         append_path(official.clone(), &["download", &tag, &release.archive_name]);

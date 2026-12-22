@@ -833,8 +833,8 @@ fn workbench_xid(marker: &str) -> Result<u32, Box<dyn std::error::Error>> {
         if owner.ok().and_then(|reply| reply.value32()?.next()) == Some(std::process::id())
             && matched.replace(xid).is_some()
         {
-            return Err("Ambiguous WorkrPi X11 window".into());
+            return Err("Ambiguous ParaPi X11 window".into());
         }
     }
-    matched.ok_or_else(|| "Could not identify the WorkrPi X11 window".into())
+    matched.ok_or_else(|| "Could not identify the ParaPi X11 window".into())
 }

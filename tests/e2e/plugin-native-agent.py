@@ -141,7 +141,7 @@ def main():
                     'apiKey': 'offline-fixture', 'models': [{'id': 'local', 'name': 'local'}]}
         (agent / 'models.json').write_text(json.dumps({'providers': {'fixture': provider}}))
         env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root),
-                   RPI_CODING_AGENT_DIR=str(agent), WORKRPI_EXAMPLE_TRACE='1')
+                   RPI_CODING_AGENT_DIR=str(agent), PARAPI_EXAMPLE_TRACE='1')
         tools = 'read' if args.restricted else 'read,' + TOOL
         command = [args.runtime, '--mode', 'rpc', '--no-session', '--no-context-files', '--no-skills',
                    '--no-prompt-templates', '--local-only', '--extension', args.hooks, '--extension', args.live,

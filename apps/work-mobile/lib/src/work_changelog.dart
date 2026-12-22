@@ -47,7 +47,7 @@ Future<void> showWorkChangelog(
                 icon: const Icon(Icons.open_in_new, size: 16),
                 onPressed: () => openWorkWebLink(
                   context,
-                  'https://github.com/pi-rust/rpi-work/releases',
+                  'https://github.com/singleway/para-pi/releases',
                 ),
                 label: Text(context.tr('历史版本', 'Release history')),
               ),

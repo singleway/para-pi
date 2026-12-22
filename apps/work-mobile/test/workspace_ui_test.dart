@@ -160,7 +160,7 @@ void main() {
           ..messages = const [
             {
               'role': 'assistant',
-              'content': '[Open elsewhere](workrpi://session/c)\n\n[Open second](workrpi://session/b)',
+              'content': '[Open elsewhere](parapi://session/c)\n\n[Open second](parapi://session/b)',
             },
           ];
     await _show(t, node);
@@ -661,7 +661,7 @@ void main() {
   ) async {
     _setViewport(tester, const Size(390, 820));
     FlutterSecureStorage.setMockInitialValues({});
-    final folder = Directory.systemTemp.createTempSync('rpi-workspace-ui.');
+    final folder = Directory.systemTemp.createTempSync('parapi-workspace-ui.');
     addTearDown(() => folder.delete(recursive: true));
     const origin = 'https://workstation.example:13031';
     const nodeId = 'workstation-fixture';
@@ -749,7 +749,7 @@ void main() {
     (tester) async {
       _setViewport(tester, const Size(390, 820));
       FlutterSecureStorage.setMockInitialValues({});
-      final folder = Directory.systemTemp.createTempSync('rpi-workspace-ui.');
+      final folder = Directory.systemTemp.createTempSync('parapi-workspace-ui.');
       addTearDown(() => folder.delete(recursive: true));
       final cache = Directory('${folder.path}/node-history-v1')..createSync();
       const address = 'workstation.example:13031';
@@ -922,7 +922,7 @@ void main() {
       resumed.complete(node.data);
       await t.pumpAndSettle();
       expect(connecting, findsNothing);
-      expect(find.text('WorkrPi'), findsOneWidget);
+      expect(find.text('ParaPi'), findsOneWidget);
       expect(draft.text, '保留草稿');
       expect(node.prompts, isEmpty);
     },
@@ -1285,13 +1285,13 @@ void main() {
       final composer = find.byKey(const ValueKey('welcome-composer'));
       expect(model, findsNothing);
       expect(thinking, findsNothing);
-      expect(find.text('WorkrPi'), findsOneWidget);
+      expect(find.text('ParaPi'), findsOneWidget);
       expect(find.text('First model'), findsNothing);
       await tester.tap(composer);
       await tester.pumpAndSettle();
       expect(model.hitTestable(), findsOneWidget);
       expect(thinking.hitTestable(), findsOneWidget);
-      expect(find.text('WorkrPi · Office Mac'), findsOneWidget);
+      expect(find.text('ParaPi · Office Mac'), findsOneWidget);
       expect(find.text('First model'), findsOneWidget);
       expect(find.text('低'), findsOneWidget);
       expect(node.sessionProjects, isEmpty);
@@ -1407,7 +1407,7 @@ void main() {
   testWidgets('tool messages default to grouped and restore the flat setting', (
     tester,
   ) async {
-    const channel = MethodChannel('rpi_work/conversation_presentation');
+    const channel = MethodChannel('para_pi/conversation_presentation');
     final messenger = tester.binding.defaultBinaryMessenger;
     bool? saved;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -1494,7 +1494,7 @@ void main() {
     final platform = tester.platformDispatcher;
     platform.textScaleFactorTestValue = 2;
     addTearDown(platform.clearTextScaleFactorTestValue);
-    const channel = MethodChannel('rpi_work/language');
+    const channel = MethodChannel('para_pi/language');
     final messenger = tester.binding.defaultBinaryMessenger;
     String? saved;
     messenger.setMockMethodCallHandler(channel, (call) async {

@@ -20,7 +20,7 @@ Download the [Codex Reading example](../../examples/themes/codex-reading.json). 
 Local choice overrides theme, then falls back to simple. Following the theme clears the override. Simple is omitted on export. Full themes can specify `preferredToolRendering` and appearance preferences can specify `toolRendering`. Omission restores theme behavior. Nulls and arbitrary strings are invalid. Older binaries may lack these fields. This example imports preferences only.
 
 ```json
-{"schemaVersion":1,"kind":"rpi-work-appearance","preset":"codex","mode":"light","density":"standard","toolRendering":"detailed"}
+{"schemaVersion":1,"kind":"para-pi-appearance","preset":"codex","mode":"light","density":"standard","toolRendering":"detailed"}
 ```
 
 The original renderer shares a `details` node across modes, preserving expansion and drafts. Cancel or Esc restores settings. Choices never authorize actions or replace results, failures, plans or approvals.
@@ -55,4 +55,4 @@ Typed values map to CSS variables and `data-tool-rendering`. Reject raw CSS, sel
 
 Clear old tokens before switching. Version 2 derives `message-line-height` and `reading-line-height` from `messageLineHeight`. Legacy reading defaults are 1.55 and 1.7 for Codex. Layout and safe areas belong to components. Web uses `viewport-fit=cover`, `100dvh` and system safe-area insets. Android consumes bars, cutouts and IME insets once. Allow short composer scrolling. Tool icons use 12 px lines with accessible labels, feedback and full-size touch targets. Preserve readable parameters, commands and errors.
 
-[Historical guide](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/theme-design.md) · [Contract](../../crates/client/work-viewmodel/src/theme/theme_contract.rs) · [Desktop](../../apps/work-desktop/README.md) · [Flutter tests](../../apps/work-mobile/test/theme_ui_test.dart) · [Run checks](../../tests/README.md)
+[Historical guide](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/theme-design.md) · [Contract](../../crates/client/work-viewmodel/src/theme/theme_contract.rs) · [Desktop](../../apps/work-desktop/README.md) · [Flutter tests](../../apps/work-mobile/test/theme_ui_test.dart) · [Run checks](../../tests/README.md)

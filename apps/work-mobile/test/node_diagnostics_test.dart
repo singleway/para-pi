@@ -151,7 +151,7 @@ void main() {
   testWidgets(
     'diagnostics separates route from credentials and redacts failed checks',
     (tester) async {
-      const channel = MethodChannel('rpi_work/app_info');
+      const channel = MethodChannel('para_pi/app_info');
       final messenger = tester.binding.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async => '1.2.3');
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));

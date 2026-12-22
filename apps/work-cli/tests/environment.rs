@@ -25,10 +25,10 @@ fn invalid_unicode() -> OsString {
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_work-cli"));
     command
-        .env_remove("RPI_WORK_URL")
-        .env_remove("RPI_WORK_TRANSPORT")
-        .env_remove("RPI_WORK_PASSWORD")
-        .env("RPI_WORK_RPI_BIN", "DO_NOT_SPAWN_REAL_RPI_INVALID_BINARY");
+        .env_remove("PARA_PI_URL")
+        .env_remove("PARA_PI_TRANSPORT")
+        .env_remove("PARA_PI_PASSWORD")
+        .env("PARA_PI_RPI_BIN", "DO_NOT_SPAWN_REAL_RPI_INVALID_BINARY");
     command
 }
 
@@ -76,12 +76,12 @@ fn non_unicode_transport_never_falls_back_for_valid_or_invalid_commands() {
         let mut command = command();
         command
             .args(args)
-            .env("RPI_WORK_TRANSPORT", invalid_unicode());
+            .env("PARA_PI_TRANSPORT", invalid_unicode());
         let output = output_before_stdin(command);
         assert_parser_rejection(&output);
         assert_eq!(
             output.stderr,
-            b"RPI_WORK_TRANSPORT must be UTF-8 (input omitted)\n"
+            b"PARA_PI_TRANSPORT must be UTF-8 (input omitted)\n"
         );
     }
 }
@@ -96,16 +96,16 @@ fn non_unicode_url_never_falls_back_for_valid_or_invalid_commands() {
             &["prompt", "s", "--", "--url"][..],
         ] {
             let mut command = command();
-            command.args(args).env("RPI_WORK_URL", invalid_unicode());
+            command.args(args).env("PARA_PI_URL", invalid_unicode());
             if let Some(transport) = transport {
-                command.env("RPI_WORK_TRANSPORT", transport);
+                command.env("PARA_PI_TRANSPORT", transport);
             }
             let output = output_before_stdin(command);
             assert_parser_rejection(&output);
             if args[0] != "definitely-unknown" {
                 assert_eq!(
                     output.stderr,
-                    b"RPI_WORK_URL must be UTF-8 (input omitted)\n"
+                    b"PARA_PI_URL must be UTF-8 (input omitted)\n"
                 );
             }
         }
@@ -118,8 +118,8 @@ fn help_and_no_arguments_ignore_non_unicode_client_environment() {
         let mut command = command();
         command
             .args(args)
-            .env("RPI_WORK_URL", invalid_unicode())
-            .env("RPI_WORK_TRANSPORT", invalid_unicode());
+            .env("PARA_PI_URL", invalid_unicode())
+            .env("PARA_PI_TRANSPORT", invalid_unicode());
         let output = output_before_stdin(command);
         assert!(output.status.success());
         assert_eq!(output.stderr, [] as [u8; 0]);

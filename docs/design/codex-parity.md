@@ -23,7 +23,7 @@
 - **界面形态** 对标 `codex app`（侧栏 + 会话 + 输入区 + 审批/工具面板），不是 TUI；
 - **能力面** 对标 Codex 暴露给用户的能力（沙箱策略、审批、技能、MCP、模型/思考、恢复…），
   但**实现方是 `rpi`**，我们只做"暴露与呈现"；
-- **协议层** 不复刻 `app-server`：`rpi-work` 已有 `NodeApi` + HTTP/WebSocket + 快照重放。
+- **协议层** 不复刻 `app-server`：`para-pi` 已有 `NodeApi` + HTTP/WebSocket + 快照重放。
 
 ## 2. 能力矩阵
 
@@ -82,7 +82,7 @@
 ## 4. 明确不做
 
 - 复刻终端 TUI 与斜杠命令的输入模型（我们是 app 形态，输入区 + 面板已经覆盖）。
-- 复刻 `app-server` JSON-RPC（`rpi-work` 的 NodeApi + WS 已覆盖同一职责）。
+- 复刻 `app-server` JSON-RPC（`para-pi` 的 NodeApi + WS 已覆盖同一职责）。
 - Codex Web 的云任务（离线节点模型不适用）。
 
 ## 5. 下一批建议（按 P0 → P1）

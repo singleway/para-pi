@@ -51,7 +51,7 @@ if __name__ == '__main__':
         settings = agent / 'settings.json'
         settings.write_text(json.dumps({'defaultProvider': 'fixture', 'defaultModel': 'fixture'}))
         env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root),
-                   RPI_WORK_CONFIG_DIR=str(root / 'config'), RPI_CODING_AGENT_DIR=str(agent),
+                   PARA_PI_CONFIG_DIR=str(root / 'config'), RPI_CODING_AGENT_DIR=str(agent),
                    PROJECT_FIXTURE_RPI=str(Path(sys.argv[2]).resolve(strict=True)))
         if sys.argv[3:] == ['--ipc'] and 'LIVE_ACCESS_FIXTURE' in os.environ:
             env['LIVE_ACCESS_FIXTURE'] = str(Path(os.environ['LIVE_ACCESS_FIXTURE']).resolve(strict=True))

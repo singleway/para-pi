@@ -45,7 +45,7 @@ typedef NodeConnectionsAction = void Function(
 );
 
 const _presentationChannel = MethodChannel(
-  'rpi_work/conversation_presentation',
+  'para_pi/conversation_presentation',
 );
 
 class WorkspaceScreen extends StatefulWidget {
@@ -2002,7 +2002,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
                           ? node.deviceName ?? node.origin.host
                           : null;
                       return Text(
-                        device == null ? 'WorkrPi' : 'WorkrPi · $device',
+                        device == null ? 'ParaPi' : 'ParaPi · $device',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       );

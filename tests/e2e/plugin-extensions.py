@@ -1,4 +1,4 @@
-"""Exercise WorkrPi's install and cleanup paths with private native snapshots (macOS/Linux)."""
+"""Exercise ParaPi's install and cleanup paths with private native snapshots (macOS/Linux)."""
 import io
 import json
 import os
@@ -46,8 +46,8 @@ def main(binary, runtime):
         fixture(root, 'consumer', '^0.7', None, target)
         env = dict(HOME=str(root), TMPDIR=str(root), PATH=os.environ['PATH'],
                    WORK_EXTENSION_FIXTURE=str(root), RPI_CODING_AGENT_DIR=str(root / 'agent'),
-                   RPI_WORK_HOME=str(root / 'work'), RPI_WORK_CONFIG_DIR=str(root / 'config'),
-                   RPI_WORK_DATA_DIR=str(root / 'data'), RPI_WORK_RPI_BIN=str(Path(runtime).resolve(strict=True)))
+                   PARA_PI_HOME=str(root / 'work'), PARA_PI_CONFIG_DIR=str(root / 'config'),
+                   PARA_PI_DATA_DIR=str(root / 'data'), PARA_PI_RPI_BIN=str(Path(runtime).resolve(strict=True)))
         result = subprocess.run([str(Path(binary).resolve(strict=True)), '--ignored', 'local_extension_lifecycle',
                                  '--nocapture'], cwd=root, env=env, text=True, stdout=subprocess.PIPE, timeout=90)
         print(result.stdout)

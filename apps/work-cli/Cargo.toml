@@ -15,8 +15,8 @@ all = "warn"
 pedantic = "warn"
 
 [[bin]]
-name = "rpi-work"
-path = "src/rpi-work.rs"
+name = "para-pi"
+path = "src/para-pi.rs"
 
 [features]
 agent-flow-preview = ["work-plugin-api/agent-flow-preview"]

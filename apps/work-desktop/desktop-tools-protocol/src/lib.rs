@@ -10,7 +10,7 @@ use std::{
 use tempfile::TempDir;
 
 pub const DIRECTORY: &str = "desktop-tools";
-pub const ENV: &str = "RPI_WORK_DESKTOP_TOOLS_DIR";
+pub const ENV: &str = "PARA_PI_DESKTOP_TOOLS_DIR";
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_LIMIT: u64 = 256 * 1024;
 const REPLY_LIMIT: u64 = 6 * 1024 * 1024;

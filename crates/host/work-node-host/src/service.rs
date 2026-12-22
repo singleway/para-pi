@@ -16,7 +16,7 @@ use std::{
 };
 
 pub const SERVICE_FLAG: &str = "--rpi-node-service";
-pub const LOCAL_SERVICE_FLAG: &str = "--rpi-work-local-service";
+pub const LOCAL_SERVICE_FLAG: &str = "--para-pi-local-service";
 
 async fn handoff(input: &mut StdinLines) -> Result<Option<String>, String> {
     if std::io::stdin().is_terminal() {
@@ -26,13 +26,13 @@ async fn handoff(input: &mut StdinLines) -> Result<Option<String>, String> {
         loop {
             match input
                 .poll_line()
-                .map_err(|_| "Cannot read Work node control handoff")?
+                .map_err(|_| "Cannot read ParaPi node control handoff")?
             {
                 InputLine::Eof => return Ok(None),
                 InputLine::Pending => tokio::time::sleep(Duration::from_millis(25)).await,
                 InputLine::Line(line) => {
                     if line.len() != 64 || !line.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                        return Err("Invalid Work node control handoff".into());
+                        return Err("Invalid ParaPi node control handoff".into());
                     }
                     return Ok(Some(line));
                 }
@@ -40,7 +40,7 @@ async fn handoff(input: &mut StdinLines) -> Result<Option<String>, String> {
         }
     })
     .await
-    .map_err(|_| "Work node control handoff timed out")?
+    .map_err(|_| "ParaPi node control handoff timed out")?
 }
 
 pub async fn run(collaboration: bool, options: LaunchOverrides) -> Result<(), String> {
@@ -50,7 +50,7 @@ pub async fn run(collaboration: bool, options: LaunchOverrides) -> Result<(), St
     };
     let endpoint = std::env::var_os(LOCAL_CONTROL_ENDPOINT_ENV)
         .map(std::path::PathBuf::from)
-        .ok_or("Work node IPC endpoint is missing")?;
+        .ok_or("ParaPi node IPC endpoint is missing")?;
     crate::claim_start(&crate::STARTED)?;
     let guard = crate::start_claimed(options, Some((capability, endpoint)), collaboration, true)
         .map_err(|error: StartupFailure| error.message)?;
@@ -135,7 +135,7 @@ impl NodeExtension for WorkExtension {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
                 .ok_or_else(|| {
-                    NodeError::new(NodeErrorCode::Conflict, "Work owner already started")
+                    NodeError::new(NodeErrorCode::Conflict, "ParaPi owner already started")
                 })?;
             Ok(Arc::new(WorkInstance {
                 capabilities: self.manifest.capabilities.clone(),
@@ -181,7 +181,7 @@ fn use_bound_transport() -> NodeFuture<'static, NodeResponse> {
     Box::pin(async {
         Err(NodeError::new(
             NodeErrorCode::Unsupported,
-            "Use the advertised Work IPC binding",
+            "Use the advertised ParaPi IPC binding",
         ))
     })
 }

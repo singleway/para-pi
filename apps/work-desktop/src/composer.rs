@@ -1495,7 +1495,7 @@ impl Element for InputElement {
             } else if let InputField::UpdateNetwork(field) = self.field {
                 match field {
                     NetworkField::Proxy => "http://127.0.0.1:7890",
-                    NetworkField::Cdn => "https://cdn.example.com/rpi-work/releases",
+                    NetworkField::Cdn => "https://cdn.example.com/para-pi/releases",
                     NetworkField::GitHubPrefix => "https://gh-proxy.org/",
                 }
                 .into()

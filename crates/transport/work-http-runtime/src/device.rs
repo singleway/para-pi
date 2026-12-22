@@ -523,7 +523,7 @@ mod tests {
             address: "https://node.test".into(),
             certificate_sha256: "d".repeat(64),
             bridge: crate::InvitationBridge {
-                url: "wss://bridge.test/workrpi".into(),
+                url: "wss://bridge.test/parapi".into(),
                 channel: "b".repeat(64),
             },
         };
@@ -544,7 +544,7 @@ mod tests {
             let encoded = response["link"]
                 .as_str()
                 .unwrap()
-                .strip_prefix("workrpi://pair#")
+                .strip_prefix("parapi://pair#")
                 .unwrap();
             let payload: Value = serde_json::from_slice(
                 &data_encoding::BASE64URL_NOPAD

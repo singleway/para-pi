@@ -272,13 +272,13 @@ fn resolve_projects_root(data: &Path, configured: Option<OsString>) -> Result<Pa
     };
     if configured.is_empty() {
         return Err(LocalError::InvalidInput(
-            "RPI_WORK_PROJECTS_ROOT must not be empty".into(),
+            "PARA_PI_PROJECTS_ROOT must not be empty".into(),
         ));
     }
     let path = PathBuf::from(configured);
     if !path.is_absolute() {
         return Err(LocalError::InvalidInput(
-            "RPI_WORK_PROJECTS_ROOT must be an absolute directory".into(),
+            "PARA_PI_PROJECTS_ROOT must be an absolute directory".into(),
         ));
     }
     std::fs::create_dir_all(&path)?;
@@ -337,7 +337,7 @@ impl LocalWorkspace {
             executable,
             data,
             session_dir,
-            std::env::var_os("RPI_WORK_PROJECTS_ROOT"),
+            std::env::var_os("PARA_PI_PROJECTS_ROOT"),
             None,
             None,
         )
@@ -354,7 +354,7 @@ impl LocalWorkspace {
             executable,
             data,
             None,
-            std::env::var_os("RPI_WORK_PROJECTS_ROOT"),
+            std::env::var_os("PARA_PI_PROJECTS_ROOT"),
             Some(launcher),
             None,
         )
@@ -372,7 +372,7 @@ impl LocalWorkspace {
             executable,
             data,
             session_dir,
-            std::env::var_os("RPI_WORK_PROJECTS_ROOT"),
+            std::env::var_os("PARA_PI_PROJECTS_ROOT"),
             Some(launcher),
             Some(socket),
         )
@@ -2643,7 +2643,7 @@ mod tests {
 
     #[test]
     fn invalid_projects_root_is_rejected_without_fallback() {
-        let data = Path::new("/tmp/rpi-work-test-data");
+        let data = Path::new("/tmp/para-pi-test-data");
         assert!(
             resolve_projects_root(data, Some(OsString::from("relative-work"))).is_err(),
             "relative projects root must fail"

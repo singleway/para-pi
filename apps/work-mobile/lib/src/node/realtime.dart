@@ -2,7 +2,7 @@ part of 'work_node.dart';
 
 const _realtimeVersion = 1;
 const _realtimePath = '/api/v1/realtime';
-const _realtimeProtocol = 'rpi-work.realtime.v1';
+const _realtimeProtocol = 'para-pi.realtime.v1';
 const _maxRealtimeBytes = 2 * 1024 * 1024;
 const _maxRealtimeEvents = 256;
 const _resyncRequired = TransportFailure(

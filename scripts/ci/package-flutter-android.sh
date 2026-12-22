@@ -13,12 +13,12 @@ if [[ "$GITHUB_REF_TYPE" == tag ]]; then
   : "${ANDROID_KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is required for a tagged release}"
   printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
   unset ANDROID_KEYSTORE_BASE64
-  alias=rpi-work
-  apk=WorkrPi-android-arm64.apk
+  alias=para-pi
+  apk=ParaPi-android-arm64.apk
 else
   export ANDROID_KEYSTORE_PASSWORD=android
   alias=androiddebugkey
-  apk=WorkrPi-android-arm64-dev.apk
+  apk=ParaPi-android-arm64-dev.apk
   keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
     -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$alias" \
     -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug'
@@ -31,9 +31,9 @@ fi
 "$build_tools/apksigner" verify --verbose --print-certs "$scratch/$apk"
 
 badging=$("$build_tools/aapt" dump badging "$scratch/$apk")
-if ! grep -q "^package: name='com\.pirust\.rpiwork\.mobile' " <<< "$badging" ||
+if ! grep -q "^package: name='org\.wscif\.ai\.agent\.parapi\.mobile' " <<< "$badging" ||
    ! grep -qx "native-code: 'arm64-v8a'" <<< "$badging"; then
-  echo 'Expected the RPI Work mobile application ID and the ARM64 ABI.' >&2
+  echo 'Expected the ParaPi mobile application ID and the ARM64 ABI.' >&2
   exit 1
 fi
 native_files=$(unzip -Z1 "$scratch/$apk")

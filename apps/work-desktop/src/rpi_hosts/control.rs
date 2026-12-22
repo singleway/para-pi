@@ -1,4 +1,4 @@
-//! WorkrPi session Host preferences and native runtime queries.
+//! ParaPi session Host preferences and native runtime queries.
 use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -25,7 +25,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             enabled: true,
-            area: "WorkrPi".into(),
+            area: "ParaPi".into(),
             max_agents: 256,
             idle_timeout_seconds: 0,
         }
@@ -52,11 +52,11 @@ impl Preferences {
 fn path() -> Result<PathBuf, String> {
     work_host::desktop_settings_path()
         .map(|path| path.with_file_name("gpui-host.json"))
-        .ok_or_else(|| "无法定位 WorkrPi 设置目录".into())
+        .ok_or_else(|| "无法定位 ParaPi 设置目录".into())
 }
 
 fn read(path: &Path) -> Result<Preferences, String> {
-    let invalid = || "无法读取 WorkrPi Host 设置".to_owned();
+    let invalid = || "无法读取 ParaPi Host 设置".to_owned();
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -93,15 +93,15 @@ pub(super) fn save_preferences(expected: &Preferences, prefs: &Preferences) -> R
     if &read(&path)? != expected {
         return Err("Host 设置已在其他窗口修改。请刷新后重试。".into());
     }
-    let parent = path.parent().ok_or("无法定位 WorkrPi 设置目录")?;
-    let failed = |_| "无法保存 WorkrPi Host 设置";
+    let parent = path.parent().ok_or("无法定位 ParaPi 设置目录")?;
+    let failed = |_| "无法保存 ParaPi Host 设置";
     std::fs::create_dir_all(parent).map_err(failed)?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
-    let bytes = serde_json::to_vec_pretty(prefs).map_err(|_| "无法编码 WorkrPi Host 设置")?;
+    let bytes = serde_json::to_vec_pretty(prefs).map_err(|_| "无法编码 ParaPi Host 设置")?;
     file.write_all(&bytes).map_err(failed)?;
     file.as_file().sync_all().map_err(failed)?;
     file.persist(path)
-        .map_err(|_| "无法更新 WorkrPi Host 设置")?;
+        .map_err(|_| "无法更新 ParaPi Host 设置")?;
     Ok(())
 }
 
@@ -173,7 +173,7 @@ pub(crate) fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> i
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "invalid WorkrPi Host supervisor arguments",
+            "invalid ParaPi Host supervisor arguments",
         )
     };
     let runtime = args
@@ -202,7 +202,7 @@ mod tests {
         let path = root.path().join("host.json");
         let defaults = read(&path).unwrap();
         assert!(defaults.enabled);
-        assert_eq!(defaults.native_area(), "workrpi");
+        assert_eq!(defaults.native_area(), "parapi");
         assert_eq!(defaults.max_agents, 256);
         assert_eq!(defaults.idle_timeout_seconds, 0);
         std::fs::write(

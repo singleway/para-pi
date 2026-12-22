@@ -1,5 +1,5 @@
 //! Local-only setup. The Agent receives the selected key in its child
-//! environment. `WorkrPi` never writes it into Pi settings or returns it to UI.
+//! environment. `ParaPi` never writes it into Pi settings or returns it to UI.
 use super::{launch, root};
 use crate::{
     runtime::RuntimeError,
@@ -147,7 +147,7 @@ impl PiProfile {
     pub(crate) fn env(&self) -> [(&'static str, &OsStr); 2] {
         [
             ("PI_CODING_AGENT_DIR", self.dir.as_os_str()),
-            ("WORKRPI_PI_KEY", OsStr::new(&self.key)),
+            ("PARAPI_PI_KEY", OsStr::new(&self.key)),
         ]
     }
 }
@@ -187,8 +187,8 @@ pub(crate) fn pi_profile(settings: &Path) -> Result<Option<PiProfile>, Workspace
     write_json(
         &dir,
         "models.json",
-        &json!({"providers":{"workrpi":{
-            "baseUrl":definition.base_url,"api":definition.api,"apiKey":"$WORKRPI_PI_KEY",
+        &json!({"providers":{"parapi":{
+            "baseUrl":definition.base_url,"api":definition.api,"apiKey":"$PARAPI_PI_KEY",
             "authHeader":bearer,"models":models
         }}}),
     )?;
@@ -196,7 +196,7 @@ pub(crate) fn pi_profile(settings: &Path) -> Result<Option<PiProfile>, Workspace
         write_json(
             &dir,
             "settings.json",
-            &json!({"defaultProvider":"workrpi","defaultModel":definition.models[0].id}),
+            &json!({"defaultProvider":"parapi","defaultModel":definition.models[0].id}),
         )?;
     }
     Ok(Some(PiProfile { dir, key }))

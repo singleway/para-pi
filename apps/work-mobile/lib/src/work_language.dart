@@ -17,7 +17,7 @@ enum WorkLanguage {
   final Locale locale;
   final String label;
 
-  static const _channel = MethodChannel('rpi_work/language');
+  static const _channel = MethodChannel('para_pi/language');
 
   static Future<WorkLanguage?> load() async {
     try {

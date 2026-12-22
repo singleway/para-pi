@@ -1,6 +1,6 @@
 """Isolated headless/CLI acceptance: synthetic RPC only, random loopback ports.
 
-Build: cargo build --locked -p work-cli -p work-node-service --bin rpi-work
+Build: cargo build --locked -p work-cli -p work-node-service --bin para-pi
        --bin work-server-rpc-fixture
 Run: python tests/e2e/verify-headless-node.py
 Optional: WORK_HEADLESS_CLI, WORK_HEADLESS_RPC, WORK_HEADLESS_REPORT.
@@ -26,7 +26,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 SUFFIX = '.exe' if os.name == 'nt' else ''
-CLI = Path(os.environ.get('WORK_HEADLESS_CLI', ROOT / f'target/debug/rpi-work{SUFFIX}')).resolve()
+CLI = Path(os.environ.get('WORK_HEADLESS_CLI', ROOT / f'target/debug/para-pi{SUFFIX}')).resolve()
 RPC = Path(os.environ.get('WORK_HEADLESS_RPC', ROOT / f'target/debug/work-server-rpc-fixture{SUFFIX}')).resolve()
 REPORT = Path(os.environ.get('WORK_HEADLESS_REPORT', ROOT / 'artifacts/headless-node/e2e.json'))
 checks, owners = [], []
@@ -40,16 +40,16 @@ def passed(name):
 def environment(root, sharing=False):
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith(('RPI_WORK_', 'RPI_HTTP_')) or key in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'):
+        if key.startswith(('PARA_PI_', 'RPI_HTTP_')) or key in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'):
             env.pop(key, None)
     home = root / 'home'
     home.mkdir(parents=True, exist_ok=True)
     env.update(HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home), XDG_DATA_HOME=str(home),
                RPI_CODING_AGENT_DIR=str(home / 'agent'), NO_PROXY='127.0.0.1,localhost',
-               RPI_WORK_DATA_DIR=str(root / 'data'), RPI_WORK_RPI_BIN=str(RPC),
-               RPI_WORK_HTTP_BIND='127.0.0.1', RPI_WORK_HTTP_PORT='0', RPI_WORK_HTTP_PASSWORD=secrets.token_hex(24))
+               PARA_PI_DATA_DIR=str(root / 'data'), PARA_PI_RPI_BIN=str(RPC),
+               PARA_PI_HTTP_BIND='127.0.0.1', PARA_PI_HTTP_PORT='0', PARA_PI_HTTP_PASSWORD=secrets.token_hex(24))
     if sharing:
-        data = Path(env['RPI_WORK_DATA_DIR'])
+        data = Path(env['PARA_PI_DATA_DIR'])
         data.mkdir()
         (data / 'sharing.json').write_text('{"allow_sharing":true}', encoding='utf-8')
     return env
@@ -59,7 +59,7 @@ def invoke(args, env, expected=0, input=None):
     p = subprocess.run([str(CLI), *args], env=env, input=input, text=True, encoding='utf-8', capture_output=True, timeout=25)
     # Diagnostics may be retained on failure, but never the test password.
     combined = p.stdout + p.stderr
-    for key in ('RPI_WORK_HTTP_PASSWORD', 'RPI_WORK_PASSWORD'):
+    for key in ('PARA_PI_HTTP_PASSWORD', 'PARA_PI_PASSWORD'):
         secret = env.get(key)
         assert not secret or secret not in combined, 'credential appeared in CLI output'
     assert (p.returncode == 0) if expected == 0 else (p.returncode != 0), f'CLI unexpected exit: {p.returncode}: {p.stderr}'
@@ -96,9 +96,9 @@ class Owner:
             assert self.info['sharingEnabled'] is False and isinstance(self.info['warning'], str)
         assert self.info['ready'] and self.info['nodeId']
         assert self.info['address'].startswith('http://127.0.0.1:')
-        assert self.env['RPI_WORK_HTTP_PASSWORD'] not in line
+        assert self.env['PARA_PI_HTTP_PASSWORD'] not in line
         self.client_env = self.env.copy()
-        self.client_env.update(RPI_WORK_URL=self.info['address'], RPI_WORK_PASSWORD=self.env['RPI_WORK_HTTP_PASSWORD'])
+        self.client_env.update(PARA_PI_URL=self.info['address'], PARA_PI_PASSWORD=self.env['PARA_PI_HTTP_PASSWORD'])
 
     def stop(self):
         if self.process.poll() is None:
@@ -201,7 +201,7 @@ def drain_fd(fd):
 
 def backpressure(root, timeout_case):
     env = environment(root)
-    data = Path(env['RPI_WORK_DATA_DIR'])
+    data = Path(env['PARA_PI_DATA_DIR'])
     data.mkdir()
     # Both streams remain full: neither startup warnings nor fatal diagnostics
     # may block supervision, cleanup, or the final nonzero exit.
@@ -257,9 +257,9 @@ def main(root):
         assert binary.is_file(), f'build required: {binary.name}'
     env = environment(root / 'node-a')
     no_password = env.copy()
-    no_password.pop('RPI_WORK_HTTP_PASSWORD')
+    no_password.pop('PARA_PI_HTTP_PASSWORD')
     failed = invoke(['serve', '--shutdown-stdin'], no_password, expected=1, input='')
-    assert not failed.stdout and not Path(env['RPI_WORK_DATA_DIR']).exists()
+    assert not failed.stdout and not Path(env['PARA_PI_DATA_DIR']).exists()
     passed('missing explicit headless password fails before creating node data')
     backpressure(root / 'backpressure-eof', False)
     backpressure(root / 'backpressure-deadline', True)
@@ -269,13 +269,13 @@ def main(root):
     original_id = a.info['nodeId']
     assert a.info['sharingEnabled'] and not a.info['webHosted'] and not a.info['webEnabled']
     anon = a.client_env.copy()
-    anon.pop('RPI_WORK_PASSWORD')
+    anon.pop('PARA_PI_PASSWORD')
     assert value(['auth'], anon) == {'required': True, 'authenticated': False}
     invoke(['sessions'], anon, expected=1)
     wrong = a.client_env.copy()
-    wrong['RPI_WORK_PASSWORD'] = 'wrong-fixture-password'
+    wrong['PARA_PI_PASSWORD'] = 'wrong-fixture-password'
     invoke(['projects'], wrong, expected=1)
-    assert value(['--password-stdin', 'auth'], wrong, input=env['RPI_WORK_HTTP_PASSWORD'] + '\n')['authenticated']
+    assert value(['--password-stdin', 'auth'], wrong, input=env['PARA_PI_HTTP_PASSWORD'] + '\n')['authenticated']
     assert value(['health'], a.client_env)
     passed('headless readiness excludes secrets; CLI env/stdin authentication rejects missing/wrong password')
 
@@ -296,10 +296,10 @@ def main(root):
     passed('real server retains exact Host/Origin and anonymous API denial, without CORS relaxation')
 
     busy_env = environment(root / 'bind-failure')
-    busy_env['RPI_WORK_HTTP_PORT'] = str(urllib.parse.urlparse(a.info['address']).port)
+    busy_env['PARA_PI_HTTP_PORT'] = str(urllib.parse.urlparse(a.info['address']).port)
     failed = invoke(['serve', '--shutdown-stdin'], busy_env, expected=1, input='')
     assert not failed.stdout
-    busy_env['RPI_WORK_HTTP_PORT'] = '0'
+    busy_env['PARA_PI_HTTP_PORT'] = '0'
     recovered = Owner(busy_env)
     recovered.stop()
     assert value(['health'], a.client_env)
@@ -308,7 +308,7 @@ def main(root):
     b = Owner(environment(root / 'node-b', sharing=True))
     assert b.info['nodeId'] != original_id
     foreign = b.client_env.copy()
-    foreign['RPI_WORK_PASSWORD'] = env['RPI_WORK_HTTP_PASSWORD']
+    foreign['PARA_PI_PASSWORD'] = env['PARA_PI_HTTP_PASSWORD']
     invoke(['projects'], foreign, expected=1)
     assert value(['projects'], b.client_env) == []
     b.stop()
@@ -318,7 +318,7 @@ def main(root):
     # fallback create operation or a second in-process workspace owner.
     a.stop()
     session_id = 'headless-synthetic-session'
-    registry = Path(env['RPI_WORK_DATA_DIR']) / 'rpc/projects' / project['id'] / 'sessions.json'
+    registry = Path(env['PARA_PI_DATA_DIR']) / 'rpc/projects' / project['id'] / 'sessions.json'
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text(json.dumps({'sessions': [{'sessionId': session_id, 'projectId': project['id']}]}), encoding='utf-8')
     a = Owner(env)
@@ -355,7 +355,7 @@ def main(root):
     a.stop()
     passed('cooperative shutdown reaps the active child before lock reuse; restart reopens identical data and identity')
 
-    preference = Path(env['RPI_WORK_DATA_DIR']) / 'sharing.json'
+    preference = Path(env['PARA_PI_DATA_DIR']) / 'sharing.json'
     for saved in ('{"allow_sharing":false}', '{invalid saved preference'):
         preference.write_text(saved, encoding='utf-8')
         closed = Owner(env)

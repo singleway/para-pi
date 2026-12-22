@@ -128,14 +128,14 @@ impl HttpServer {
         digest: Option<[u8; 32]>,
     ) -> Result<Self, String> {
         if config.assets.is_none() && !config.web_proxy {
-            return Err("Work Web 资源尚未准备好".into());
+            return Err("ParaPi Web 资源尚未准备好".into());
         }
         if config
             .assets
             .as_ref()
             .is_some_and(|root| !root.join("index.html").is_file())
         {
-            return Err("Work Web 资源不完整，缺少 index.html".into());
+            return Err("ParaPi Web 资源不完整，缺少 index.html".into());
         }
         Self::start_inner(
             workspace,
@@ -349,11 +349,11 @@ impl HttpServer {
             .unwrap_or_else(|| SharingControl::new(control.is_some() || config.allow_sharing));
         // Extra project creation is opt-in and scoped to the App TLS listener.
         let mobile_project_creation = if mobile_identity.is_some() {
-            let root = match std::env::var_os("RPI_WORK_MOBILE_PROJECT_CREATE_ROOT") {
+            let root = match std::env::var_os("PARA_PI_MOBILE_PROJECT_CREATE_ROOT") {
                 Some(value) if !value.is_empty() => {
                     let path = PathBuf::from(value);
                     let invalid = || {
-                        "RPI_WORK_MOBILE_PROJECT_CREATE_ROOT must be an existing absolute directory"
+                        "PARA_PI_MOBILE_PROJECT_CREATE_ROOT must be an existing absolute directory"
                             .to_owned()
                     };
                     if !path.is_absolute() || !path.is_dir() {

@@ -46,7 +46,10 @@ impl ReadyStatus {
 fn require_explicit_password(primary: Option<&str>, fallback: Option<&str>) -> Result<(), String> {
     match primary.or(fallback) {
         Some(value) if !value.is_empty() => Ok(()),
-        _ => Err("Headless mode requires a nonempty explicit RPI_WORK_HTTP_PASSWORD or RPI_HTTP_PASSWORD".into()),
+        _ => Err(
+            "Headless mode requires a nonempty explicit PARA_PI_HTTP_PASSWORD or RPI_HTTP_PASSWORD"
+                .into(),
+        ),
     }
 }
 
@@ -72,7 +75,7 @@ pub async fn run_headless_with(
     options: crate::LaunchOverrides,
     shutdown_stdin: bool,
 ) -> Result<(), String> {
-    let primary = std::env::var("RPI_WORK_HTTP_PASSWORD").ok();
+    let primary = std::env::var("PARA_PI_HTTP_PASSWORD").ok();
     let fallback = std::env::var("RPI_HTTP_PASSWORD").ok();
     require_explicit_password(
         options.http.password.as_deref().or(primary.as_deref()),

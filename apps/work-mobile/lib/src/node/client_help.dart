@@ -1,12 +1,12 @@
 part of 'work_node.dart';
 
-const _appDocsEn = r'''# WorkrPi App Guide
+const _appDocsEn = r'''# ParaPi App Guide
 
-WorkrPi App runs on Android and iOS. The computer's node owns projects, conversations and accepted work. That work can continue while the phone is offline.
+ParaPi App runs on Android and iOS. The computer's node owns projects, conversations and accepted work. That work can continue while the phone is offline.
 
 ## Connect and reconnect
 
-- On the computer, go to Settings → Collaboration and allow WorkrPi connections. Use Nearby nodes on the same network, scan the node's QR code, or sign in with its shared password.
+- On the computer, go to Settings → Collaboration and allow ParaPi connections. Use Nearby nodes on the same network, scan the node's QR code, or sign in with its shared password.
 - For roaming, enable pairing and automatic reconnection in the computer's External discovery settings. Scan and choose Confirm pairing and sign in. Connection diagnostics shows the active path and connection status.
 - The banner below a conversation title shows reconnect and catch-up progress. Use Reconnect to retry. Verify a changed certificate against the computer's Address and certificate settings. Sign in or pair again when the app indicates that authorization has expired.
 
@@ -30,13 +30,13 @@ WorkrPi App runs on Android and iOS. The computer's node owns projects, conversa
 - Settings → About → Changelog shows the installed version's notes. On supported Android ARM64 installs, App updates checks official builds and shows the new release notes before installation.
 ''';
 
-const _appDocsZh = r'''# WorkrPi App 使用指南
+const _appDocsZh = r'''# ParaPi App 使用指南
 
 适用于 Android 和 iOS。电脑上的节点保存项目和会话。手机离开对话或暂时断网时，节点可以继续执行已确认的任务。
 
 ## 连接和重连
 
-- 在电脑「设置 → 工作协同」启用本机协同，打开「允许 WorkrPi 连接」。同网时可用「附近节点」，也可扫电脑协同首页的二维码或用共享密码登录。
+- 在电脑「设置 → 工作协同」启用本机协同，打开「允许 ParaPi 连接」。同网时可用「附近节点」，也可扫电脑协同首页的二维码或用共享密码登录。
 - 跨网使用需要在电脑「外网发现」中允许跨网配对和自动重连。手机扫码后点「确认绑定并登录」。在「连接诊断」查看当前连接路径和状态。
 - 会话标题下的提示会显示重连、权限确认和消息同步进度。可以点「重连」。如提示证书有变，先在电脑的「地址与证书」核对指纹。如登录失效，按提示重新登录或扫码。
 

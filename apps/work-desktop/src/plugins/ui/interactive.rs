@@ -555,7 +555,7 @@ impl Shell {
             .or_else(work_host::client)
         {
             nodes.push((
-                "rpi-work://local".into(),
+                "para-pi://local".into(),
                 self.tr("此电脑", "This computer").into(),
                 client,
             ));

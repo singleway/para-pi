@@ -1,4 +1,4 @@
-//! Native RPC workspace and HTTP/WebSocket clients for `WorkrPi`.
+//! Native RPC workspace and HTTP/WebSocket clients for `ParaPi`.
 #![allow(
     clippy::cast_lossless,
     clippy::ignored_unit_patterns,
@@ -37,7 +37,7 @@ use work_core::{ApplyResult, ConnectionState, Event, EventKind, RunProjection};
 #[cfg(test)]
 use work_core::{OutputMode, SettlementOutcome};
 
-/// Per-user configuration shared by native `WorkrPi` clients on this device.
+/// Per-user configuration shared by native `ParaPi` clients on this device.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn native_config_directory() -> Option<std::path::PathBuf> {
     use work_downloads::storage::{Directory, directory};
@@ -682,7 +682,7 @@ impl WorkClient {
             .http
             .post(self.url("api/v1/auth/invitations/redeem")?)
             .header("x-rpi-web", "1")
-            .header("x-work-device-model", "WorkrPi Desktop")
+            .header("x-work-device-model", "ParaPi Desktop")
             .json(&json!({"ticket": ticket, "deviceKey": device_key, "easyTier": false}))
             .send()
             .await?;

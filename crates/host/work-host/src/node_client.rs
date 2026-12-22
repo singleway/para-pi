@@ -21,7 +21,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(12);
 const UPDATE_REQUIRED: &str = "请安装或更新支持远程连接的 rpi-node 扩展后重试。";
 const PIN_REQUIRED: &str =
     "严格安全模式要求 HTTPS 和已核对的节点证书指纹。请从节点生成的二维码图片连接。";
-pub const STRICT_SECURITY_ENV: &str = "RPI_WORK_STRICT_COLLABORATION";
+pub const STRICT_SECURITY_ENV: &str = "PARA_PI_STRICT_COLLABORATION";
 
 /// Freeze the desktop's collaboration policy for the lifetime of the process.
 #[must_use]

@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const EXTENSION_KIND: &str = "rpi-work-extension-design";
+pub const EXTENSION_KIND: &str = "para-pi-extension-design";
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -364,7 +364,7 @@ impl ExtensionManifest {
     /// duplicate declarations or out-of-bounds UI data.
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1 || self.kind != EXTENSION_KIND {
-            return Err("需要 schemaVersion 1 的 rpi-work-extension-design".into());
+            return Err("需要 schemaVersion 1 的 para-pi-extension-design".into());
         }
         self.pin().validate()?;
         validate_text(&self.name, 160)?;

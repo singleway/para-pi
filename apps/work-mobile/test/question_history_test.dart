@@ -219,7 +219,7 @@ Future<WorkNode> _historyNode([
 ]) async {
   const nodeId = 'node-fixture';
   final cookieName =
-      'rpi_work_desktop_${sha256.convert(utf8.encode('mobile-tls:$nodeId')).toString().substring(0, 16)}';
+      'para_pi_desktop_${sha256.convert(utf8.encode('mobile-tls:$nodeId')).toString().substring(0, 16)}';
   final token = 'a' * 64;
   final tls = await NodeTls.start();
   final server = tls.server;

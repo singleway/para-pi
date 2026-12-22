@@ -287,7 +287,7 @@ Future<WorkNode> _queueNode(List<Json> requests) async {
     final body = await utf8.decoder.bind(request).join();
     if (request.uri.path.endsWith('/redeem')) {
       response.cookies.add(
-        Cookie('rpi_work_desktop_$hash', 'a' * 64)
+        Cookie('para_pi_desktop_$hash', 'a' * 64)
           ..path = '/'
           ..secure = true,
       );

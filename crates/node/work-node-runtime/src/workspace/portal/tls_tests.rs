@@ -158,7 +158,7 @@ async fn portal_tls() {
             .env("WORK_TEST_PORTAL_PORT", port.to_string())
             .env("NO_PROXY", "*")
             .env("no_proxy", "*")
-            .env_remove("RPI_WORK_TLS_TRUST")
+            .env_remove("PARA_PI_TLS_TRUST")
             .env_remove("SSL_CERT_DIR")
             .env("SSL_CERT_FILE", dir.path().join("missing.pem"))
             .env_remove("RPI_CA_BUNDLE_FILE");
@@ -237,14 +237,14 @@ async fn exclusive_trust_rejects_platform_roots_and_fails_closed() {
         let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", std::thread::current().name().unwrap()])
             .env("WORK_TEST_EXCLUSIVE_TLS", case)
-            .env("RPI_WORK_TLS_TRUST", "exclusive")
+            .env("PARA_PI_TLS_TRUST", "exclusive")
             .env("RPI_CA_BUNDLE_FILE", &bundle)
             .env("SSL_CERT_FILE", &system)
             .env_remove("SSL_CERT_DIR")
             .env("NO_PROXY", "*")
             .env("no_proxy", "*")
             .env(
-                "RPI_WORK_EXTENSIONS_PORTAL_URL",
+                "PARA_PI_EXTENSIONS_PORTAL_URL",
                 format!("https://127.0.0.1:{port}"),
             )
             .env(
@@ -268,15 +268,15 @@ async fn exclusive_trust_rejects_platform_roots_and_fails_closed() {
             )
             .unwrap();
             cmd.env(work_downloads::DESKTOP_SETTINGS_ENV, settings)
-                .env_remove("RPI_WORK_TLS_TRUST")
+                .env_remove("PARA_PI_TLS_TRUST")
                 .env_remove("RPI_CA_BUNDLE_FILE");
         }
         match case {
             "no-file" => cmd.env_remove("RPI_CA_BUNDLE_FILE"),
             "malformed" => cmd.env("RPI_CA_BUNDLE_FILE", &invalid),
-            "typo" => cmd.env("RPI_WORK_TLS_TRUST", "exclusiv"),
+            "typo" => cmd.env("PARA_PI_TLS_TRUST", "exclusiv"),
             "http" => cmd.env(
-                "RPI_WORK_EXTENSIONS_PORTAL_URL",
+                "PARA_PI_EXTENSIONS_PORTAL_URL",
                 format!("http://{}", fallback.local_addr().unwrap()),
             ),
             _ => &mut cmd,
@@ -302,8 +302,8 @@ async fn check_exclusive(case: &str) {
     };
     settings
         .set_url(
-            "RPI_WORK_EXTENSIONS_PORTAL_URL",
-            &std::env::var("RPI_WORK_EXTENSIONS_PORTAL_URL").unwrap(),
+            "PARA_PI_EXTENSIONS_PORTAL_URL",
+            &std::env::var("PARA_PI_EXTENSIONS_PORTAL_URL").unwrap(),
         )
         .unwrap();
     if case == "injected" {
@@ -312,7 +312,7 @@ async fn check_exclusive(case: &str) {
             .add_root_certificate(reqwest::Certificate::from_pem(&pem).unwrap());
         let http = settings.configure(builder).unwrap().build().unwrap();
         let url = settings
-            .url_override("RPI_WORK_EXTENSIONS_PORTAL_URL")
+            .url_override("PARA_PI_EXTENSIONS_PORTAL_URL")
             .unwrap();
         let err = http.get(url.clone()).send().await.unwrap_err();
         assert!(tls::certificate_rejected(&err));
@@ -359,7 +359,7 @@ async fn check_exclusive(case: &str) {
             reason,
             "RPI_CA_BUNDLE_FILE must contain valid PEM certificates"
         ),
-        "typo" => assert!(reason.starts_with("Invalid RPI_WORK_TLS_TRUST")),
+        "typo" => assert!(reason.starts_with("Invalid PARA_PI_TLS_TRUST")),
         "http" => assert_eq!(reason, "Exclusive TLS trust requires HTTPS"),
         _ => panic!("unexpected case"),
     }
@@ -369,7 +369,7 @@ async fn check_package(settings: &NetworkSettings) {
     let mut request = super::tests::request();
     request.kind = Some(NativeKind::Package);
     let origin = settings
-        .url_override("RPI_WORK_EXTENSIONS_PORTAL_URL")
+        .url_override("PARA_PI_EXTENSIONS_PORTAL_URL")
         .unwrap()
         .join("release.json")
         .unwrap();

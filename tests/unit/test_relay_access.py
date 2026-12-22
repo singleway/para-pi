@@ -1,4 +1,4 @@
-"""Offline release checks for the managed WorkrPi edge."""
+"""Offline release checks for the managed ParaPi edge."""
 import hashlib
 import os
 from pathlib import Path
@@ -18,7 +18,7 @@ class RelayAccessTest(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, SCRIPT, *args], capture_output=True, text=True,
             env={**os.environ, 'GITHUB_ACTIONS': 'false',
-                 'RPI_WORK_RELAY_PASSWORD': key, 'RPI_WORK_RELAY_SHA256': fingerprint},
+                 'PARA_PI_RELAY_PASSWORD': key, 'PARA_PI_RELAY_SHA256': fingerprint},
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertNotIn(KEY, result.stdout + result.stderr)
@@ -33,7 +33,7 @@ class RelayAccessTest(unittest.TestCase):
             root = Path(name)
             self.check_key('--dart-file', root / 'client.env', '--caddy-dir', root,
                            '--upstream', '127.0.0.1:21172')
-            self.assertEqual((root / 'client.env').read_text(), f'RPI_WORK_RELAY_PASSWORD={KEY}\n')
+            self.assertEqual((root / 'client.env').read_text(), f'PARA_PI_RELAY_PASSWORD={KEY}\n')
             for scope, expected in [
                 ('bridge', 'Bearer 3b51a67d0c131e8be4f2f2050ce39fd8a73f267d3517a0885f9ee0d19a8ba82c'),
                 ('data', '/workrpi/v1/data/6417325bb538ae3a863cad94f8a54de8f0261e7f2079409dff1a258ffb875a10'),

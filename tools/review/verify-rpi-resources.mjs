@@ -11,7 +11,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const binary = process.env.RPI_WORK_SMOKE_BIN || 'rpi';
+const binary = process.env.PARA_PI_SMOKE_BIN || 'rpi';
 await fs.mkdir(path.join(repo, 'target'), { recursive: true });
 const root = await fs.mkdtemp(path.join(repo, 'target/resource-validation-'));
 const project = path.join(root, 'project'), agent = path.join(root, 'agent');

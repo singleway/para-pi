@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the upstream shared library used by WorkrPi's Android APK.
+# Build the upstream shared library used by ParaPi's Android APK.
 set -euo pipefail
 
 project_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)

@@ -100,7 +100,7 @@ def main():
               'passed': False, 'sourceSha256': hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
               'checks': checks, 'noNetwork': True, 'noModelsToolsOrUserData': True}
     try:
-        with tempfile.TemporaryDirectory(prefix='rpi-work-unix-output-') as directory:
+        with tempfile.TemporaryDirectory(prefix='para-pi-unix-output-') as directory:
             base = Path(directory)
             cargo_home = base / 'cargo'
             (cargo_home / 'registry').mkdir(parents=True)

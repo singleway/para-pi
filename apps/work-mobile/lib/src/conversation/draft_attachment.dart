@@ -9,7 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../work_language.dart';
 
-const _channel = MethodChannel('rpi_work/clipboard_attachments');
+const _channel = MethodChannel('para_pi/clipboard_attachments');
 const _invalidFile = DraftAttachmentException(
   '仅支持 PNG、JPEG 图片及 UTF-8 文本文件。',
   'Only PNG and JPEG images and UTF-8 text files are supported.',

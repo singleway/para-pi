@@ -23,7 +23,7 @@ fn compatibility_labels(tags: &[String], locale: Locale) -> Vec<&'static str> {
             "web" => "Web",
             "桌面" | "desktop" => locale.text("桌面", "Desktop"),
             "手机" | "移动端" | "mobile" => locale.text("手机", "Mobile"),
-            "桌面 / 手机" | "workrpi" => locale.text("桌面 / 手机", "Desktop / Mobile"),
+            "桌面 / 手机" | "parapi" => locale.text("桌面 / 手机", "Desktop / Mobile"),
             "通用" | "无专属界面" | "universal" => locale.text("通用", "Universal"),
             _ => continue,
         };
@@ -847,11 +847,11 @@ impl Shell {
         if tui_count > 0 {
             let warning = if chinese {
                 format!(
-                    "\n\n其中 {tui_count} 项的专属界面仅在终端（TUI）中生效，WorkrPi 桌面端不会显示这些界面。"
+                    "\n\n其中 {tui_count} 项的专属界面仅在终端（TUI）中生效，ParaPi 桌面端不会显示这些界面。"
                 )
             } else {
                 format!(
-                    "\n\nThis batch includes {tui_count} terminal-only interfaces (TUI). They won’t appear in WorkrPi Desktop."
+                    "\n\nThis batch includes {tui_count} terminal-only interfaces (TUI). They won’t appear in ParaPi Desktop."
                 )
             };
             detail.push_str(&warning);
@@ -1516,8 +1516,8 @@ impl Shell {
             .children(self.compatibility_badges(&form.entry.tags))
             .when(editing && tui_only(&form.entry.tags), |body| {
                 body.child(self.text(self.tr(
-                    "此资源的专属界面仅在终端（TUI）中生效。安装后，WorkrPi 桌面端不会显示该界面。",
-                    "This resource’s interface only works in the terminal (TUI). It won’t appear in WorkrPi Desktop after installation.",
+                    "此资源的专属界面仅在终端（TUI）中生效。安装后，ParaPi 桌面端不会显示该界面。",
+                    "This resource’s interface only works in the terminal (TUI). It won’t appear in ParaPi Desktop after installation.",
                 ), 14., palette.warning)
                     .debug_selector(|| "portal-tui-warning".into())
                     .bg(palette.warning_bg).rounded(px(6.)).p_2())
@@ -2586,7 +2586,7 @@ mod tests {
         assert!(compatibility_labels(&[], Locale::ZhCn).is_empty());
         assert!(!tui_only(&[]));
         assert!(tui_only(&[" tui ".into(), "TUI".into()]));
-        for other in ["Web", "桌面", "手机", "通用", "workrpi", "unknown"] {
+        for other in ["Web", "桌面", "手机", "通用", "parapi", "unknown"] {
             assert!(!tui_only(&[other.into()]));
             assert!(!tui_only(&["TUI".into(), other.into()]));
         }

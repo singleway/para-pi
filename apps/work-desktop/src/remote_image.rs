@@ -557,7 +557,7 @@ mod tests {
             eprintln!("No private LAN interface for the temporary share");
             return;
         };
-        let payload = "https://example.org/WorkrPi-arm64.apk?build=17802";
+        let payload = "https://example.org/ParaPi-arm64.apk?build=17802";
         let code = QrCode::encode_text(payload, QrCodeEcc::Medium).unwrap();
         let side = (code.size() as u32 + 8) * 12;
         let qr = image::GrayImage::from_fn(side, side, |x, y| {

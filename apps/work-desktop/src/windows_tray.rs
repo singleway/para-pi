@@ -125,7 +125,7 @@ pub(crate) fn install(window: &Window) {
             && let Err(error) =
                 windows_instance::publish_window(hwnd, windows_instance::INSTANCE_NAME)
         {
-            work_host::report_error(&format!("[workrpi] {error}"));
+            work_host::report_error(&format!("[parapi] {error}"));
         }
         ensure_icon();
     }

@@ -7,9 +7,9 @@
 ```powershell
 python -m unittest discover -s tests/migrations -v
 python tools/dev/migrate-idle-sessions.py `
-  --source-data "$env:LOCALAPPDATA/rpi-work/node" `
+  --source-data "$env:LOCALAPPDATA/para-pi/node" `
   --http-data "$env:USERPROFILE/.rpi-web" `
-  --default-project 'D:/Projects/rpi-work' `
+  --default-project 'D:/Projects/para-pi' `
   --exclude-session '<当前正在使用的会话 ID>'
 # 核对预检后，同一命令追加 --apply。不要照抄占位 ID。
 ```

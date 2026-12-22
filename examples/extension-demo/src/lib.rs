@@ -71,7 +71,7 @@ extern "C" fn poll(
             let done = drive.completed == drive.steps;
             let body = json!({
                 "content":[{"type":"text","text":format!("Actual DLL counter: {total} ({}/{})", drive.completed, drive.steps)}],
-                "details":{"demo":"rpi-work-counter-v1","count":total,"completed":drive.completed,"steps":drive.steps,"done":done}
+                "details":{"demo":"para-pi-counter-v1","count":total,"completed":drive.completed,"steps":drive.steps,"done":done}
             }).to_string();
             (body, done)
         };

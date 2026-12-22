@@ -135,7 +135,7 @@ impl<T: Send + 'static> CheckpointWriter<T> {
 }
 
 pub(super) fn node_scope(snapshot: &Snapshot) -> Option<String> {
-    if snapshot.node == "rpi-work://local" {
+    if snapshot.node == "para-pi://local" {
         Some("local".into())
     } else {
         let id = snapshot.node_id.as_ref().filter(|id| !id.is_empty())?;

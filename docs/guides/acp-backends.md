@@ -20,11 +20,11 @@ Recovery requires real load/resume support. Failures surface without inventing a
 
 ## Installation
 
-For local setup choose one-click installation. WorkrPi uses npm from [Node.js 22.19+](https://nodejs.org/en/download) under the desktop configuration's `agents/` directory, then rechecks after initialization. Explicit paths and environment overrides take priority. Expand the row to sign in, configure models or test a trusted executable.
+For local setup choose one-click installation. ParaPi uses npm from [Node.js 22.19+](https://nodejs.org/en/download) under the desktop configuration's `agents/` directory, then rechecks after initialization. Explicit paths and environment overrides take priority. Expand the row to sign in, configure models or test a trusted executable.
 
 ### Pi model source
 
-Use `/login` and `/model` in the terminal for independent Pi settings. Managed local Pi can reuse a saved custom provider with a standard API, key and model list after permission. OAuth, additional authentication headers and manual Pi executables are excluded. Newly started processes receive the key and children may inherit it. WorkrPi stores definitions and environment references separately. Switch to independent configuration to stop sharing with future processes. Running sessions continue.
+Use `/login` and `/model` in the terminal for independent Pi settings. Managed local Pi can reuse a saved custom provider with a standard API, key and model list after permission. OAuth, additional authentication headers and manual Pi executables are excluded. Newly started processes receive the key and children may inherit it. ParaPi stores definitions and environment references separately. Switch to independent configuration to stop sharing with future processes. Running sessions continue.
 
 ### Manual and remote setup
 
@@ -41,16 +41,16 @@ For a global pnpm install, use e.g. `pnpm add -g @agentclientprotocol/claude-age
 
 On Windows, known Claude, Codex and Pi entries referenced by standard pnpm shims are launched directly with `node.exe`. For other layouts configure the paths explicitly as described below.
 
-Redetect agents. On Unix use `command -v` and select the executable with the folder button. Ensure `node` is available for `/usr/bin/env node`. Restart in the updated environment, for example `/Applications/WorkrPi.app/Contents/MacOS/WorkrPi` on macOS.
+Redetect agents. On Unix use `command -v` and select the executable with the folder button. Ensure `node` is available for `/usr/bin/env node`. Restart in the updated environment, for example `/Applications/ParaPi.app/Contents/MacOS/ParaPi` on macOS.
 
 Set an absolute path or a single executable name in an absolute PATH directory. Arguments are JSON string arrays. OpenCode defaults to `["acp"]`.
 
 | Backend | Executable | Arguments |
 | --- | --- | --- |
-| Claude | `RPI_WORK_CLAUDE_ACP_BIN` | `RPI_WORK_CLAUDE_ACP_ARGS` |
-| Codex | `RPI_WORK_CODEX_ACP_BIN` | `RPI_WORK_CODEX_ACP_ARGS` |
-| OpenCode | `RPI_WORK_OPENCODE_ACP_BIN` | `RPI_WORK_OPENCODE_ACP_ARGS` |
-| Pi | `RPI_WORK_PI_ACP_BIN` | `RPI_WORK_PI_ACP_ARGS` |
+| Claude | `PARA_PI_CLAUDE_ACP_BIN` | `PARA_PI_CLAUDE_ACP_ARGS` |
+| Codex | `PARA_PI_CODEX_ACP_BIN` | `PARA_PI_CODEX_ACP_ARGS` |
+| OpenCode | `PARA_PI_OPENCODE_ACP_BIN` | `PARA_PI_OPENCODE_ACP_ARGS` |
+| Pi | `PARA_PI_PI_ACP_BIN` | `PARA_PI_PI_ACP_ARGS` |
 
 ### Windows
 
@@ -60,14 +60,14 @@ Select `opencode.exe` directly. For npm adapters configure `node.exe` and the in
 $node = (Get-Command node.exe -ErrorAction Stop).Source
 $packages = npm root -g
 
-$env:RPI_WORK_CLAUDE_ACP_BIN = $node
-$env:RPI_WORK_CLAUDE_ACP_ARGS = ConvertTo-Json -InputObject @((Join-Path $packages '@agentclientprotocol/claude-agent-acp/dist/index.js')) -Compress
+$env:PARA_PI_CLAUDE_ACP_BIN = $node
+$env:PARA_PI_CLAUDE_ACP_ARGS = ConvertTo-Json -InputObject @((Join-Path $packages '@agentclientprotocol/claude-agent-acp/dist/index.js')) -Compress
 
-$env:RPI_WORK_CODEX_ACP_BIN = $node
-$env:RPI_WORK_CODEX_ACP_ARGS = ConvertTo-Json -InputObject @((Join-Path $packages '@agentclientprotocol/codex-acp/dist/index.js')) -Compress
+$env:PARA_PI_CODEX_ACP_BIN = $node
+$env:PARA_PI_CODEX_ACP_ARGS = ConvertTo-Json -InputObject @((Join-Path $packages '@agentclientprotocol/codex-acp/dist/index.js')) -Compress
 
-$env:RPI_WORK_PI_ACP_BIN = $node
-$env:RPI_WORK_PI_ACP_ARGS = ConvertTo-Json -InputObject @((Join-Path $packages 'pi-acp/dist/index.js')) -Compress
+$env:PARA_PI_PI_ACP_BIN = $node
+$env:PARA_PI_PI_ACP_ARGS = ConvertTo-Json -InputObject @((Join-Path $packages 'pi-acp/dist/index.js')) -Compress
 $env:Path = "$(npm prefix -g);$env:Path"
 ```
 

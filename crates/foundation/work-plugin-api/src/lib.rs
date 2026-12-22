@@ -232,7 +232,7 @@ impl Manifest {
             .is_some_and(|(required, host)| required.matches(&host));
         if !matches!(self.schema_version, 1 | 2) || self.engines.work.len() > 128 || !compatible {
             return Err(format!(
-                "Unsupported plugin schema or Work requirement ({host_version})"
+                "Unsupported plugin schema or ParaPi requirement ({host_version})"
             ));
         }
         if self

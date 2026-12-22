@@ -309,12 +309,12 @@ impl Open {
                 None => {
                     // Reopen and fork let native select the identifier from history.
                     input
-                        .write_all(b"{\"id\":\"workrpi-open\",\"type\":\"get_state\"}\n")
+                        .write_all(b"{\"id\":\"parapi-open\",\"type\":\"get_state\"}\n")
                         .await?;
                     loop {
                         let reply: serde_json::Value =
                             serde_json::from_slice(&read_frame(&mut output, 1024 * 1024).await?)?;
-                        if reply["id"] == "workrpi-open" {
+                        if reply["id"] == "parapi-open" {
                             break reply["data"]["sessionId"]
                                 .as_str()
                                 .ok_or_else(|| {

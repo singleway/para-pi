@@ -305,7 +305,7 @@ void main() {
     expect(store.saved.notificationSound, isFalse);
     await search('关于');
     expect(find.text('更新日志'), findsOneWidget);
-    expect(find.text('WorkrPi'), findsOneWidget);
+    expect(find.text('ParaPi'), findsOneWidget);
     await search('xyz');
     expect(find.text('没有匹配的设置'), findsOneWidget);
     await tester.tap(find.byTooltip('清除搜索'));
@@ -343,14 +343,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened, isNull);
       expect(
-        find.textContaining('WorkrPi v', findRichText: true),
+        find.textContaining('ParaPi v', findRichText: true),
         findsOneWidget,
       );
       final history = find.text('历史版本');
       await tester.ensureVisible(history);
       await tester.tap(history);
       await tester.pumpAndSettle();
-      expect(opened, 'https://github.com/pi-rust/rpi-work/releases');
+      expect(opened, 'https://github.com/singleway/para-pi/releases');
     },
   );
 

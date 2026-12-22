@@ -1,4 +1,4 @@
-# WorkrPi 架构总览
+# ParaPi 架构总览
 
 本文说明 GPUI 桌面端、Flutter 移动端和共享 Rust 节点的组成。迁移与历史验收记录见归档。
 
@@ -68,11 +68,11 @@ GUI 的 HTTP 启动失败仍保留本机入口以修复配置。共享开关立�
 
 ## 数据与状态归属
 
-`<data>` 默认是用户主目录下的 `.rpi/workrpi/data/node`，升级时继续使用已存在的旧平台数据目录。`RPI_WORK_HOME` 可指定统一根目录，显式 `RPI_WORK_DATA_DIR` 优先。节点锁定 `<data>/node.lock`，项目目录在 `rpc/projects.json`，各项目会话注册表在 `rpc/projects/<id>/sessions.json`；ACP 绑定及 checkpoint 在 `rpc/agent-sessions.json`。持久化 node ID、共享偏好、监听配置和组件目录也属于节点。
+`<data>` 默认是用户主目录下的 `.rpi/parapi/data/node`，升级时继续使用已存在的旧平台数据目录。`PARA_PI_HOME` 可指定统一根目录，显式 `PARA_PI_DATA_DIR` 优先。节点锁定 `<data>/node.lock`，项目目录在 `rpc/projects.json`，各项目会话注册表在 `rpc/projects/<id>/sessions.json`；ACP 绑定及 checkpoint 在 `rpc/agent-sessions.json`。持久化 node ID、共享偏好、监听配置和组件目录也属于节点。
 
 原生 transcript、配置、revision 和恢复事实由 extcore/rpi 管理。Work 源码草稿及 provenance 在 `<project>/.rpi/work-authoring`；客户端主题、草稿、连接历史、UI 显示偏好是端侧状态。客户端缓存不成为第二份执行事实来源。
 
-节点身份与地址分离：`rpi-work://local` 是本设备入口 key；health 中的 `nodeId` 是节点标识。当前客户端仍按地址隔离缓存/凭据，尚未自动合并同节点的多个地址，也没有同时在线的多节点调度。
+节点身份与地址分离：`para-pi://local` 是本设备入口 key；health 中的 `nodeId` 是节点标识。当前客户端仍按地址隔离缓存/凭据，尚未自动合并同节点的多个地址，也没有同时在线的多节点调度。
 
 ## 三条可扩展路径
 

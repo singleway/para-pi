@@ -79,9 +79,9 @@ impl Shell {
         #[cfg(target_os = "windows")]
         use crate::windows_tray as tray;
         tray::set_menu_labels(crate::background::Labels {
-            open: self.tr("打开 WorkrPi", "Open WorkrPi"),
+            open: self.tr("打开 ParaPi", "Open ParaPi"),
             enter: self.tr("进入后台模式…", "Enter Background Mode…"),
-            quit: self.tr("退出 WorkrPi", "Quit WorkrPi"),
+            quit: self.tr("退出 ParaPi", "Quit ParaPi"),
             #[cfg(target_os = "windows")]
             running: self.tr("后台运行中", "Running in the background"),
         });

@@ -199,15 +199,15 @@ fn validate_discovery(
     }
     let expected_origin = endpoint.origin().ascii_serialization();
     let has_realtime = discovery.bindings.iter().any(|binding| {
-        binding.protocol.as_str() == "rpi-work"
+        binding.protocol.as_str() == "para-pi"
             && binding.transport.kind == NodeTransportKind::WebSocket
             && binding.transport.origin.as_deref() == Some(expected_origin.as_str())
             && binding.transport.path.as_deref() == Some("/api/v1/realtime")
-            && binding.transport.subprotocol.as_deref() == Some("rpi-work.realtime.v1")
+            && binding.transport.subprotocol.as_deref() == Some("para-pi.realtime.v1")
     });
     if !has_realtime {
         return Err(ClientError::ProtocolMismatch(
-            "node discovery omitted the Work realtime binding".into(),
+            "node discovery omitted the ParaPi realtime binding".into(),
         ));
     }
     Ok(())

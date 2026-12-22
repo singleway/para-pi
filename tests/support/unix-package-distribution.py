@@ -1,6 +1,6 @@
 """Offline Linux Package regression with private source/home/Cargo cache/target.
 Reuses the existing cache-copy helper, never downloads or mutates shared caches.
-Run: wsl --distribution Ubuntu24 --exec python3 /mnt/d/Projects/rpi-work/tests/support/unix-package-distribution.py
+Run: wsl --distribution Ubuntu24 --exec python3 /mnt/d/Projects/para-pi/tests/support/unix-package-distribution.py
 """
 import hashlib
 import importlib.util

@@ -8,7 +8,7 @@ const {startFixture}=require('../../tests/fixtures/ui-fixture.cjs');
   fixture.setQueue([{entryId:'geometry-follow-up',queue:'followUp',status:'queued',text:'完成后检查手机端设置抽屉的对比度。'},{entryId:'geometry-steer',queue:'steer',status:'queued',text:'先保留现有快捷键，不要调整键位。'}]);
   try{
     const actual=await browser.newPage({viewport:{width:1440,height:1000}}),reference=await browser.newPage({viewport:{width:1440,height:1000}});
-    for(const page of [actual,reference])await page.addInitScript(()=>localStorage.setItem('rpi-work-appearance-v1',JSON.stringify({theme:'reddit',mode:'light',density:'standard'})));
+    for(const page of [actual,reference])await page.addInitScript(()=>localStorage.setItem('para-pi-appearance-v1',JSON.stringify({theme:'reddit',mode:'light',density:'standard'})));
     await reference.goto('http://127.0.0.1:14182/prototype/');
     await actual.goto('http://127.0.0.1:14180/');
     await actual.getByRole('button',{name:'打开设置',exact:true}).click();
@@ -18,7 +18,7 @@ const {startFixture}=require('../../tests/fixtures/ui-fixture.cjs');
     await actual.getByRole('button',{name:'连接节点',exact:true}).click();
     await actual.getByRole('status').filter({hasText:'在线'}).waitFor();
     await actual.getByRole('button',{name:'返回会话',exact:true}).click();
-    await actual.locator('.project-row').filter({hasText:'rpi-work'}).click();
+    await actual.locator('.project-row').filter({hasText:'para-pi'}).click();
     await actual.locator('.sidebar-sessions').getByRole('button',{name:'为工作台添加深色模式',exact:true}).click();
     await actual.locator('.transcript').getByText('主题切换已经准备好，接下来运行组件测试。',{exact:true}).first().waitFor();
     const result={};

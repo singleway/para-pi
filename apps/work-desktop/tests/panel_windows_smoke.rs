@@ -65,7 +65,7 @@ fn run_isolated(test: &str, scenario: fn(&Window)) {
         .env(CHILD_TEST, test)
         .env("TEMP", temp.path())
         .env("TMP", temp.path())
-        .env("RPI_WORK_CONFIG_DIR", temp.path().join("config"))
+        .env("PARA_PI_CONFIG_DIR", temp.path().join("config"))
         .env_remove("WEBVIEW2_USER_DATA_FOLDER")
         .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
         .spawn()

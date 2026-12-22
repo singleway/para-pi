@@ -20,9 +20,9 @@ Real process smoke tests are ignored by default. Use isolated working and agent 
 
 | Test | Configuration |
 | --- | --- |
-| `local_workspace_smoke` restart | `RPI_WORK_SMOKE_BIN` points to installed rpi |
-| `transport_fixtures` / `installed_rpi_runtime_passes_rpc_handshake` | `RPI_WORK_RPI_BIN` points to installed rpi |
-| `transport_fixtures` / `installed_acp_adapter_passes_handshake` | `RPI_WORK_ACP_SMOKE_BIN` points to an ACP stdio adapter. `RPI_WORK_ACP_SMOKE_ARGS` accepts a JSON array of strings. |
+| `local_workspace_smoke` restart | `PARA_PI_SMOKE_BIN` points to installed rpi |
+| `transport_fixtures` / `installed_rpi_runtime_passes_rpc_handshake` | `PARA_PI_RPI_BIN` points to installed rpi |
+| `transport_fixtures` / `installed_acp_adapter_passes_handshake` | `PARA_PI_ACP_SMOKE_BIN` points to an ACP stdio adapter. `PARA_PI_ACP_SMOKE_ARGS` accepts a JSON array of strings. |
 
 ### Desktop tools
 
@@ -55,4 +55,4 @@ python3 tools/review/smoke-easytier.py --network-sdk apps/work-mobile/build/rpi-
 
 Both modes check concurrent phone access, peer isolation, unsolicited connections and other ports against a reachable control. Default mode also checks revocation, restart, relay loss and direct fallback. `--p2p` tests direct loopback peers only.
 
-For browser prototypes run `npm ci --prefix tools` and `npm run install-browser --prefix tools` or set `CHROME_PATH`. Node and resource integration lives in `tests/e2e/`. [Historical Dioxus and React tests](https://github.com/pi-rust/rpi-work/tree/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/README.md)
+For browser prototypes run `npm ci --prefix tools` and `npm run install-browser --prefix tools` or set `CHROME_PATH`. Node and resource integration lives in `tests/e2e/`. [Historical Dioxus and React tests](https://github.com/singleway/para-pi/tree/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/README.md)

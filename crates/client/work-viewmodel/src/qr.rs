@@ -2,7 +2,7 @@
 //!
 //! Generic camera and scanner apps should not be able to read a node address,
 //! a one-time authorization ticket or the node identity from a screenshot of
-//! the screen. Both the address code (`rpi-work-node-address`) and the Android
+//! the screen. Both the address code (`para-pi-node-address`) and the Android
 //! authorization code (`rpi-work-node-auth`) are wrapped in a versioned
 //! `rpi-work-qr` envelope before they become QR payloads.
 //!
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn tampered_or_truncated_envelopes_are_rejected() {
         let sealed =
-            seal(r#"{"v":1,"type":"rpi-work-node-address","address":"https://example.test"}"#);
+            seal(r#"{"v":1,"type":"para-pi-node-address","address":"https://example.test"}"#);
         let mut value: serde_json::Value = serde_json::from_str(&sealed).unwrap();
         value["d"] = serde_json::Value::String("AAAA".into());
         assert!(open(&value.to_string()).is_err());
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn legacy_plaintext_payloads_still_open() {
-        let legacy = r#"{"v":1,"type":"rpi-work-node-address","address":"https://example.test"}"#;
+        let legacy = r#"{"v":1,"type":"para-pi-node-address","address":"https://example.test"}"#;
         assert_eq!(open(legacy).unwrap(), legacy);
         assert_eq!(
             open("https://example.test:3030").unwrap(),

@@ -60,7 +60,7 @@ fn deliver(
             "-e",
             "on run argv",
             "-e",
-            "display notification (item 1 of argv) with title \"WorkrPi\"",
+            "display notification (item 1 of argv) with title \"ParaPi\"",
             "-e",
             "end run",
             "--",

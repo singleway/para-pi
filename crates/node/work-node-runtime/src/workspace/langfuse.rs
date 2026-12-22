@@ -150,7 +150,7 @@ fn timestamp(ms: u64) -> Result<String, NodeError> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
         .ok()
         .and_then(|value| value.format(&Rfc3339).ok())
-        .ok_or_else(|| NodeError::new(Kind::Internal, "invalid WorkrPi session time"))
+        .ok_or_else(|| NodeError::new(Kind::Internal, "invalid ParaPi session time"))
 }
 
 struct Langfuse {

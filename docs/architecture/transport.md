@@ -1,4 +1,4 @@
-# WorkrPi 架构与传输边界
+# ParaPi 架构与传输边界
 
 本文保留传输、消息和生命周期的详细约束。系统全貌见[架构总览](overview.md)，实际模块见[项目结构](../guides/project-structure.md)，WebSocket 协商与操作回执见[实时通道](realtime.md)，原生资源见[资源服务](resources.md)。
 
@@ -396,7 +396,7 @@ current user can access. Creating a project uses the exact selected/entered
 absolute path. Remote folder browsing and creation retain the node's root and
 API restrictions; they do not gain access to the desktop filesystem.
 
-`rpi-work://local` is a device-local UI key, not a network endpoint or a
+`para-pi://local` is a device-local UI key, not a network endpoint or a
 cross-device node ID. Web,
 Android and explicit remote connections use a reachable authenticated HTTP/WebSocket
 entry, which may be the desktop's embedded `work-node-service` sharing that same
@@ -404,14 +404,14 @@ owner. A separately started standalone server is another owner; it does not
 synchronize by sharing a directory or copying session files. HTTP routes expose
 backend discovery, bound-session access/configuration and owner-side session
 creation; a remote client never launches an ACP process on its own device.
-There is no implicit HTTP fallback or desktop `RPI_WORK_TRANSPORT=http` / `acp`
+There is no implicit HTTP fallback or desktop `PARA_PI_TRANSPORT=http` / `acp`
 selector; those environment choices remain explicit CLI alternatives.
 
 ### Local data and migration
 
-Let `<data>` be the resolved WorkrPi node directory. New installations use
-`~/.rpi/workrpi/data/node`, existing installations retain the platform `rpi-work/node` layout,
-and an explicit `RPI_WORK_DATA_DIR` takes priority. The same `<data>/node.lock` protects ownership. The native
+Let `<data>` be the resolved ParaPi node directory. New installations use
+`~/.rpi/parapi/data/node`, existing installations retain the platform `para-pi/node` layout,
+and an explicit `PARA_PI_DATA_DIR` takes priority. The same `<data>/node.lock` protects ownership. The native
 catalog is `<data>/rpc/projects.json`; each project registry is
 `<data>/rpc/projects/<id>/sessions.json`. The lazily created model/auth control
 context is separate from user projects under `<data>/rpc/control`.
@@ -454,7 +454,7 @@ specific checks. Ordinary fixture tests do not require real model calls.
 ## Shared host and CLI lanes
 
 `work-node-host` owns GUI-independent startup, HTTP configuration and ordered cleanup.
-`rpi-work serve` uses the shared foreground host, lock and workspace factory. Headless
+`para-pi serve` uses the shared foreground host, lock and workspace factory. Headless
 requires an explicit nonempty HTTP password; HTTP startup failure is fatal.
 Ctrl+C, Unix SIGTERM, or explicitly enabled stdin EOF supervise shutdown;
 there is no remote shutdown API. System-service installation is not implemented.
@@ -463,46 +463,46 @@ there is no remote shutdown API. System-service installation is not implemented.
 client. It never acquires the local data lock or silently creates an owner after
 connection failure. Default owning GUI mode still uses its in-process facade.
 
-`rpi-work` defaults to the existing node's authenticated HTTP/WebSocket entry at
-`http://127.0.0.1:13031/`. `--url`/`--node` override `RPI_WORK_URL`; the client's
-`RPI_WORK_PASSWORD` or bounded `--password-stdin` authenticates each invocation.
+`para-pi` defaults to the existing node's authenticated HTTP/WebSocket entry at
+`http://127.0.0.1:13031/`. `--url`/`--node` override `PARA_PI_URL`; the client's
+`PARA_PI_PASSWORD` or bounded `--password-stdin` authenticates each invocation.
 No plaintext credential store or cross-command login persistence is introduced.
 All new operations use typed client methods; acceptance is not settlement and
 write timeouts have unknown outcomes, without automatic replay. Watch/client
 exit detaches rather than stopping owner tasks. See the [headless guide](../guides/headless-node.md).
 
 ```text
-rpi-work --help
-rpi-work auth
-rpi-work health
-rpi-work projects
-rpi-work sessions
-rpi-work session-create PROJECT_ID
-rpi-work prompt SESSION_ID "hello"
-rpi-work watch SESSION_ID
-rpi-work abort SESSION_ID
+para-pi --help
+para-pi auth
+para-pi health
+para-pi projects
+para-pi sessions
+para-pi session-create PROJECT_ID
+para-pi prompt SESSION_ID "hello"
+para-pi watch SESSION_ID
+para-pi abort SESSION_ID
 ```
 
 Direct RPI RPC/ACP diagnostics remain explicitly opt-in; these start their own
 Agent and are not the unified node-client lane:
 
 ```text
-RPI_WORK_TRANSPORT=rpc rpi-work agent-info
-RPI_WORK_TRANSPORT=rpc rpi-work state
-RPI_WORK_TRANSPORT=rpc rpi-work messages [LIMIT] [BEFORE_ID]
-RPI_WORK_TRANSPORT=rpc rpi-work history [LIMIT] [AFTER_SEQ] [BEFORE_SEQ]
-RPI_WORK_TRANSPORT=rpc rpi-work queue [--all]
-RPI_WORK_TRANSPORT=rpc rpi-work models
-RPI_WORK_TRANSPORT=rpc rpi-work thinking-levels
-RPI_WORK_TRANSPORT=rpc rpi-work tools
-RPI_WORK_TRANSPORT=rpc rpi-work commands
-RPI_WORK_TRANSPORT=rpc rpi-work auth-status
-RPI_WORK_TRANSPORT=acp rpi-work load-session SESSION_ID
-RPI_WORK_TRANSPORT=acp rpi-work resume-session SESSION_ID
-RPI_WORK_TRANSPORT=rpc rpi-work set-config thinking '"high"'
-RPI_WORK_TRANSPORT=rpc rpi-work prompt "hello"
-RPI_WORK_TRANSPORT=acp rpi-work prompt "hello"
-RPI_WORK_TRANSPORT=acp work-cli prompt --allow "hello"
+PARA_PI_TRANSPORT=rpc para-pi agent-info
+PARA_PI_TRANSPORT=rpc para-pi state
+PARA_PI_TRANSPORT=rpc para-pi messages [LIMIT] [BEFORE_ID]
+PARA_PI_TRANSPORT=rpc para-pi history [LIMIT] [AFTER_SEQ] [BEFORE_SEQ]
+PARA_PI_TRANSPORT=rpc para-pi queue [--all]
+PARA_PI_TRANSPORT=rpc para-pi models
+PARA_PI_TRANSPORT=rpc para-pi thinking-levels
+PARA_PI_TRANSPORT=rpc para-pi tools
+PARA_PI_TRANSPORT=rpc para-pi commands
+PARA_PI_TRANSPORT=rpc para-pi auth-status
+PARA_PI_TRANSPORT=acp para-pi load-session SESSION_ID
+PARA_PI_TRANSPORT=acp para-pi resume-session SESSION_ID
+PARA_PI_TRANSPORT=rpc para-pi set-config thinking '"high"'
+PARA_PI_TRANSPORT=rpc para-pi prompt "hello"
+PARA_PI_TRANSPORT=acp para-pi prompt "hello"
+PARA_PI_TRANSPORT=acp work-cli prompt --allow "hello"
 ```
 
 The native CLI cancels ACP permission requests by default. With the explicit

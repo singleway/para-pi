@@ -42,4 +42,4 @@ Use pause or resume to control the goal. Paused time is excluded. The trash butt
 
 ## Verification
 
-[Desktop](desktop-user-guide.md) · [Providers](provider-management.md) · [Desktop limits](../../apps/work-desktop/README.md) · [Mobile limits](../../apps/work-mobile/README.md) · [Interaction rules](../architecture/session-interactions.md) · [Tests](../../tests/README.md) · [Historical Web behavior](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/codex-interactions.md)
+[Desktop](desktop-user-guide.md) · [Providers](provider-management.md) · [Desktop limits](../../apps/work-desktop/README.md) · [Mobile limits](../../apps/work-mobile/README.md) · [Interaction rules](../architecture/session-interactions.md) · [Tests](../../tests/README.md) · [Historical Web behavior](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/codex-interactions.md)

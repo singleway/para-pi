@@ -1,4 +1,4 @@
-//! Bundled `WorkrPi` workbench operations and offline help.
+//! Bundled `ParaPi` workbench operations and offline help.
 mod tools;
 
 use rpi_plugin_sdk::{
@@ -59,7 +59,7 @@ rpi_plugin_sdk::export_plugin!(|api| {
     };
     let schema = StableToolSchema {
         name: StbString::from_string(TOOL.into()),
-        description: StbString::from_string("Read the bundled WorkrPi Desktop guide for projects, conversations, drafts, attachments, approvals, review, settings, plugin installation and native dependencies, collaboration, and reply formatting. Call for help using the desktop UI and configuring plugin dependencies. Request zh-CN for Chinese questions.".into()),
+        description: StbString::from_string("Read the bundled ParaPi Desktop guide for projects, conversations, drafts, attachments, approvals, review, settings, plugin installation and native dependencies, collaboration, and reply formatting. Call for help using the desktop UI and configuring plugin dependencies. Request zh-CN for Chinese questions.".into()),
         parameters: StbString::from_string(r#"{"type":"object","properties":{"language":{"type":"string","enum":["en","zh-CN"],"default":"en"}},"additionalProperties":false}"#.into()),
     };
     let status = register(
@@ -90,8 +90,8 @@ mod tests {
 
     #[test]
     fn desktop_help_defaults_to_english_and_supports_chinese() {
-        assert!(guide_for("{}").starts_with("# WorkrPi desktop help"));
+        assert!(guide_for("{}").starts_with("# ParaPi desktop help"));
         assert_eq!(guide_for(r#"{"language":"en"}"#), GUIDE);
-        assert!(guide_for(r#"{"language":"zh-CN"}"#).starts_with("# WorkrPi 桌面使用说明"));
+        assert!(guide_for(r#"{"language":"zh-CN"}"#).starts_with("# ParaPi 桌面使用说明"));
     }
 }

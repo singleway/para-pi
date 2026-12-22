@@ -175,7 +175,7 @@ impl Security {
         Ok(Self {
             password: PasswordVerifier(Arc::new(RwLock::new(digest))),
             cookie_name: format!(
-                "rpi_work_desktop_{}",
+                "para_pi_desktop_{}",
                 crate::hex(&Sha256::digest(node_id.as_bytes())[..8])
             ),
             hosts,
@@ -780,7 +780,7 @@ pub(crate) async fn redeem_invitation(
     let proof = Proof::Invite {
         ticket: &body.ticket,
         key,
-        name: device_model(&headers).unwrap_or("WorkrPi"),
+        name: device_model(&headers).unwrap_or("ParaPi"),
     };
     match state.sharing.while_current(access, || {
         issue_device_session(&state, &mut sessions, &token, access, proof)

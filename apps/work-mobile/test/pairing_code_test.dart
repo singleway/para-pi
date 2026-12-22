@@ -310,7 +310,7 @@ void main() {
           isA<FormatException>().having(
             (error) => error.toString(),
             'redacted error',
-            'FormatException: Invalid WorkrPi authorization code.',
+            'FormatException: Invalid ParaPi authorization code.',
           ),
         ),
       );

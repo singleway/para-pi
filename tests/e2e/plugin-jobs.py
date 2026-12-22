@@ -12,8 +12,8 @@ root = Path(__file__).resolve().parents[2]
 cli, desktop, harness = [Path(path).resolve(strict=True) for path in sys.argv[1:]]
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp).resolve()
-    env = dict(os.environ, RPI_WORK_CONFIG_DIR=str(base / 'config'), RPI_CODING_AGENT_DIR=str(base / 'agent'),
-               RPI_WORK_DATA_DIR=str(base / 'node'), WORKER_DESKTOP=str(desktop))
+    env = dict(os.environ, PARA_PI_CONFIG_DIR=str(base / 'config'), RPI_CODING_AGENT_DIR=str(base / 'agent'),
+               PARA_PI_DATA_DIR=str(base / 'node'), WORKER_DESKTOP=str(desktop))
     subprocess.run([sys.executable, root / 'examples/work-plugin-workers/build.py', base], check=True, env=env)
     with tarfile.open(base / 'monitor.tar') as source:
         files = {item.name: source.extractfile(item).read() for item in source}

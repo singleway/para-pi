@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:work_mobile/main.dart';
 import 'package:work_mobile/src/android_updates.dart';
 
-const _channel = MethodChannel('rpi_work/android_updates');
+const _channel = MethodChannel('para_pi/android_updates');
 
 void main() {
   testWidgets(
@@ -106,12 +106,12 @@ void main() {
       await tester.tap(find.text('安装更新'));
       await tester.pumpAndSettle();
       expect(bridge.calls.last, 'install');
-      expect(find.textContaining('在系统设置中允许 WorkrPi 安装应用'), findsOneWidget);
+      expect(find.textContaining('在系统设置中允许 ParaPi 安装应用'), findsOneWidget);
       bridge.needsPermission = false;
       await tester.tap(find.text('安装更新'));
       await tester.pumpAndSettle();
       expect(bridge.calls.where((method) => method == 'install').length, 2);
-      expect(find.textContaining('在系统设置中允许 WorkrPi 安装应用'), findsNothing);
+      expect(find.textContaining('在系统设置中允许 ParaPi 安装应用'), findsNothing);
     },
   );
 
@@ -153,7 +153,7 @@ void main() {
       await tester.tap(find.text('更新日志'));
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('WorkrPi v', findRichText: true),
+        find.textContaining('ParaPi v', findRichText: true),
         findsOneWidget,
       );
       await tester.binding.handlePopRoute();

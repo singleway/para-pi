@@ -2,7 +2,7 @@
 use sha2::{Digest, Sha256};
 
 pub const DEFAULT_RELAY: &str = "wss://rpi-net.bigfisharc.cn";
-const PASSWORD: Option<&str> = option_env!("RPI_WORK_RELAY_PASSWORD");
+const PASSWORD: Option<&str> = option_env!("PARA_PI_RELAY_PASSWORD");
 
 fn token(scope: &str, password: Option<&str>) -> Option<String> {
     let password = password.filter(|p| super::valid_key(p))?;

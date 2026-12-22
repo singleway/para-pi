@@ -7,9 +7,9 @@
 ```powershell
 python -m unittest discover -s tests/migrations -v
 python tools/dev/migrate-idle-sessions.py `
-  --source-data "$env:LOCALAPPDATA/rpi-work/node" `
+  --source-data "$env:LOCALAPPDATA/para-pi/node" `
   --http-data "$env:USERPROFILE/.rpi-web" `
-  --default-project 'D:/Projects/rpi-work' `
+  --default-project 'D:/Projects/para-pi' `
   --exclude-session '<ACTIVE_SESSION_ID>'
 ```
 

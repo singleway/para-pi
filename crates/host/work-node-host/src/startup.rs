@@ -97,7 +97,7 @@ mod tests {
             }));
         assert_eq!(failure.kind, StartupFailureKind::RuntimeInvalidOverride);
         assert!(!failure.can_install);
-        assert!(failure.message.contains("RPI_WORK_RPI_BIN"));
+        assert!(failure.message.contains("PARA_PI_RPI_BIN"));
     }
 
     #[test]

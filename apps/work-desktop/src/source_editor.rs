@@ -891,7 +891,7 @@ impl Shell {
                                     && shell.project_keyboard_enabled()
                                 {
                                     // InputState has its own context menu. Capture the event
-                                    // so only the WorkrPi menu opens over this editor.
+                                    // so only the ParaPi menu opens over this editor.
                                     cx.stop_propagation();
                                     shell.open_source_context_menu(event.position, window, cx);
                                 } else if event.button == MouseButton::Left

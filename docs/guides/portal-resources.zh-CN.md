@@ -85,17 +85,17 @@ POST /api/v1/portal/downloads/{id}/cancel
 | 配置 | 用途 |
 | --- | --- |
 | `RPI_PORTAL_URL` | 共用资源目录根地址，默认 `https://rpi.bigfisharc.cn` |
-| `RPI_WORK_SKILLS_PORTAL_URL` | Skills 目录根地址，空值沿用共用目录 |
-| `RPI_WORK_EXTENSIONS_PORTAL_URL` | 扩展目录根地址，含供应商扩展，空值沿用共用目录 |
-| `RPI_WORK_PACKAGES_PORTAL_URL` | Package 目录根地址，空值沿用共用目录 |
+| `PARA_PI_SKILLS_PORTAL_URL` | Skills 目录根地址，空值沿用共用目录 |
+| `PARA_PI_EXTENSIONS_PORTAL_URL` | 扩展目录根地址，含供应商扩展，空值沿用共用目录 |
+| `PARA_PI_PACKAGES_PORTAL_URL` | Package 目录根地址，空值沿用共用目录 |
 | `RPI_CDN_BASE_URL` | 交给 `rpi` 的扩展归档 CDN，默认 `https://assets.bigfisharc.cn`，含桌面安装 `rpi-node` |
-| `RPI_WORK_PROVIDER_CDN_URL` | `rpi-provider` 默认归档 CDN，优先使用 `RPI_CDN_BASE_URL` 的设置 |
+| `PARA_PI_PROVIDER_CDN_URL` | `rpi-provider` 默认归档 CDN，优先使用 `RPI_CDN_BASE_URL` 的设置 |
 | `RPI_GITHUB_DOWNLOAD_PREFIX` | GitHub 发行归档加速地址，默认 `https://gh-proxy.org/`，留空可跳过加速源 |
-| `RPI_WORK_PACKAGE_RELEASES_URL` | Package 发行镜像根地址，默认 `https://github.com` |
-| `RPI_WORK_UPDATE_METADATA_URL` / `RPI_WORK_UPDATE_RELEASES_URL` | WorkrPi 正式版本元数据及桌面、Android 下载根地址 |
-| `RPI_WORK_APP_DOWNLOAD_URL` | 桌面「工作协同」的 App 下载二维码和链接，默认使用最新正式 Android ARM64 APK |
-| `RPI_WORK_RUNTIME_METADATA_URL` / `RPI_WORK_RUNTIME_RELEASES_URL` | `rpi` 正式版本元数据及下载根地址 |
-| `RPI_WORK_ANDROID_ASSET_REDIRECT_HOSTS` | Android 构建时配置的下载重定向主机，逗号分隔 |
+| `PARA_PI_PACKAGE_RELEASES_URL` | Package 发行镜像根地址，默认 `https://github.com` |
+| `PARA_PI_UPDATE_METADATA_URL` / `PARA_PI_UPDATE_RELEASES_URL` | ParaPi 正式版本元数据及桌面、Android 下载根地址 |
+| `PARA_PI_APP_DOWNLOAD_URL` | 桌面「工作协同」的 App 下载二维码和链接，默认使用最新正式 Android ARM64 APK |
+| `PARA_PI_RUNTIME_METADATA_URL` / `PARA_PI_RUNTIME_RELEASES_URL` | `rpi` 正式版本元数据及下载根地址 |
+| `PARA_PI_ANDROID_ASSET_REDIRECT_HOSTS` | Android 构建时配置的下载重定向主机，逗号分隔 |
 
 目录服务须提供 `/api/packages` 和 `/api/packages/<name>`。Package 镜像须提供 `<owner>/<repo>/releases/download/<name>-v<version>/release.json` 以及同目录的归档。Skills 领域包使用 `<owner>/<repo>/releases/download/v<version>/<name>.json` 和同目录的归档。扩展清单由 `rpi` 根据审核过的 GitHub 仓库和版本读取。归档按所用 `rpi` 版本支持的 CDN 仓库规则下载及回退。
 
@@ -118,4 +118,4 @@ python3 tests/e2e/portal-install-workflow.py
 
 脚本使用隔离项目/agent/session 目录，真实请求 portal 和 GitHub Release，安装 `rpi-todo` 当前精确版本，应用到原生会话，并通过本机回环模型驱动真实 `todo add/list`。验收必须观察原生 `Completed` settlement、实际加载清单、工具 schema 以及返回的持久任务内容；模型本身是确定性本地测试服务，不使用真实供应商密钥。
 
-证据写入 `artifacts/portal-acceptance/run-*`。覆盖的宿主、扩展和平台以每次实际记录为准。旧浏览器验证见 [历史版本](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/portal-resources.md)。
+证据写入 `artifacts/portal-acceptance/run-*`。覆盖的宿主、扩展和平台以每次实际记录为准。旧浏览器验证见 [历史版本](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/portal-resources.md)。

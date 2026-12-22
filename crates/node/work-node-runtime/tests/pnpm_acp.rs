@@ -19,7 +19,7 @@ fn pnpm_adapter_outside_desktop_path() {
                     LocalWorkspace::new(env::current_exe().unwrap(), base.join("data")).unwrap();
                 let agents = workspace.agent_backends().await.unwrap();
                 let claude = agents.iter().find(|a| a.id == "claude").unwrap();
-                if env::var_os("RPI_WORK_CLAUDE_ACP_BIN").is_some() {
+                if env::var_os("PARA_PI_CLAUDE_ACP_BIN").is_some() {
                     assert!(
                         !claude.available,
                         "Broken override must not fall back to pnpm"
@@ -85,7 +85,7 @@ done
         );
         assert!(
             child
-                .env("RPI_WORK_CLAUDE_ACP_BIN", root.join("missing"))
+                .env("PARA_PI_CLAUDE_ACP_BIN", root.join("missing"))
                 .status()
                 .unwrap()
                 .success()

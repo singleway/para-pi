@@ -498,7 +498,7 @@ Future<WorkNode> _node(Json Function(Json) command) async {
     if (request.uri.path == '/api/v1/auth/qr/redeem') {
       await request.drain<void>();
       response.cookies.add(
-        Cookie('rpi_work_desktop_$nodeHash', 'a' * 64)
+        Cookie('para_pi_desktop_$nodeHash', 'a' * 64)
           ..path = '/'
           ..secure = true,
       );

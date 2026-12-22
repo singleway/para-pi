@@ -6,13 +6,13 @@ fn cli(args: &[&str], transport: Option<&str>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_work-cli"));
     command
         .args(args)
-        .env_remove("RPI_WORK_URL")
-        .env_remove("RPI_WORK_TRANSPORT")
-        .env_remove("RPI_WORK_PASSWORD")
+        .env_remove("PARA_PI_URL")
+        .env_remove("PARA_PI_TRANSPORT")
+        .env_remove("PARA_PI_PASSWORD")
         // This must never be executed; unknown native commands fail in parsing.
-        .env("RPI_WORK_RPI_BIN", "DO_NOT_SPAWN_REAL_RPI_INVALID_BINARY");
+        .env("PARA_PI_RPI_BIN", "DO_NOT_SPAWN_REAL_RPI_INVALID_BINARY");
     if let Some(transport) = transport {
-        command.env("RPI_WORK_TRANSPORT", transport);
+        command.env("PARA_PI_TRANSPORT", transport);
     }
     command.output().expect("run CLI")
 }
@@ -72,5 +72,5 @@ fn invalid_target_and_json_do_not_echo_sensitive_arguments() {
 fn unknown_transport_is_an_explicit_error() {
     let output = cli(&["health"], Some("typo"));
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("RPI_WORK_TRANSPORT"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PARA_PI_TRANSPORT"));
 }

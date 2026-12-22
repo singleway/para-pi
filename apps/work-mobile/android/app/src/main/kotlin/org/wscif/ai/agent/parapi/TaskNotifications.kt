@@ -1,4 +1,4 @@
-package com.pirust.rpiwork
+package org.wscif.ai.agent.parapi
 
 import android.Manifest
 import android.app.Activity
@@ -85,7 +85,7 @@ internal class TaskNotifications(private val activity: Activity, private val cha
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val importance = if (defaults == 0) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
             activity.getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(channelId, "WorkrPi", importance).apply {
+                NotificationChannel(channelId, "ParaPi", importance).apply {
                     if (!sound) setSound(null, null)
                     enableVibration(vibration)
                 },
@@ -96,7 +96,7 @@ internal class TaskNotifications(private val activity: Activity, private val cha
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val notification = NotificationCompat.Builder(activity, channelId)
             .setSmallIcon(R.drawable.ic_task_notification)
-            .setContentTitle("WorkrPi")
+            .setContentTitle("ParaPi")
             .setContentText(message)
             .setDefaults(defaults)
             .setAutoCancel(true)

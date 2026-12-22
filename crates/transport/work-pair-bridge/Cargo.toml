@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 license = "MIT"
 rust-version = "1.85"
-description = "WebSocket rendezvous for pinned WorkrPi App TLS streams"
+description = "WebSocket rendezvous for pinned ParaPi App TLS streams"
 
 [dependencies]
 futures-util = { version = "0.3", features = ["sink"] }

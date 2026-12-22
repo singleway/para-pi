@@ -16,7 +16,7 @@ const {startFixture}=require('../../tests/fixtures/ui-fixture.cjs');
     await actual.getByRole('button',{name:'连接节点',exact:true}).click();
     await actual.getByRole('status').filter({hasText:'在线'}).waitFor();
     await actual.getByRole('button',{name:'返回会话',exact:true}).click();
-    await actual.locator('.project-row').filter({hasText:'rpi-work'}).click();
+    await actual.locator('.project-row').filter({hasText:'para-pi'}).click();
     await actual.locator('.sidebar-sessions').getByRole('button',{name:'为工作台添加深色模式',exact:true}).click();
     await actual.locator('.transcript').getByText('主题切换已经准备好，接下来运行组件测试。',{exact:true}).first().waitFor();
     const result={};

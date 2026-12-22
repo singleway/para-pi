@@ -265,12 +265,12 @@ class _ConnectScreenState extends State<ConnectScreen>
       setState(
         () => _error = isInvitation
             ? const _ConnectError(
-                '请使用有效的 WorkrPi 邀请链接。',
-                'Use a valid WorkrPi invitation link.',
+                '请使用有效的 ParaPi 邀请链接。',
+                'Use a valid ParaPi invitation link.',
               )
             : const _ConnectError(
-                '请使用电脑生成的有效 WorkrPi 授权二维码。',
-                'Use a valid WorkrPi authorization QR code generated on your computer.',
+                '请使用电脑生成的有效 ParaPi 授权二维码。',
+                'Use a valid ParaPi authorization QR code generated on your computer.',
               ),
       );
     }

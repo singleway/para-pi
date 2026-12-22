@@ -8,7 +8,7 @@ use gpui::{
 use super::{Shell, project_files::Tab, workbench::Workbench};
 use crate::icons::icon;
 
-const SEARCH_CONTEXT: &str = "WorkrPiWorkbenchSearch";
+const SEARCH_CONTEXT: &str = "ParaPiWorkbenchSearch";
 gpui::actions!(workbench, [NextSearchControl, PreviousSearchControl]);
 
 pub(super) struct Panel {

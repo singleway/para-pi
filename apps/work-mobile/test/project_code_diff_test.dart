@@ -15,7 +15,7 @@ import 'support/node_tls.dart';
 
 const _bundle = 'dist/WorkrPi-rpi-agent-flow.app';
 
-const _articlePath = 'content/blog/WorkrPi 插件.MD';
+const _articlePath = 'content/blog/ParaPi 插件.MD';
 const _article =
     '+++\r\ntitle = "Metadata only"\r\ndraft = true\r\n+++\r\n'
     '# 插件接入指南\n\n**正文示例**\n\n'
@@ -41,7 +41,7 @@ Future<WorkNode> _browserNode({
           .substring(0, 16);
       response.headers.add(
         HttpHeaders.setCookieHeader,
-        'rpi_work_desktop_$hash=${'ab' * 32}; Path=/; Secure; HttpOnly',
+        'para_pi_desktop_$hash=${'ab' * 32}; Path=/; Secure; HttpOnly',
       );
     }
     final path = uri.queryParameters['path'];

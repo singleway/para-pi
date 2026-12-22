@@ -29,9 +29,9 @@
 
 - [`examples/extension-demo/`](../../examples/extension-demo)：独立 Cargo workspace，真实 `cdylib` 与锁文件，不依赖邻接仓库。
 - [`tools/dev/extension-demo.mjs`](../../tools/dev/extension-demo.mjs)：隔离安装、RPC 驱动、本地模型 fixture、loopback 开发适配器与清理。
-- [`tests/harness/ui-modules/src/extension_demo.rs`](https://github.com/pi-rust/rpi-work/blob/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/harness/ui-modules/src/extension_demo.rs)：测试专用 Dioxus 页面。
-- [`apps/work-app/src/features/extensions/mod.rs`](https://github.com/pi-rust/rpi-work/blob/8c57933a73c5313ddca618ff1a93eec6fc34d695/apps/work-ui/src/features/extensions/mod.rs)：复用的宿主纯数据 widget 渲染器。
-- [`tests/modules/verify-extension-demo.cjs`](https://github.com/pi-rust/rpi-work/blob/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/modules/verify-extension-demo.cjs)：实际宿主 + DLL + 浏览器回归，不是模拟工具事件的 fixture。
+- [`tests/harness/ui-modules/src/extension_demo.rs`](https://github.com/singleway/para-pi/blob/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/harness/ui-modules/src/extension_demo.rs)：测试专用 Dioxus 页面。
+- [`apps/work-app/src/features/extensions/mod.rs`](https://github.com/singleway/para-pi/blob/8c57933a73c5313ddca618ff1a93eec6fc34d695/apps/work-ui/src/features/extensions/mod.rs)：复用的宿主纯数据 widget 渲染器。
+- [`tests/modules/verify-extension-demo.cjs`](https://github.com/singleway/para-pi/blob/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/modules/verify-extension-demo.cjs)：实际宿主 + DLL + 浏览器回归，不是模拟工具事件的 fixture。
 
 链路如下：
 
@@ -54,7 +54,7 @@
 rpi --version
 ```
 
-若 rpi 不在 PATH，设置 `RPI_WORK_SMOKE_BIN` 为明确的可执行文件路径。第一次构建可能需要从 crates.io 下载已锁定依赖。
+若 rpi 不在 PATH，设置 `PARA_PI_SMOKE_BIN` 为明确的可执行文件路径。第一次构建可能需要从 crates.io 下载已锁定依赖。
 
 ## 1. 一条命令验证原生安装与执行
 
@@ -70,7 +70,7 @@ node tools/dev/extension-demo.mjs --verify
 
 ## 2. 客户端验证
 
-用 [原生 Demo](../../examples/extension-demo/README.zh-CN.md) 中的 runner 检查计数工具及结算事件。`work-component-api` 和 GPUI 测试覆盖当前组件面板能力。Dioxus 的 Dll 与浏览器联动步骤见 [历史 Demo 指南](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/extension-demo.md)。
+用 [原生 Demo](../../examples/extension-demo/README.zh-CN.md) 中的 runner 检查计数工具及结算事件。`work-component-api` 和 GPUI 测试覆盖当前组件面板能力。Dioxus 的 Dll 与浏览器联动步骤见 [历史 Demo 指南](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/extension-demo.md)。
 
 ## 安全与协议边界
 

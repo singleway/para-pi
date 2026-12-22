@@ -543,8 +543,8 @@ impl Shell {
             )
         } else {
             self.tr(
-                "手动安装后点击「重新检测 Agent」。找不到时，用上方文件夹按钮选择启动程序。若更改了 PATH，请重启 WorkrPi。",
-                "After a manual install, click Recheck Agents. If detection fails, use the folder button above to select the executable. Restart WorkrPi after changing PATH.",
+                "手动安装后点击「重新检测 Agent」。找不到时，用上方文件夹按钮选择启动程序。若更改了 PATH，请重启 ParaPi。",
+                "After a manual install, click Recheck Agents. If detection fails, use the folder button above to select the executable. Restart ParaPi after changing PATH.",
             )
         };
         div()
@@ -612,20 +612,20 @@ impl Shell {
                             )
                             .child(
                                 self.setting_choice("agent-node-download", "Node.js", false)
-                                    .on_click(self.configured_link_action("RPI_WORK_NODEJS_PAGE_URL")),
+                                    .on_click(self.configured_link_action("PARA_PI_NODEJS_PAGE_URL")),
                             )
                     })
                     .when(agent == "opencode", |actions| {
                         actions.child(
                             self.setting_choice("agent-node-download", "Node.js", false)
-                                .on_click(self.configured_link_action("RPI_WORK_NODEJS_PAGE_URL")),
+                                .on_click(self.configured_link_action("PARA_PI_NODEJS_PAGE_URL")),
                         ).child(
                             self.setting_choice(
                                 "agent-opencode-install",
                                 self.tr("OpenCode 官方安装说明", "Official OpenCode install guide"),
                                 false,
                             )
-                            .on_click(self.configured_link_action("RPI_WORK_OPENCODE_PAGE_URL")),
+                            .on_click(self.configured_link_action("PARA_PI_OPENCODE_PAGE_URL")),
                         )
                     })
                     .child(
@@ -634,7 +634,7 @@ impl Shell {
                             self.tr("平台配置说明", "Platform instructions"),
                             false,
                         )
-                        .on_click(self.configured_link_action("RPI_WORK_ACP_GUIDE_URL")),
+                        .on_click(self.configured_link_action("PARA_PI_ACP_GUIDE_URL")),
                     ),
             )
     }

@@ -1091,7 +1091,7 @@ fn encoded_preview(block: &Block, extension: Option<&str>) -> std::io::Result<Op
     if let Some(extension) = extension {
         let suffix = format!(".{extension}");
         let mut file = tempfile::Builder::new()
-            .prefix("workrpi-attachment-")
+            .prefix("parapi-attachment-")
             .suffix(&suffix)
             .tempfile()?;
         write_encoded_file(block, file.as_file_mut())?;

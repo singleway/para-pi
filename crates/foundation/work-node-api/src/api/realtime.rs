@@ -16,7 +16,7 @@ pub use conflict::SessionConflict;
 
 pub const VERSION: u32 = 1;
 pub const PATH: &str = "/api/v1/realtime";
-pub const SUBPROTOCOL: &str = "rpi-work.realtime.v1";
+pub const SUBPROTOCOL: &str = "para-pi.realtime.v1";
 pub const MAX_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ID_BYTES: usize = 256;
 pub const MAX_EVENTS_PER_FRAME: usize = 256;

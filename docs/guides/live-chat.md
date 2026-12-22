@@ -8,12 +8,12 @@ Run `task desktop` at the repository root for local detection and startup. Use `
 task desktop -- --connect http://127.0.0.1:13031
 ```
 
-Set `RPI_WORK_PASSWORD` when prompted for authentication. Desktop tasks load the root `.env.local`. [Node connections](node-connection.md)
+Set `PARA_PI_PASSWORD` when prompted for authentication. Desktop tasks load the root `.env.local`. [Node connections](node-connection.md)
 
 ## Choose a runtime
 
 - `task`, `task dev`, `task dev:desktop` and `task desktop` launch desktop for local or remote work.
-- `rpi-work serve` starts a foreground [headless node](headless-node.md).
+- `para-pi serve` starts a foreground [headless node](headless-node.md).
 - `task node` starts independent upstream `rpi-http` on port `13030` with its own data.
 
 ## Check progress

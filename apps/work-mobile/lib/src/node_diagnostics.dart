@@ -37,7 +37,7 @@ class _NodeDiagnosticsState extends State<_NodeDiagnostics> {
   Future<void> _loadVersion() async {
     // Only the installed app's native metadata identifies this build.
     try {
-      final version = await const MethodChannel('rpi_work/app_info')
+      final version = await const MethodChannel('para_pi/app_info')
           .invokeMethod<String>('version');
       if (mounted && version is String && version.trim().isNotEmpty) {
         setState(() => _appVersion = version);

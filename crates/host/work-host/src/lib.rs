@@ -5,7 +5,7 @@ pub use work_node_host::{
     startup_failure, try_start_with,
 };
 /// Private handoff from the desktop owner to its node process and rpi launcher.
-pub const DESKTOP_AGENT_LIBRARY_ENV: &str = "RPI_WORK_DESKTOP_AGENT_LIBRARY";
+pub const DESKTOP_AGENT_LIBRARY_ENV: &str = "PARA_PI_DESKTOP_AGENT_LIBRARY";
 
 pub mod http;
 mod local_node;

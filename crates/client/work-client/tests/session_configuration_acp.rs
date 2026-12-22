@@ -16,10 +16,10 @@ fn acp_configuration_is_owned_bound_and_validated_at_the_node() {
                 ])
                 .env("WORK_CONFIG_FIXTURE_WORKER", "1")
                 .env(
-                    "RPI_WORK_CODEX_ACP_BIN",
+                    "PARA_PI_CODEX_ACP_BIN",
                     env!("CARGO_BIN_EXE_acp-workspace-fixture")
                 )
-                .env("RPI_WORK_CODEX_ACP_ARGS", "[]")
+                .env("PARA_PI_CODEX_ACP_ARGS", "[]")
                 .status()
                 .unwrap()
                 .success()

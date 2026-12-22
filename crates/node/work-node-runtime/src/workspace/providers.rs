@@ -666,7 +666,7 @@ fn write_document(
 fn lock_provider_files(store: &Store) -> Result<WorkspaceFileLock, WorkspaceError> {
     let root = store.root()?;
     plain_directory(root, true).map_err(|_| storage())?;
-    let lock_path = root.join(".rpi-work-provider.lock");
+    let lock_path = root.join(".para-pi-provider.lock");
     if let Ok(m) = std::fs::symlink_metadata(&lock_path) {
         if !ordinary(&m) {
             return Err(storage());

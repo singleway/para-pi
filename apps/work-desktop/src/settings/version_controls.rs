@@ -435,7 +435,7 @@ impl Shell {
             } else {
                 PromptLevel::Info
             },
-            &format!("{action} · WorkrPi v{version}"),
+            &format!("{action} · ParaPi v{version}"),
             Some(detail),
             &[
                 PromptButton::ok(action),
@@ -831,7 +831,7 @@ mod network_tests {
     fn editing_or_clearing_connection_fields_preserves_advanced_urls() {
         let mut saved = NetworkSettings::direct();
         saved
-            .set_url("RPI_WORK_MCP_GUIDE_URL", "https://example.com/guide")
+            .set_url("PARA_PI_MCP_GUIDE_URL", "https://example.com/guide")
             .unwrap();
         saved
             .set_url("RPI_PORTAL_URL", "https://example.com/portal")

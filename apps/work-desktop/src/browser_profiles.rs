@@ -76,7 +76,7 @@ struct Record {
 
 fn record_path(directory: &Path, name: &str) -> PathBuf {
     // Concurrent creates of the same name publish to the same record. The data-store
-    // ID inside is independent of the name, even across separate WorkrPi installs.
+    // ID inside is independent of the name, even across separate ParaPi installs.
     directory.join(format!("{:x}.json", Sha256::digest(name.as_bytes())))
 }
 

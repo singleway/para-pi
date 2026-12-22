@@ -1,7 +1,7 @@
 // Read-only integration check. Never creates/opens a session or invokes a model.
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('../../tests/support/browser.cjs');
-const base=process.env.RPI_WORK_NODE_URL||'http://127.0.0.1:43340';
+const base=process.env.PARA_PI_NODE_URL||'http://127.0.0.1:43340';
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH}),page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(7000);
  const observed=[],errors=[];page.on('pageerror',error=>errors.push(error.message));

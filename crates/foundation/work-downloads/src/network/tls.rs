@@ -40,10 +40,10 @@ fn bundle(path: &Path) -> Result<Vec<CertificateDer<'static>>, &'static str> {
 
 /// A process-enforced policy cannot be weakened by desktop settings.
 pub fn environment_exclusive() -> Result<bool, &'static str> {
-    match std::env::var_os("RPI_WORK_TLS_TRUST") {
+    match std::env::var_os("PARA_PI_TLS_TRUST") {
         None => Ok(false),
         Some(mode) if mode == "exclusive" => Ok(true),
-        Some(_) => Err("Invalid RPI_WORK_TLS_TRUST. Set it to exclusive or unset it."),
+        Some(_) => Err("Invalid PARA_PI_TLS_TRUST. Set it to exclusive or unset it."),
     }
 }
 

@@ -59,15 +59,15 @@ Override [build defaults](../../config/downloads.json) with matching environment
 | Variable | Purpose |
 | --- | --- |
 | `RPI_PORTAL_URL` | Shared catalog, default `https://rpi.bigfisharc.cn` |
-| `RPI_WORK_SKILLS_PORTAL_URL`, `RPI_WORK_EXTENSIONS_PORTAL_URL`, `RPI_WORK_PACKAGES_PORTAL_URL` | Type overrides, blank uses shared |
+| `PARA_PI_SKILLS_PORTAL_URL`, `PARA_PI_EXTENSIONS_PORTAL_URL`, `PARA_PI_PACKAGES_PORTAL_URL` | Type overrides, blank uses shared |
 | `RPI_CDN_BASE_URL` | Extension archives including rpi-node, default `https://assets.bigfisharc.cn` |
-| `RPI_WORK_PROVIDER_CDN_URL` | Provider fallback when the general CDN is unset |
+| `PARA_PI_PROVIDER_CDN_URL` | Provider fallback when the general CDN is unset |
 | `RPI_GITHUB_DOWNLOAD_PREFIX` | GitHub archive accelerator, default `https://gh-proxy.org/`. Clear to skip the accelerator. |
-| `RPI_WORK_PACKAGE_RELEASES_URL` | Package mirror, default `https://github.com` |
-| `RPI_WORK_UPDATE_METADATA_URL`, `RPI_WORK_UPDATE_RELEASES_URL` | App releases |
-| `RPI_WORK_APP_DOWNLOAD_URL` | Collaboration APK link and QR |
-| `RPI_WORK_RUNTIME_METADATA_URL`, `RPI_WORK_RUNTIME_RELEASES_URL` | rpi releases |
-| `RPI_WORK_ANDROID_ASSET_REDIRECT_HOSTS` | Comma-separated Android redirect hosts |
+| `PARA_PI_PACKAGE_RELEASES_URL` | Package mirror, default `https://github.com` |
+| `PARA_PI_UPDATE_METADATA_URL`, `PARA_PI_UPDATE_RELEASES_URL` | App releases |
+| `PARA_PI_APP_DOWNLOAD_URL` | Collaboration APK link and QR |
+| `PARA_PI_RUNTIME_METADATA_URL`, `PARA_PI_RUNTIME_RELEASES_URL` | rpi releases |
+| `PARA_PI_ANDROID_ASSET_REDIRECT_HOSTS` | Comma-separated Android redirect hosts |
 
 Serve `/api/packages` and `/api/packages/<name>`. Under `<owner>/<repo>/releases/download/` provide `<name>-v<version>/release.json` for packages or `v<version>/<name>.json` for skill bundles with adjacent archives.
 
@@ -88,4 +88,4 @@ WORK_PORTAL_NATIVE_BIN="/absolute/path/to/reviewed/rpi" \
 python3 tests/e2e/portal-install-workflow.py
 ```
 
-The isolated workflow fetches the current exact `rpi-todo` release from live sources, installs it into a native session and runs `todo add/list` using a deterministic loopback model. Check `Completed`, loaded inventory, tool schema and persistent task content in `artifacts/portal-acceptance/run-*`. [Historical browser run](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/portal-resources.md)
+The isolated workflow fetches the current exact `rpi-todo` release from live sources, installs it into a native session and runs `todo add/list` using a deterministic loopback model. Check `Completed`, loaded inventory, tool schema and persistent task content in `artifacts/portal-acceptance/run-*`. [Historical browser run](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/portal-resources.md)

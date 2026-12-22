@@ -642,7 +642,7 @@ fn advertised_address_cannot_be_local_or_contain_secrets() {
         assert!(error.contains("HTTP(S)"), "{error}");
     }
     for value in [
-        "rpi-work://local",
+        "para-pi://local",
         "http://localhost:3031/",
         "http://127.0.0.1:3031/",
         "http://[::1]:3031/",

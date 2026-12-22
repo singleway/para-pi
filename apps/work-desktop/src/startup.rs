@@ -415,7 +415,7 @@ impl Shell {
                             }
                         }
                         Err(error) => {
-                            eprintln!("Unable to reconnect to Work node: {error}");
+                            eprintln!("Unable to reconnect to ParaPi node: {error}");
                             recovery.state = RecoveryState::Failed;
                         }
                     }

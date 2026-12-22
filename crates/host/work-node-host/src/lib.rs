@@ -32,10 +32,10 @@ pub use service::{LOCAL_SERVICE_FLAG, SERVICE_FLAG, run as run_node_service};
 pub use startup::{StartupFailure, StartupFailureKind};
 pub use work_node_api::api::{LOCAL_CONTROL_IPC, LOCAL_CONTROL_ORIGIN};
 
-pub const LOCAL_CONTROL_ENDPOINT_ENV: &str = "RPI_WORK_LOCAL_CONTROL_ENDPOINT";
+pub const LOCAL_CONTROL_ENDPOINT_ENV: &str = "PARA_PI_LOCAL_CONTROL_ENDPOINT";
 
-pub const WORK_NODE_EXTENSION: &str = "rpi-work-node";
-pub const WORK_NODE_PROTOCOL: &str = "rpi-work";
+pub const WORK_NODE_EXTENSION: &str = "para-pi-node";
+pub const WORK_NODE_PROTOCOL: &str = "para-pi";
 pub const WORK_NODE_OPERATIONS: &[&str] = &[
     "project.list",
     "session.list",

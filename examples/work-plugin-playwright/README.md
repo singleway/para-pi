@@ -1,6 +1,6 @@
 # Playwright 离线检查
 
-可选的 WorkrPi v2 插件 `example.playwright` 提供输入区按钮和随包技能 `playwright-offline`。发送草稿后，已启用技能的本机 RPI 会话可通过 `bash` 调用 Node.js 脚本。每次运行启动独立的无头 Chromium，创建临时上下文，逐个打开标签页，读取页面和可见的 `iframe srcdoc`，截图并关闭浏览器。不会读取或同步工作台的标签、账号、Cookie 或浏览器配置。宿主无需安装 Playwright，也没有新增桌面工具或原生扩展。
+可选的 ParaPi v2 插件 `example.playwright` 提供输入区按钮和随包技能 `playwright-offline`。发送草稿后，已启用技能的本机 RPI 会话可通过 `bash` 调用 Node.js 脚本。每次运行启动独立的无头 Chromium，创建临时上下文，逐个打开标签页，读取页面和可见的 `iframe srcdoc`，截图并关闭浏览器。不会读取或同步工作台的标签、账号、Cookie 或浏览器配置。宿主无需安装 Playwright，也没有新增桌面工具或原生扩展。
 
 ## 在源码目录试跑
 
@@ -26,7 +26,7 @@ node resources/playwright-offline/inspect.cjs resources/playwright-offline/examp
 
 输入为项目内 UTF-8 `.html` 或 `.htm` 相对路径。脚本读取文件后用 `setContent` 渲染，禁用页面 JavaScript、Service Worker 和网络请求。请用内联样式和直接嵌入主文档的 `iframe srcdoc`。没有静态服务器，不解析相邻文件或提取 `iframe src` 子页面。仅检查可信静态样例，离线模式无法防止超大页面耗尽本机资源。文字和截图可能含有私密信息，分享或提交前请检查。每次运行使用新目录，失败时可能留下部分截图，以命令成功并返回报告路径为准。
 
-## 打包与接入 WorkrPi
+## 打包与接入 ParaPi
 
 在示例目录执行以下命令。Python 3 脚本按固定清单生成未压缩 POSIX ustar，只包含根目录 `plugin.json`、`SKILL.md`、`inspect.cjs` 和两个 HTML 文件。无需安装运行依赖即可打包。
 
@@ -35,7 +35,7 @@ python3 package.py example.playwright-1.0.0.tar
 tar -tf example.playwright-1.0.0.tar
 ```
 
-1. 在 WorkrPi 0.1.59 系列兼容版本中启动本机 rpi 节点，打开「设置 → 集成 → 资源目录 → 已安装 → 插件 → 导入插件 TAR」。核对归档和随包技能后按需确认安装。导入会向本机 rpi 全局资源目录登记技能，单独试跑无需导入。安装插件不会下载 Node.js、npm 依赖或浏览器。
+1. 在 ParaPi 0.1.59 系列兼容版本中启动本机 rpi 节点，打开「设置 → 集成 → 资源目录 → 已安装 → 插件 → 导入插件 TAR」。核对归档和随包技能后按需确认安装。导入会向本机 rpi 全局资源目录登记技能，单独试跑无需导入。安装插件不会下载 Node.js、npm 依赖或浏览器。
 2. 在要检查的项目根目录执行上面的两条依赖准备命令。若直接以此示例目录作为项目且已试跑，可复用现有环境。保持安装的技能目录不变。建议在项目忽略 `.work-playwright/` 和 `playwright-report-*/`。
 3. 在该项目的本机 RPI 会话打开「当前会话能力 → 管理能力」，选择 `playwright-offline`，确认可用 `read`、`bash`，保存并核对已加载项。终端和会话都要能找到 `node`。
 4. 点击输入区的「Playwright 离线检查」，核对草稿后发送。按钮只插入草稿。也可以直接发送“请用 playwright-offline 检查项目里的 demo/a.html 和 demo/b.html，列出页面和框架截图”。技能按已安装的 `SKILL.md` 所在位置找到脚本，以当前项目为工作目录。

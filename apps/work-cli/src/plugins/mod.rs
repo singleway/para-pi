@@ -14,7 +14,7 @@ use work_host::plugins::catalog::{self, Catalog};
 
 type PluginIndexes = HashMap<Option<Url>, Result<(Url, Catalog), String>>;
 
-const HOST_VERSION: &str = env!("RPI_WORK_DESKTOP_VERSION");
+const HOST_VERSION: &str = env!("PARA_PI_DESKTOP_VERSION");
 
 pub(crate) enum Command {
     Install(String, Option<String>, BTreeSet<String>),
@@ -51,9 +51,7 @@ impl Command {
             ("search", [query]) if !query.starts_with('-') => {
                 Ok(Self::Search(Some(query.clone()), source))
             }
-            _ => Err(format!(
-                "Invalid arguments for rpi-work {name} (see --help)"
-            )),
+            _ => Err(format!("Invalid arguments for para-pi {name} (see --help)")),
         }
     }
 }

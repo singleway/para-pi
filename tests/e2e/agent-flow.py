@@ -93,7 +93,7 @@ if __name__ == '__main__':
         (agent/'models.json').write_text(json.dumps({'providers':{'fixture':provider}}))
         (agent/'settings.json').write_text(json.dumps({'defaultProvider':'fixture','defaultModel':'fixture'}))
         env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root),
-                   RPI_WORK_CONFIG_DIR=str(root/'config'),RPI_CODING_AGENT_DIR=str(agent),FLOW_FIXTURE_RPI=str(Path(sys.argv[2]).resolve(strict=True)))
+                   PARA_PI_CONFIG_DIR=str(root/'config'),RPI_CODING_AGENT_DIR=str(agent),FLOW_FIXTURE_RPI=str(Path(sys.argv[2]).resolve(strict=True)))
         subprocess.run([str(Path(sys.argv[1]).resolve(strict=True)), 'data::agent_flow::tests::real_worktree_sessions',
                         '--exact','--ignored','--nocapture'],cwd=root,env=env,check=True,timeout=75)
         calls.clear()

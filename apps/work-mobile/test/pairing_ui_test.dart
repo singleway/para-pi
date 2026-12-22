@@ -778,7 +778,7 @@ void main() {
     },
     '015 a malformed authorization gives localized feedback': (flow) async {
       await flow.select(['a generic QR value']);
-      expect(find.text('请使用电脑生成的有效 WorkrPi 授权二维码。'), findsOneWidget);
+      expect(find.text('请使用电脑生成的有效 ParaPi 授权二维码。'), findsOneWidget);
       expect(find.text('授权并打开'), findsNothing);
     },
     '016 multiple codes require an unambiguous retry': (flow) async {

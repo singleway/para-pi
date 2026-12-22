@@ -68,7 +68,7 @@ async fn rpc_fixture_round_trip_matches_responses_and_events() {
         .request(
             session.id(),
             "get_session_branch",
-            json!({"customTypes":["rpi-work:fixture"],"limit":10}),
+            json!({"customTypes":["para-pi:fixture"],"limit":10}),
         )
         .await
         .unwrap();
@@ -371,7 +371,7 @@ async fn acp_load_and_config_do_not_invent_catalog_or_history_operations() {
 #[ignore = "requires a local rpi RPC runtime"]
 async fn installed_rpi_runtime_passes_rpc_handshake() {
     let executable =
-        std::env::var_os("RPI_WORK_RPI_BIN").map_or_else(|| PathBuf::from("rpi"), PathBuf::from);
+        std::env::var_os("PARA_PI_RPI_BIN").map_or_else(|| PathBuf::from("rpi"), PathBuf::from);
     let cwd = std::env::current_dir().expect("current directory");
 
     let rpc = AgentClient::spawn_rpc(&executable, &cwd)
@@ -408,7 +408,7 @@ async fn installed_rpi_runtime_passes_rpc_handshake() {
                     .request(
                         session.id(),
                         "get_session_branch",
-                        json!({"customTypes":["rpi-work:smoke"],"limit":20}),
+                        json!({"customTypes":["para-pi:smoke"],"limit":20}),
                     )
                     .await
                     .expect("real RPC explicit custom-entry query");
@@ -438,12 +438,12 @@ async fn installed_rpi_runtime_passes_rpc_handshake() {
 }
 
 #[tokio::test]
-#[ignore = "requires an ACP adapter selected by RPI_WORK_ACP_SMOKE_BIN"]
+#[ignore = "requires an ACP adapter selected by PARA_PI_ACP_SMOKE_BIN"]
 async fn installed_acp_adapter_passes_handshake() {
     let executable = PathBuf::from(
-        std::env::var_os("RPI_WORK_ACP_SMOKE_BIN").expect("set RPI_WORK_ACP_SMOKE_BIN"),
+        std::env::var_os("PARA_PI_ACP_SMOKE_BIN").expect("set PARA_PI_ACP_SMOKE_BIN"),
     );
-    let args = std::env::var("RPI_WORK_ACP_SMOKE_ARGS").unwrap_or_else(|_| "[]".into());
+    let args = std::env::var("PARA_PI_ACP_SMOKE_ARGS").unwrap_or_else(|_| "[]".into());
     let args: Vec<String> =
         serde_json::from_str(&args).expect("ACP arguments must be a JSON array");
     let cwd = std::env::current_dir().expect("current directory");

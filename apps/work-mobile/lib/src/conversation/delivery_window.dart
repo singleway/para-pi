@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 class DeliveryWindow {
   DeliveryWindow(this.onExpired);
 
-  static const _channel = MethodChannel('rpi_work/follow_up_delivery');
+  static const _channel = MethodChannel('para_pi/follow_up_delivery');
   static int _next = 0;
   final VoidCallback onExpired;
   int? _token;

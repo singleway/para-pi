@@ -15,8 +15,8 @@ PLATFORMS = {
     "x86_64-pc-windows-msvc": ("windows-x64", "zip", "zip"),
     "aarch64-pc-windows-msvc": ("windows-arm64", "zip", "zip"),
     # The macOS updater in v0.1.56 already reads the branded keys.
-    "x86_64-apple-darwin-workrpi": ("macos-x64", "zip", "tar.gz"),
-    "aarch64-apple-darwin-workrpi": ("macos-arm64", "zip", "tar.gz"),
+    "x86_64-apple-darwin-parapi": ("macos-x64", "zip", "tar.gz"),
+    "aarch64-apple-darwin-parapi": ("macos-arm64", "zip", "tar.gz"),
     "x86_64-unknown-linux-gnu": ("linux-x64", "tar.gz", "tar.gz"),
     "aarch64-unknown-linux-gnu": ("linux-arm64", "tar.gz", "tar.gz"),
 }
@@ -54,9 +54,9 @@ def create(root: Path, tag: str, notes: str, key_pem: str, output: Path) -> dict
         raise ValueError("Release upload directory must be empty")
     artifacts = {}
     for target, (platform, desktop_ext, cli_ext) in PLATFORMS.items():
-        artifacts[target] = collect(root, output, f"WorkrPi-{platform}.{desktop_ext}")
-        collect(root, output, f"rpi-work-cli-{platform}.{cli_ext}")
-    collect(root, output, "WorkrPi-android-arm64.apk")
+        artifacts[target] = collect(root, output, f"ParaPi-{platform}.{desktop_ext}")
+        collect(root, output, f"pi-para-cli-{platform}.{cli_ext}")
+    collect(root, output, "ParaPi-android-arm64.apk")
     manifest = {"schema": 1, "version": version, "notes": notes, "artifacts": artifacts}
     manifest_name = "workrpi-update.json"
     document = output / manifest_name

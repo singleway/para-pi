@@ -28,7 +28,7 @@ node --check tools/review/verify-rpi-resources.mjs
 node tools/review/verify-rpi-resources.mjs --native
 ```
 
-脚本：[verify-rpi-resources.mjs](../../tools/review/verify-rpi-resources.mjs)。可通过 `RPI_WORK_SMOKE_BIN` 指定宿主；省略 `--native` 会跳过原生构建部分，不代表完整验证通过。依赖 Node.js、rpi、Rust 工具链和本机已缓存的锁定 Cargo 依赖；离线缺依赖时应报告未完成，不擅自联网或升级。
+脚本：[verify-rpi-resources.mjs](../../tools/review/verify-rpi-resources.mjs)。可通过 `PARA_PI_SMOKE_BIN` 指定宿主；省略 `--native` 会跳过原生构建部分，不代表完整验证通过。依赖 Node.js、rpi、Rust 工具链和本机已缓存的锁定 Cargo 依赖；离线缺依赖时应报告未完成，不擅自联网或升级。
 
 隔离措施：新建项目、HOME/USERPROFILE、APPDATA、agent 和会话目录；子进程只继承必要 OS 环境，显式指定本地模型和假 API key；`RPI_CODING_AGENT_DIR` 重定位、`RPI_OFFLINE=1`、`CARGO_NET_OFFLINE=true`。Cargo/Rustup 使用现有工具链及缓存，构建输出在隔离目录。测试不读取用户 Agent 凭据/会话，不安装到用户资源目录；内置工具只验证发送给模型的 schema，不执行文件/终端操作。
 

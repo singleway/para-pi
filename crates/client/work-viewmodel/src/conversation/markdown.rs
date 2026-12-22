@@ -905,13 +905,13 @@ mod tests {
     #[test]
     fn table_file_links_become_project_paths_not_external_hrefs() {
         let output = view(
-            "| 文件 | 用途 |\n|---|---|\n| [素材包](docs/social/workrpi-wechat-beta.zip) | 下载 |\n| [外链](https://example.org/a) | 网页 |\n| [越界](../secret.md) | 拦截 |",
+            "| 文件 | 用途 |\n|---|---|\n| [素材包](docs/social/parapi-wechat-beta.zip) | 下载 |\n| [外链](https://example.org/a) | 网页 |\n| [越界](../secret.md) | 拦截 |",
         );
         let rows = output["nodes"][0]["children"][1]["children"]
             .as_array()
             .unwrap();
         let cell = &rows[0]["children"][0]["children"][0];
-        assert_eq!(cell["path"], "docs/social/workrpi-wechat-beta.zip");
+        assert_eq!(cell["path"], "docs/social/parapi-wechat-beta.zip");
         assert!(cell["href"].is_null());
         let external = &rows[1]["children"][0]["children"][0];
         assert_eq!(external["href"], "https://example.org/a");

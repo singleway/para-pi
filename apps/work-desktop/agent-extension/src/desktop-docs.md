@@ -1,4 +1,4 @@
-# WorkrPi desktop help
+# ParaPi desktop help
 
 **English** · [简体中文](desktop-docs.zh-CN.md)
 
@@ -132,11 +132,11 @@ The title shows the project and session, prefixed by the node for remote or mult
 - Expand the attention list for requests, approvals and unread failures. Opening a failure clears its alert. Outstanding requests remain until resolved.
 - Press **⌘K** (Ctrl+K on Windows/Linux) to search projects and sessions across connected nodes. Type `>` for actions. Use **⌘F** or **Ctrl+F** for loaded messages, then **Search all history** for older messages or **Include tool output** for tool results. Enter and Shift+Enter move between matches.
 - When the agent opens a page over the conversation, click **Back to chat** in the notice. The notice goes away when you start interacting with the page.
-- In a local project's **⋯** menu, choose **Open Saved rpi Conversations**. Choose **Continue** to reopen the original conversation. If a terminal is using it, choose **Preview** and refresh to see recent saved text without acquiring the writer lease. Exit the terminal session before continuing in WorkrPi.
+- In a local project's **⋯** menu, choose **Open Saved rpi Conversations**. Choose **Continue** to reopen the original conversation. If a terminal is using it, choose **Preview** and refresh to see recent saved text without acquiring the writer lease. Exit the terminal session before continuing in ParaPi.
 - To return a local rpi conversation to the terminal, wait for active work, approvals and queued messages to finish. Right-click the conversation and choose **Manage Conversation → Close Agent**. History stays available for reopening.
 - Use the session menu to rename, pin, archive or restore. Archives sync across devices. Recover hidden projects and archives at the bottom of the sidebar. Hiding affects only this device. Removing a project from the node hides it everywhere but keeps files and history. Add the same directory to regain access.
 - Open **Context** below the composer for the current node and model. Open Settings via the gear or **⌘,** / **Ctrl+,**.
-- Enable **Settings → Notifications → Session completion and approval notifications**. Search for “completion notification” to find the switch. WorkrPi shows an in-app alert in the foreground and sends a system notification in the background. Click **Send test notification** to check system delivery.
+- Enable **Settings → Notifications → Session completion and approval notifications**. Search for “completion notification” to find the switch. ParaPi shows an in-app alert in the foreground and sends a system notification in the background. Click **Send test notification** to check system delivery.
 - Click **Help** beside **New Conversation** to start a regular local rpi session in **Scratch Project**. Each click starts a new session. The folder and history persist. Attach screenshots, copy replies, stop a run or use enabled desktop tools. Reopen, archive or delete the conversation from the sidebar.
 
 ## Choose an agent
@@ -211,7 +211,7 @@ In **Settings → Integrations → Plugin Management**, select a plugin’s sett
 
 ### Native dependencies
 
-Desktop and `rpi-work` check external dependencies in the running local node's global catalog before bundled resources. Resolve missing versions or digest mismatches there and retry. A failed dependency check preserves the registered version. Read-only panels render natively. Interactive panels on macOS use approved capabilities. Reimport the archive to authorize again.
+Desktop and `para-pi` check external dependencies in the running local node's global catalog before bundled resources. Resolve missing versions or digest mismatches there and retry. A failed dependency check preserves the registered version. Read-only panels render natively. Interactive panels on macOS use approved capabilities. Reimport the archive to authorize again.
 
 In `plugin.json` schema 2, declare exact names and SemVer ranges in `dependencies`.
 
@@ -229,10 +229,10 @@ Match bundled `resources` by kind, name and version or reuse a global resource. 
 
 ## Connect a computer or phone
 
-On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow WorkrPi Connections**. Check the address and certificate fingerprint on the host.
+On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow ParaPi Connections**. Check the address and certificate fingerprint on the host.
 
 - **Settings → Collaboration → Connect to Another Computer** offers nearby nodes, manual addresses, recent connections and QR images. Enable **LAN Discovery** on the host for local announcements. Disconnect to keep the recent entry. Removing the node from the sidebar also clears that entry, even offline. Saved passwords and remote data remain.
-- Click **Show QR Code** in Collaboration. Scan with WorkrPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
+- Click **Show QR Code** in Collaboration. Scan with ParaPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
 - Under **Settings → Collaboration → Remote Discovery**, enable **Allow Remote Pairing and Reconnection** and restart when prompted. With a working pairing service, Android and iOS can pair over Wi-Fi or mobile data. The phone saves its device key in secure storage and renews access automatically. Open the computer from **Recent connections** and check the binding ID in **Connection diagnostics**. On the computer, choose **Requirements** before setup, **Bind Device** to display the code or **Manage Devices** to review and revoke access.
 - Under **Sign-in and Security → Shared Password**, use **Set Password** or **Change Password**. Saving invalidates existing logins and unused codes immediately. For **Two-Factor Authentication**, scan with an authenticator and enter six digits. This applies to desktop and mobile password logins. QR and Web sign-in remain independent of 2FA.
 - **Settings → Collaboration → Browser Access** controls Web access and **Web Trusted Domains** separately. Web uses the same password.
@@ -241,12 +241,12 @@ Pause connections to suspend client access. Turning local collaboration off also
 
 ## Background operation
 
-Open **Settings → General → Background Mode** in the local workbench on macOS, Windows or Linux. If Allow WorkrPi Connections is on, scan the single-use code in WorkrPi on your phone. With Web access enabled, you can choose **Open Web and Go to Background**. **Go to Background** keeps the local node and tasks running even when remote access is off.
+Open **Settings → General → Background Mode** in the local workbench on macOS, Windows or Linux. If Allow ParaPi Connections is on, scan the single-use code in ParaPi on your phone. With Web access enabled, you can choose **Open Web and Go to Background**. **Go to Background** keeps the local node and tasks running even when remote access is off.
 
-- **Settings → General → Minimize to tray on close** is on by default on macOS and Windows. The minimize button always minimizes normally. Click **×** to keep tasks running in the background and request a system notification. With the switch off, closing the last window checks for unsaved files and quits WorkrPi.
+- **Settings → General → Minimize to tray on close** is on by default on macOS and Windows. The minimize button always minimizes normally. Click **×** to keep tasks running in the background and request a system notification. With the switch off, closing the last window checks for unsaved files and quits ParaPi.
 - **macOS** — Choose **Show Workbench** from the menu bar to restore the window, or press `⌘Q` to quit. The menu bar also offers background mode.
-- **Windows** — Click the WorkrPi tray icon to restore the window. Right-click it to enter background mode or choose **Quit WorkrPi**. If notifications are blocked, hover over the tray icon to check the background status.
-- **Linux** — **Minimize on close** is off by default. Turn it on to minimize the window on close and request a background notification. Restore it from the taskbar or window switcher. Desktops with a compatible tray also offer **Enter Background Mode…** in the WorkrPi menu.
+- **Windows** — Click the ParaPi tray icon to restore the window. Right-click it to enter background mode or choose **Quit ParaPi**. If notifications are blocked, hover over the tray icon to check the background status.
+- **Linux** — **Minimize on close** is off by default. Turn it on to minimize the window on close and request a background notification. Restore it from the taskbar or window switcher. Desktops with a compatible tray also offer **Enter Background Mode…** in the ParaPi menu.
 
 ## Formatting replies
 

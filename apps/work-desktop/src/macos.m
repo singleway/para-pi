@@ -122,7 +122,7 @@ bool work_mac_notify(const char *bytes, size_t length, bool allow_prompt, void *
     void (^finish)(NSError *) = ^(NSError *error) {
         bool denied = notification_permission_error(error);
         if (error && !denied) {
-            NSLog(@"WorkrPi notification failed (%@/%ld)", error.domain, (long)error.code);
+            NSLog(@"ParaPi notification failed (%@/%ld)", error.domain, (long)error.code);
         }
         report(context, error == nil, denied);
     };
@@ -132,7 +132,7 @@ bool work_mac_notify(const char *bytes, size_t length, bool allow_prompt, void *
             return;
         }
         UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-        content.title = @"WorkrPi";
+        content.title = @"ParaPi";
         content.body = message;
         UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString
                                                                                 content:content
@@ -296,18 +296,18 @@ bool work_mac_install_icons(
         return false;
     }
     button.image = menuImage;
-    button.toolTip = @"WorkrPi";
-    [button setAccessibilityLabel:@"WorkrPi"];
+    button.toolTip = @"ParaPi";
+    [button setAccessibilityLabel:@"ParaPi"];
 
     static WorkStatusMenuTarget *target;
     target = [WorkStatusMenuTarget new];
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"WorkrPi"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"ParaPi"];
     NSMenuItem *show = [menu addItemWithTitle:@"显示工作窗口" action:@selector(showWorkbench:) keyEquivalent:@""];
     show.target = target;
     NSMenuItem *background = [menu addItemWithTitle:@"进入后台模式…" action:@selector(openBackgroundMode:) keyEquivalent:@""];
     background.target = target;
     [menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *quit = [menu addItemWithTitle:@"退出 WorkrPi" action:@selector(terminate:) keyEquivalent:@""];
+    NSMenuItem *quit = [menu addItemWithTitle:@"退出 ParaPi" action:@selector(terminate:) keyEquivalent:@""];
     quit.target = NSApp;
     item.menu = menu;
     workbenchStatusItem = item;

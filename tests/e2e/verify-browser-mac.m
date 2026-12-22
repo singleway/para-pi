@@ -320,7 +320,7 @@ int main(int argc, const char **argv) {
         [app finishLaunching];
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 480)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-        window.title = @"WorkrPi browser regression";
+        window.title = @"ParaPi browser regression";
         [window orderFront:nil];
         if (argc == 3) {
             checkRemoval(window.contentView, argv[2], @"rpiRemovalFixture");

@@ -51,7 +51,7 @@ def fixture_assets():
 
 
 def main(host, native):
-    root = pathlib.Path(tempfile.mkdtemp(prefix='workrpi-portal-batch-')).resolve()
+    root = pathlib.Path(tempfile.mkdtemp(prefix='parapi-portal-batch-')).resolve()
     agent = root / 'agent'
     agent.mkdir()
     offers = {name: OLD for name in NAMES}
@@ -98,7 +98,7 @@ def main(host, native):
             'RPI_CODING_AGENT_DIR': str(agent), 'RPI_DISABLE_UPDATE_CHECK': '1',
             'WORK_PORTAL_TEST_ROOT': str(root), 'WORK_PORTAL_NATIVE_BIN': str(native),
             'WORK_PORTAL_NATIVE_SHA256': hashlib.sha256(native.read_bytes()).hexdigest(),
-            'RPI_WORK_PACKAGES_PORTAL_URL': mirror, 'RPI_WORK_PACKAGE_RELEASES_URL': mirror,
+            'PARA_PI_PACKAGES_PORTAL_URL': mirror, 'PARA_PI_PACKAGE_RELEASES_URL': mirror,
             'HTTPS_PROXY': mirror, 'NO_PROXY': '127.0.0.1,localhost',
         }
         with (root / 'host.log').open('w') as log, subprocess.Popen(

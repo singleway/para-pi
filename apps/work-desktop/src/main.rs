@@ -1,4 +1,4 @@
-//! Native GPUI workbench for WorkrPi.
+//! Native GPUI workbench for ParaPi.
 //!
 //! Everything renderer-independent comes from `work-viewmodel`; this binary only
 //! provides windowing, layout and input.
@@ -32,7 +32,7 @@ use gpui::{
 };
 use shell::{Shell, workbench::Workbench};
 
-const PRODUCT_NAME: &str = "WorkrPi";
+const PRODUCT_NAME: &str = "ParaPi";
 
 struct PluginWorkers(work_host::plugins::background::Supervisor);
 impl gpui::Global for PluginWorkers {}
@@ -82,7 +82,7 @@ fn main() {
             .map_err(|error| error.to_string())
             .and_then(|runtime| runtime.block_on(agent::run_node_service(service)));
         if let Err(error) = result {
-            work_host::report_error(&format!("[rpi-work-node] {error}"));
+            work_host::report_error(&format!("[para-pi-node] {error}"));
             std::process::exit(1);
         }
         return;
@@ -91,7 +91,7 @@ fn main() {
         match agent::forward(&extension) {
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                work_host::report_error(&format!("[rpi-work-agent] {error}"));
+                work_host::report_error(&format!("[para-pi-agent] {error}"));
                 std::process::exit(1);
             }
         }
@@ -125,7 +125,7 @@ fn main() {
         Ok(Some(instance)) => instance,
         Ok(None) => return,
         Err(error) => {
-            work_host::report_error(&format!("[workrpi] {error}"));
+            work_host::report_error(&format!("[parapi] {error}"));
             std::process::exit(1);
         }
     };
@@ -138,7 +138,7 @@ fn main() {
         Target::Local => None,
         Target::Fixture => Some((data::Snapshot::fixture(), None)),
         Target::Connect(origin) => {
-            let password = std::env::var("RPI_WORK_PASSWORD").ok();
+            let password = std::env::var("PARA_PI_PASSWORD").ok();
             match data::Node::connect(&origin, password.as_deref()) {
                 Ok((snapshot, node)) => Some((snapshot, Some(node))),
                 Err(error) => {
@@ -244,7 +244,7 @@ fn prepare_workbench(
     windows_tray::install(window);
     window.on_window_should_close(cx, shell::exit_guard::close);
     #[cfg(target_os = "linux")]
-    window.set_app_id("com.pirust.rpiwork");
+    window.set_app_id("org.wscif.ai.agent.parapi");
     prepare_node_view(view, window, cx, ready);
     view.update(cx, |shell, _| {
         shell.update_window_activity(window);
@@ -319,6 +319,6 @@ fn help() -> String {
 用法：{name} [--sample | --connect HTTP(S)_ORIGIN]\n\
 默认：检测 rpi 并打开本机工作区。\n\
 --sample：打开布局样例。\n\
---connect：连接已运行的节点（密码从 RPI_WORK_PASSWORD 读取）。"
+--connect：连接已运行的节点（密码从 PARA_PI_PASSWORD 读取）。"
     )
 }

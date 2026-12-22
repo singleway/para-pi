@@ -9,7 +9,7 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.92"
 publish = false
-description = "Native GPUI workbench for WorkrPi."
+description = "Native GPUI workbench for ParaPi."
 
 # Keep the native desktop and its embedded tools small without removing
 # languages or changing panic handling. This workspace is desktop-only.

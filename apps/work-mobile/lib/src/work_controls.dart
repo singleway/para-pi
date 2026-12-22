@@ -1076,9 +1076,9 @@ String workNodeErrorLabel(BuildContext context, NodeException error) {
     'The node certificate could not be verified. Scan a new code on the computer.' =>
       ('无法核验节点证书。请在电脑上重新签发二维码并扫码。', message),
     'The node certificate could not be verified.' => ('无法核验节点证书。', message),
-    '请使用已开启「工作协同」的 RPI Work 节点地址。' || '请使用已开启「工作协同」的 WorkrPi 节点地址。' => (
-      '请使用已开启「工作协同」的 WorkrPi 节点地址。',
-      'Enter the address of a WorkrPi node with Work Collaboration enabled.',
+    '请使用已开启「工作协同」的 ParaPi 节点地址。' => (
+      '请使用已开启「工作协同」的 ParaPi 节点地址。',
+      'Enter the address of a ParaPi node with Work Collaboration enabled.',
     ),
     '登录已取消。' => (message, 'Sign-in was canceled.'),
     '登录未获授权，请检查电脑上的共享密码。' => (

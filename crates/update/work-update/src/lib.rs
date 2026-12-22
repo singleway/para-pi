@@ -9,15 +9,15 @@ use std::collections::BTreeMap;
 use work_downloads::{Url, append_path, optional_url, required_url};
 
 pub fn release_page() -> Result<Url, String> {
-    required_url("RPI_WORK_UPDATE_RELEASES_URL")
+    required_url("PARA_PI_UPDATE_RELEASES_URL")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn desktop_app_download_url(network: &work_downloads::NetworkSettings) -> Result<Url, String> {
-    if let Some(url) = network.url("RPI_WORK_APP_DOWNLOAD_URL")? {
+    if let Some(url) = network.url("PARA_PI_APP_DOWNLOAD_URL")? {
         return Ok(url);
     }
-    let releases = "RPI_WORK_UPDATE_RELEASES_URL";
+    let releases = "PARA_PI_UPDATE_RELEASES_URL";
     let publisher = work_downloads::bundled_url(releases)?;
     let configured = network.url(releases)?.filter(|url| url != &publisher);
     let base = network
@@ -28,19 +28,19 @@ pub fn desktop_app_download_url(network: &work_downloads::NetworkSettings) -> Re
     if let Some(base) = base {
         return Ok(append_path(
             base,
-            &["latest", "download", "WorkrPi-android-arm64.apk"],
+            &["latest", "download", "ParaPi-android-arm64.apk"],
         ));
     }
     if let Some(base) = network.url("RPI_CDN_BASE_URL")? {
-        // The CDN keeps the original public alias across APK filename changes.
+        // The CDN mirrors the latest APK under a stable latest-download alias.
         return Ok(append_path(
             base,
             &[
-                "rpi-work",
+                "para-pi",
                 "releases",
                 "latest",
                 "download",
-                "rpi-work-android-arm64.apk",
+                "ParaPi-android-arm64.apk",
             ],
         ));
     }
@@ -48,11 +48,11 @@ pub fn desktop_app_download_url(network: &work_downloads::NetworkSettings) -> Re
 }
 
 pub fn app_download_url() -> Result<Url, String> {
-    match optional_url("RPI_WORK_APP_DOWNLOAD_URL")? {
+    match optional_url("PARA_PI_APP_DOWNLOAD_URL")? {
         Some(url) => Ok(url),
         None => Ok(append_path(
             release_page()?,
-            &["latest", "download", "WorkrPi-android-arm64.apk"],
+            &["latest", "download", "ParaPi-android-arm64.apk"],
         )),
     }
 }
@@ -158,14 +158,14 @@ pub fn select_release(
         .cloned()
         .ok_or("此版本尚未提供当前平台的更新")?;
     let expected = if target.contains("android") {
-        format!("rpi-work-{newer}-{target}.apk")
+        format!("para-pi-{newer}-{target}.apk")
     } else {
         let extension = if target.contains("windows") || target == "wasm32-unknown-unknown" {
             "zip"
         } else {
             "tar.gz"
         };
-        format!("rpi-work-{newer}-{target}.{extension}")
+        format!("para-pi-{newer}-{target}.{extension}")
     };
     if artifact.name != expected {
         return Err("更新文件与版本、平台不匹配".into());
@@ -235,7 +235,7 @@ async fn latest_metadata(
 ) -> Result<Option<serde_json::Value>, String> {
     let url = match mirror {
         Some(base) => append_path(base.clone(), &["latest.json"]),
-        None => required_url("RPI_WORK_UPDATE_METADATA_URL")?,
+        None => required_url("PARA_PI_UPDATE_METADATA_URL")?,
     };
     read_release_metadata(client, url, mirror.is_none()).await
 }
@@ -290,7 +290,7 @@ pub async fn check(current: &str) -> Result<Option<Release>, String> {
             return Err("只支持稳定通道".into());
         }
         let artifact = Artifact {
-            name: format!("rpi-work-{version}-wasm32-unknown-unknown.zip"),
+            name: format!("para-pi-{version}-wasm32-unknown-unknown.zip"),
             size: 0,
             sha256: String::new(),
         };
@@ -408,7 +408,7 @@ mod tests {
     fn signed() -> (Vec<u8>, String, String) {
         let key = SigningKey::from_bytes(&[42; 32]);
         let manifest = serde_json::json!({"schema":1,"version":"0.2.0","notes":"test","artifacts":{
-            "x86_64-pc-windows-msvc":{"name":"rpi-work-0.2.0-x86_64-pc-windows-msvc.zip","size":128,"sha256":"a".repeat(64)}
+            "x86_64-pc-windows-msvc":{"name":"para-pi-0.2.0-x86_64-pc-windows-msvc.zip","size":128,"sha256":"a".repeat(64)}
         }});
         let bytes = serde_json::to_vec(&manifest).unwrap();
         let signature = STANDARD.encode(key.sign(&bytes).to_bytes());

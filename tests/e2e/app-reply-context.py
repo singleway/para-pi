@@ -115,7 +115,7 @@ def check(runtime, extension, shared_host=False):
                 assert names & {"app-docs", "app-tools"} == ({"app-docs", "app-tools"} if app else set()), names
                 system = [message["content"] for message in request["messages"] if message["role"] == "system"]
                 assert ("Mobile system hint" in str(system)) == app, system
-                assert str(system).count("<rpi_work_desktop>") == (0 if app else 1), system
+                assert str(system).count("<para_pi_desktop>") == (0 if app else 1), system
                 return str(request["messages"])
 
             try:

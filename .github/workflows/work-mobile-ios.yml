@@ -1,4 +1,4 @@
-name: WorkrPi iOS signed IPA
+name: ParaPi iOS signed IPA
 
 on: workflow_dispatch
 
@@ -24,8 +24,8 @@ jobs:
           flutter-version: '3.50.1'
       - name: Prepare the Flutter iOS project
         env:
-          RPI_WORK_RELAY_PASSWORD: ${{ secrets.RPI_WORK_RELAY_PASSWORD }}
-          RPI_WORK_RELAY_SHA256: ${{ vars.RPI_WORK_RELAY_SHA256 }}
+          PARA_PI_RELAY_PASSWORD: ${{ secrets.PARA_PI_RELAY_PASSWORD }}
+          PARA_PI_RELAY_SHA256: ${{ vars.PARA_PI_RELAY_SHA256 }}
         run: |
           xcode_version=$(xcodebuild -version)
           printf '%s\n' "$xcode_version"
@@ -37,10 +37,14 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           cp ../work-desktop/RELEASE.md assets/release-notes.md
           flutter pub get --enforce-lockfile
-          scratch=$(mktemp -d "$RUNNER_TEMP/relay.XXXXXXXX")
-          trap 'rm -rf -- "$scratch"' EXIT
-          python3 ../../scripts/ci/relay-access.py --dart-file "$scratch/relay.env"
-          flutter build ios --release --no-pub --config-only --no-codesign --dart-define-from-file="$scratch/relay.env"
+          build_args=()
+          if [[ -n "$PARA_PI_RELAY_PASSWORD" ]]; then
+            scratch=$(mktemp -d "$RUNNER_TEMP/relay.XXXXXXXX")
+            trap 'rm -rf -- "$scratch"' EXIT
+            python3 ../../scripts/ci/relay-access.py --dart-file "$scratch/relay.env"
+            build_args+=("--dart-define-from-file=$scratch/relay.env")
+          fi
+          flutter build ios --release --no-pub --config-only --no-codesign "${build_args[@]}"
       - name: Archive, export and verify the signed IPA
         env:
           IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
@@ -50,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          bundle_id=com.pirust.rpiwork.mobile
+          bundle_id=org.wscif.ai.agent.parapi.mobile
 
           fail() {
             echo "::error::$1"
@@ -66,7 +70,7 @@ jobs:
           : "${IOS_CERTIFICATE_PASSWORD:?Set IOS_CERTIFICATE_PASSWORD.}"
           : "${IOS_PROVISIONING_PROFILE_BASE64:?Set IOS_PROVISIONING_PROFILE_BASE64.}"
 
-          scratch=$(mktemp -d "$RUNNER_TEMP/workrpi-ios.XXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/parapi-ios.XXXXXX")
           keychain="$scratch/signing.keychain-db"
           profile_path=''
           cleanup() {
@@ -86,7 +90,7 @@ jobs:
           [[ "$profile_uuid" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || fail 'Invalid provisioning profile UUID.'
           app_id="$(plist_value "$profile" ApplicationIdentifierPrefix.0).$bundle_id"
           [[ "$(plist_value "$profile" TeamIdentifier.0)" == "$IOS_TEAM_ID" &&
-             "$(plist_value "$profile" Entitlements.application-identifier)" == "$app_id" ]] || fail 'The profile must match the Apple team and the WorkrPi App ID.'
+             "$(plist_value "$profile" Entitlements.application-identifier)" == "$app_id" ]] || fail 'The profile must match the Apple team and the ParaPi App ID.'
           [[ "$(plist_value "$profile" Entitlements.get-task-allow)" == false &&
              -n "$(plist_value "$profile" ProvisionedDevices.0 2>/dev/null)" ]] || fail 'An Ad Hoc profile with registered devices is required.'
 
@@ -145,7 +149,7 @@ jobs:
             cmp -s "$app/embedded.mobileprovision" "$scratch/profile.mobileprovision" || fail 'Unexpected embedded provisioning profile.'
           }
 
-          archive="$scratch/WorkrPi.xcarchive"
+          archive="$scratch/ParaPi.xcarchive"
           xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$archive"
           plutil -lint "$archive/Info.plist"
@@ -160,11 +164,11 @@ jobs:
           apps=("$scratch/ipa/Payload/"*.app)
           [[ ${#apps[@]} -eq 1 && -d "${apps[0]}" ]] || fail 'Expected exactly one app in the IPA payload.'
           verify_app "${apps[0]}"
-          cp "${ipas[0]}" "$RUNNER_TEMP/WorkrPi.ipa"
+          cp "${ipas[0]}" "$RUNNER_TEMP/ParaPi.ipa"
       - uses: actions/upload-artifact@v7
         with:
-          name: workrpi-ios-ipa
-          path: ${{ runner.temp }}/WorkrPi.ipa
+          name: parapi-ios-ipa
+          path: ${{ runner.temp }}/ParaPi.ipa
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

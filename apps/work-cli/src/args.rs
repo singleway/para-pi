@@ -4,27 +4,27 @@ use url::Url;
 use crate::plugins;
 
 pub(crate) const DEFAULT_URL: &str = "http://127.0.0.1:13031/";
-pub(crate) const HELP: &str = r"rpi-work — plugin manager and existing node client (never starts an agent by default)
+pub(crate) const HELP: &str = r"para-pi — plugin manager and existing node client (never starts an agent by default)
 
 Usage: work-cli [--url URL | --node URL] [--password-stdin] COMMAND [ARGS]
        work-cli serve [--shutdown-stdin]
 
 No arguments, help, -h, --help: show this help without connecting or spawning.
-Global target: --url and --node are aliases; overrides RPI_WORK_URL.
+Global target: --url and --node are aliases; overrides PARA_PI_URL.
 Default: http://127.0.0.1:13031/ (HTTP or HTTPS origin only).
-Authentication: RPI_WORK_PASSWORD or --password-stdin (one UTF-8 line, <=4096
+Authentication: PARA_PI_PASSWORD or --password-stdin (one UTF-8 line, <=4096
 bytes including newline, then EOF; stdin overrides env). Passwords are never
 accepted as argv values. Authentication/cookies exist only for this invocation;
 auth does NOT save login for later commands. Prefer HTTPS for remote passwords.
 
 Local plugin commands:
-  rpi-work install ID|FILE.tar [--source github|cdn|URL] [--grant-panel CAPABILITY]
-  rpi-work update [ID|--all] [--source github|cdn|URL] [--grant-panel CAPABILITY]
-  rpi-work remove ID
-  rpi-work list
-  rpi-work search [TERM] [--source github|cdn|URL]
-Catalogs default to GitHub. RPI_WORK_PLUGIN_INDEX_URL overrides that default;
-RPI_WORK_PLUGIN_CDN_INDEX_URL configures the CDN catalog. Updates use the saved
+  para-pi install ID|FILE.tar [--source github|cdn|URL] [--grant-panel CAPABILITY]
+  para-pi update [ID|--all] [--source github|cdn|URL] [--grant-panel CAPABILITY]
+  para-pi remove ID
+  para-pi list
+  para-pi search [TERM] [--source github|cdn|URL]
+Catalogs default to GitHub. PARA_PI_PLUGIN_INDEX_URL overrides that default;
+PARA_PI_PLUGIN_CDN_INDEX_URL configures the CDN catalog. Updates use the saved
 source unless --source is supplied. Installing trusts the selected source.
 Repeat --grant-panel for each requested capability when installing or updating
 an individual interactive plugin. Use --grant-background for each background.* permission.
@@ -51,13 +51,13 @@ Timed-out writes have UNKNOWN outcome: inspect state; never blindly resend.
 serve starts the shared headless work-host (password env handled by host).
 Only explicit --shutdown-stdin enables EOF shutdown. Client options do not apply.
 
-Compatibility only: explicitly set RPI_WORK_TRANSPORT=rpc|acp to start native rpi.
+Compatibility only: explicitly set PARA_PI_TRANSPORT=rpc|acp to start native rpi.
 HTTP is the default; unknown transport is an error. Native commands:
   agent-info; load-session ID; resume-session ID; state; messages [LIMIT] [BEFORE_ID]
   history [LIMIT] [AFTER_SEQ] [BEFORE_SEQ]; queue [--all]; models; tools;
   thinking-levels; commands; auth-status; resume-pending; compact [INSTRUCTIONS...];
   set-tools TOOL[,TOOL]...; set-config OPTION VALUE; prompt [--allow] MESSAGE...
-Native config: RPI_WORK_RPI_BIN, RPI_WORK_PROJECT. Native prompt retains legacy
+Native config: PARA_PI_RPI_BIN, PARA_PI_PROJECT. Native prompt retains legacy
 streaming semantics. HTTP target/password options are rejected in native mode.
 ";
 
@@ -73,7 +73,7 @@ impl Transport {
             "http" => Ok(Self::Http),
             "rpc" => Ok(Self::Rpc),
             "acp" => Ok(Self::Acp),
-            _ => Err("RPI_WORK_TRANSPORT must be http, rpc, or acp".into()),
+            _ => Err("PARA_PI_TRANSPORT must be http, rpc, or acp".into()),
         }
     }
     pub(crate) fn name(self) -> &'static str {
@@ -278,7 +278,7 @@ fn node_command(
     transport_env: Result<String, VarError>,
     url_env: Result<String, VarError>,
 ) -> Result<Cli, String> {
-    let transport_env = environment_value(transport_env, "RPI_WORK_TRANSPORT")?;
+    let transport_env = environment_value(transport_env, "PARA_PI_TRANSPORT")?;
     let transport = Transport::parse(transport_env.as_deref())?;
     let name = positional.remove(0);
     if transport == Transport::Http {
@@ -293,7 +293,7 @@ fn node_command(
         if let Some(target) = target {
             target
         } else {
-            let url_env = environment_value(url_env, "RPI_WORK_URL")?;
+            let url_env = environment_value(url_env, "PARA_PI_URL")?;
             endpoint(url_env.as_deref().unwrap_or(DEFAULT_URL))?
         }
     } else {
@@ -570,7 +570,7 @@ mod tests {
             let error = environment(args, non_unicode(), non_unicode())
                 .err()
                 .unwrap();
-            assert_eq!(error, "RPI_WORK_TRANSPORT must be UTF-8 (input omitted)");
+            assert_eq!(error, "PARA_PI_TRANSPORT must be UTF-8 (input omitted)");
         }
         for transport in [Err(VarError::NotPresent), Ok("http".into())] {
             for args in [
@@ -580,7 +580,7 @@ mod tests {
                 let error = environment(args, transport.clone(), non_unicode())
                     .err()
                     .unwrap();
-                assert_eq!(error, "RPI_WORK_URL must be UTF-8 (input omitted)");
+                assert_eq!(error, "PARA_PI_URL must be UTF-8 (input omitted)");
             }
         }
     }
@@ -630,7 +630,7 @@ mod tests {
             )
             .err()
             .unwrap();
-            assert_eq!(error, "RPI_WORK_URL must be UTF-8 (input omitted)");
+            assert_eq!(error, "PARA_PI_URL must be UTF-8 (input omitted)");
         }
     }
     #[test]
@@ -640,7 +640,7 @@ mod tests {
                 .err()
                 .unwrap();
             assert!(!error.contains("private-env-marker"));
-            assert!(!error.contains("RPI_WORK_URL"));
+            assert!(!error.contains("PARA_PI_URL"));
         }
     }
     #[test]

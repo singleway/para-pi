@@ -149,7 +149,7 @@ async fn node_and_npm() -> Option<(PathBuf, PathBuf)> {
 pub enum InstallError {
     #[error("Unknown Agent")]
     Unknown,
-    #[error("Cannot locate WorkrPi settings directory")]
+    #[error("Cannot locate ParaPi settings directory")]
     Settings,
     #[error("Node.js 22.19 or later with npm is required")]
     Node,
@@ -238,7 +238,7 @@ async fn install_npm_dependencies(
     work_downloads::tls::allow_external_download(Some(&network))
         .map_err(|reason| InstallError::Registry(reason.into()))?;
     let configured = network
-        .url("RPI_WORK_NPM_REGISTRY_URL")
+        .url("PARA_PI_NPM_REGISTRY_URL")
         .map_err(InstallError::Registry)?;
     let mut registries = Vec::new();
     if let Some(url) = configured {

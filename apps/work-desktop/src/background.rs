@@ -86,9 +86,9 @@ pub(crate) struct Labels {
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 impl Labels {
     pub const DEFAULT: Self = Self {
-        open: "打开 WorkrPi",
+        open: "打开 ParaPi",
         enter: "进入后台模式…",
-        quit: "退出 WorkrPi",
+        quit: "退出 ParaPi",
         #[cfg(target_os = "windows")]
         running: "后台运行中",
     };

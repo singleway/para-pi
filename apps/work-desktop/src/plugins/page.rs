@@ -535,7 +535,7 @@ impl Shell {
     }
 
     pub(crate) fn watch_plugin_development_archive(&self, cx: &mut Context<Self>) {
-        let Some(path) = std::env::var_os("RPI_WORK_PLUGIN_DEV_ARCHIVE").map(PathBuf::from) else {
+        let Some(path) = std::env::var_os("PARA_PI_PLUGIN_DEV_ARCHIVE").map(PathBuf::from) else {
             return;
         };
         let background = cx.background_executor().clone();
@@ -1027,7 +1027,7 @@ impl Shell {
                 let label = if !compatible {
                     self.tr(
                         "与此工作台版本不兼容",
-                        "Incompatible with this Work version",
+                        "Incompatible with this ParaPi version",
                     )
                 } else if enabled {
                     self.tr("已启用", "Enabled")

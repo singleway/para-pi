@@ -454,7 +454,7 @@ void main() {
       await tester.tap(find.text(name));
       await tester.pumpAndSettle();
       expect(find.byType(AndroidView), findsOneWidget);
-      expect(creation?['viewType'], 'rpi_work/html_preview');
+      expect(creation?['viewType'], 'para_pi/html_preview');
       final bytes = creation?['params'] as Uint8List;
       final arguments = const StandardMessageCodec().decodeMessage(
         ByteData.sublistView(bytes),

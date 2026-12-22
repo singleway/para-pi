@@ -116,7 +116,7 @@ fn resolve_command(
     configured: Option<&str>,
     settings: Option<&Path>,
 ) -> Result<Command, String> {
-    let prefix = format!("RPI_WORK_{}_ACP", spec.id.to_ascii_uppercase());
+    let prefix = format!("PARA_PI_{}_ACP", spec.id.to_ascii_uppercase());
     let bin = std::env::var_os(format!("{prefix}_BIN"));
     let args = std::env::var_os(format!("{prefix}_ARGS"));
     let automatic = configured.is_none() && bin.is_none();

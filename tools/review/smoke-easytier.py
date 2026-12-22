@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify WorkrPi device isolation and App TLS over a local EasyTier relay or direct peers."""
+"""Verify ParaPi device isolation and App TLS over a local EasyTier relay or direct peers."""
 
 import argparse
 import base64
@@ -155,7 +155,7 @@ class PinnedConnection(http.client.HTTPSConnection):
         self.pin = pin
 
     def connect(self):
-        # Preserve the real WorkrPi authority while dialing a local TCP forward.
+        # Preserve the real ParaPi authority while dialing a local TCP forward.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
@@ -163,7 +163,7 @@ class PinnedConnection(http.client.HTTPSConnection):
             tls = context.wrap_socket(raw, server_hostname=self.host)
         if hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest() != self.pin:
             tls.close()
-            raise AssertionError("WorkrPi certificate fingerprint mismatch")
+            raise AssertionError("ParaPi certificate fingerprint mismatch")
         self.sock = tls
 
 
@@ -223,7 +223,7 @@ def verify(args):
         try:
             ready = json.loads(output.get(timeout=12))
         except queue.Empty as error:
-            raise RuntimeError("WorkrPi fixture did not start") from error
+            raise RuntimeError("ParaPi fixture did not start") from error
         origin = urlsplit(ready["tlsUrl"])
         pin = ready["certSha256"]
         with closing(PinnedConnection(origin, origin.port, pin)) as client:
@@ -252,13 +252,13 @@ def verify(args):
             mode="auto", encryption_algorithm="aes-gcm",
         ) + f'''
 [[acl.acl_v1.chains]]
-name = "workrpi_tls"
+name = "parapi_tls"
 chain_type = 1
 enabled = true
 default_action = 2
 
 [[acl.acl_v1.chains.rules]]
-name = "allow_workrpi_app"
+name = "allow_parapi_app"
 priority = 1000
 protocol = 1
 ports = ["{origin.port}"]

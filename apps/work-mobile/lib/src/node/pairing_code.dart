@@ -27,7 +27,7 @@ final class PairingCode {
   bool get bindsDevice => longTerm || (_allowRelay && Platform.isAndroid);
   bool get offersRemoteDiscovery => _allowRelay;
 
-  static const invitationPrefix = 'workrpi://pair#';
+  static const invitationPrefix = 'parapi://pair#';
 
   static PairingCode parse(String raw, {DateTime? now}) {
     final text = raw.trim();
@@ -84,7 +84,7 @@ final class PairingCode {
       rethrow;
     } on FormatException {
       // JSON and URI exceptions can include the original credential-bearing text.
-      throw const FormatException('Invalid WorkrPi authorization code.');
+      throw const FormatException('Invalid ParaPi authorization code.');
     }
   }
 

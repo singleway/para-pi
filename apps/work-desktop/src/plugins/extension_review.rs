@@ -250,8 +250,8 @@ fn local_extension_lifecycle() {
     let root = std::path::PathBuf::from(std::env::var_os("WORK_EXTENSION_FIXTURE").unwrap());
     for (key, dir) in [
         ("RPI_CODING_AGENT_DIR", "agent"),
-        ("RPI_WORK_CONFIG_DIR", "config"),
-        ("RPI_WORK_DATA_DIR", "data"),
+        ("PARA_PI_CONFIG_DIR", "config"),
+        ("PARA_PI_DATA_DIR", "data"),
     ] {
         assert_eq!(std::env::var_os(key).unwrap(), root.join(dir));
     }

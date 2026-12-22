@@ -5,7 +5,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
-repository = "https://github.com/pi-rust/rpi-work"
+repository = "https://github.com/singleway/para-pi"
 
 description = "Native node ownership, startup and shutdown shared by rpi extensions"
 

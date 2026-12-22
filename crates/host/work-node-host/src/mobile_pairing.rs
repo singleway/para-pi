@@ -35,7 +35,7 @@ impl MobilePairing {
             pairing.access_key = Some(private.access_key().into());
             return Ok(Some(pairing));
         }
-        let Some(url) = std::env::var_os("RPI_WORK_PAIR_BRIDGE_URL").filter(|s| !s.is_empty())
+        let Some(url) = std::env::var_os("PARA_PI_PAIR_BRIDGE_URL").filter(|s| !s.is_empty())
         else {
             return Ok(None);
         };

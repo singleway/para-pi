@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:work_mobile/src/conversation/read_aloud.dart';
 import 'package:work_mobile/src/node/work_node.dart';
 
-const _channel = MethodChannel('rpi_work/reply_read_aloud');
+const _channel = MethodChannel('para_pi/reply_read_aloud');
 
 final _requests = <Map<String, String>>[];
 NodeException? _synthesisError;

@@ -100,7 +100,7 @@ test('resources share one producer, retain a good value on error and close on la
   client.close();
 });
 
-test('only WorkrPi resource addresses can activate a panel provider', async () => {
+test('only ParaPi resource addresses can activate a panel provider', async () => {
   const {root,client} = setup();
   const opened = [];
   root.resources.register({protocol:'note',async *open(address) {

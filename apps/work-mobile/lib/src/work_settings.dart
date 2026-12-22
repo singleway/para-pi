@@ -75,7 +75,7 @@ class _SettingsPageState extends State<_SettingsPage> {
 
   Future<void> _loadInstalledVersion() async {
     try {
-      final version = await const MethodChannel('rpi_work/app_info')
+      final version = await const MethodChannel('para_pi/app_info')
           .invokeMethod<String>('version');
       if (mounted && version != null && version.isNotEmpty) {
         setState(() => _installedVersion = version);
@@ -470,8 +470,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                     allowed
                         ? tr('系统通知已开启。', 'System notifications are enabled.')
                         : tr(
-                            '可在系统设置中检查 WorkrPi 的通知权限。',
-                            'Check notification permissions for WorkrPi in system settings.',
+                            '可在系统设置中检查 ParaPi 的通知权限。',
+                            'Check notification permissions for ParaPi in system settings.',
                           ),
                   );
                 }
@@ -531,7 +531,7 @@ class _SettingsPageState extends State<_SettingsPage> {
       title: tr('关于', 'About'),
       children: [
         (
-          tr('WorkrPi 版本', 'WorkrPi version'),
+          tr('ParaPi 版本', 'ParaPi version'),
           ListTile(
             title: const WorkWordmark(),
             subtitle: Text(

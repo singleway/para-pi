@@ -51,7 +51,7 @@ class _Fixture {
   String? publicKey;
   String? deviceId;
   String get cookie =>
-      'rpi_work_desktop_$_hash=${(renewals + 1).toRadixString(16).padLeft(64, '0')}';
+      'para_pi_desktop_$_hash=${(renewals + 1).toRadixString(16).padLeft(64, '0')}';
   String get challenge => (renewals + 20).toRadixString(16).padLeft(64, '0');
 
   static Future<_Fixture> start({bool direct = false}) async {

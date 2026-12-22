@@ -51,7 +51,7 @@ const {chromium}=require('../support/browser.cjs');
  await importTheme({...custom,theme:{...custom.theme,id:'bad-contrast',palettes:{...custom.theme.palettes,light:{...custom.theme.palettes.light,text:'#ffffff'}}}});await page.locator('#theme-error').filter({hasText:'对比度不足'}).waitFor();await cancel();
  pass('theme JSON round-trips; custom themes persist, canceled imports are discarded, invalid colors and unreadable contrast are rejected');
 
- const other=await browser.newContext(),otherPage=await other.newPage();await otherPage.addInitScript(()=>localStorage.setItem('rpi-work-prototype-theme','dark'));await otherPage.goto(url);assert.equal(await otherPage.locator('html').getAttribute('data-theme'),'paper');assert.equal(await otherPage.locator('html').getAttribute('data-color-mode'),'dark');await other.close();
+ const other=await browser.newContext(),otherPage=await other.newPage();await otherPage.addInitScript(()=>localStorage.setItem('para-pi-prototype-theme','dark'));await otherPage.goto(url);assert.equal(await otherPage.locator('html').getAttribute('data-theme'),'paper');assert.equal(await otherPage.locator('html').getAttribute('data-color-mode'),'dark');await other.close();
  pass('legacy light/dark preference migrates without requiring a new setting');
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);pass('no JavaScript errors, external fonts, theme scripts or model requests');
  fs.writeFileSync('artifacts/themes-validation.json',JSON.stringify({date:'2026-10-24',browser:await browser.version(),results,errors,externalRequests:external},null,2));await browser.close();

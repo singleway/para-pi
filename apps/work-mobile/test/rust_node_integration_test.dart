@@ -23,7 +23,7 @@ void main() {
         [rpcPath!, '--web-proxy', '--mobile-tls'],
         environment: {
           'WORK_FIXTURE_PAIR_BRIDGE': '1',
-          'RPI_WORK_MOBILE_PROJECT_CREATE_ROOT': '',
+          'PARA_PI_MOBILE_PROJECT_CREATE_ROOT': '',
         },
       );
       server.stderr.drain<void>();
@@ -48,7 +48,7 @@ void main() {
         jsonEncode({
           'v': 5,
           'type': 'rpi-work-node-auth',
-          'address': 'https://workrpi.invalid:13033',
+          'address': 'https://parapi.invalid:13033',
           'nodeId': ready['nodeId'],
           'ticket': ready['tlsTicket'],
           'expiresAt': ready['tlsExpiresAt'],
@@ -116,7 +116,7 @@ void main() {
         [rpcPath!, '--web-proxy', '--mobile-tls'],
         environment: {
           'WORK_FIXTURE_TLS_HOST': bindIp.address,
-          'RPI_WORK_MOBILE_PROJECT_CREATE_ROOT': allowed.path,
+          'PARA_PI_MOBILE_PROJECT_CREATE_ROOT': allowed.path,
         },
       );
       server.stderr.drain<void>();

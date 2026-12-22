@@ -15,15 +15,15 @@ fn workspace_manager_scenarios() {
             .args(["--exact", "workspace_manager_scenarios", "--nocapture"])
             .env("WORKSPACE_FIXTURE_WORKER", "1")
             .env(
-                "RPI_WORK_CODEX_ACP_BIN",
+                "PARA_PI_CODEX_ACP_BIN",
                 env!("CARGO_BIN_EXE_acp-workspace-fixture"),
             )
-            .env("RPI_WORK_CODEX_ACP_ARGS", "[]")
+            .env("PARA_PI_CODEX_ACP_ARGS", "[]")
             .env(
-                "RPI_WORK_PI_ACP_BIN",
+                "PARA_PI_PI_ACP_BIN",
                 env!("CARGO_BIN_EXE_acp-workspace-fixture"),
             )
-            .env("RPI_WORK_PI_ACP_ARGS", "[]")
+            .env("PARA_PI_PI_ACP_ARGS", "[]")
             .status()
             .unwrap();
         assert!(status.success());

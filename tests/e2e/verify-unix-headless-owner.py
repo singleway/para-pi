@@ -32,16 +32,16 @@ class Verification:
         return {'PATH': '/usr/bin:/bin', 'HOME': str(home), 'USERPROFILE': str(home),
                 'XDG_CONFIG_HOME': str(home / 'config'), 'XDG_DATA_HOME': str(home / 'data'),
                 'RPI_CODING_AGENT_DIR': str(home / 'agent'), 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
-                'NO_PROXY': '127.0.0.1,localhost', 'RPI_WORK_DATA_DIR': str(root / 'data'),
-                'RPI_WORK_RPI_BIN': str(self.rpc), 'RPI_WORK_HTTP_BIND': '127.0.0.1',
-                'RPI_WORK_HTTP_PORT': '0', 'RPI_WORK_HTTP_PASSWORD': secrets.token_hex(24)}
+                'NO_PROXY': '127.0.0.1,localhost', 'PARA_PI_DATA_DIR': str(root / 'data'),
+                'PARA_PI_RPI_BIN': str(self.rpc), 'PARA_PI_HTTP_BIND': '127.0.0.1',
+                'PARA_PI_HTTP_PORT': '0', 'PARA_PI_HTTP_PASSWORD': secrets.token_hex(24)}
 
     def value(self, args, owner):
         env = owner.env.copy()
-        env.update(RPI_WORK_URL=owner.info['address'], RPI_WORK_PASSWORD=env['RPI_WORK_HTTP_PASSWORD'])
+        env.update(PARA_PI_URL=owner.info['address'], PARA_PI_PASSWORD=env['PARA_PI_HTTP_PASSWORD'])
         p = subprocess.run([str(self.cli), *args], env=env, capture_output=True, timeout=10)
         assert p.returncode == 0
-        assert env['RPI_WORK_HTTP_PASSWORD'].encode() not in p.stdout + p.stderr
+        assert env['PARA_PI_HTTP_PASSWORD'].encode() not in p.stdout + p.stderr
         return json.loads(p.stdout)
 
     def child(self, owner, session):
@@ -72,7 +72,7 @@ class Verification:
 
         # Explicit legacy fixture seed, only after the sole owner has stopped.
         session = 'unix-owner-synthetic-session'
-        registry = Path(env['RPI_WORK_DATA_DIR']) / 'rpc/projects' / project['id'] / 'sessions.json'
+        registry = Path(env['PARA_PI_DATA_DIR']) / 'rpc/projects' / project['id'] / 'sessions.json'
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text(json.dumps({'sessions': [{'sessionId': session, 'projectId': project['id']}]}))
         b = Owner(self, env, shutdown_stdin=False)
@@ -152,7 +152,7 @@ class Owner:
         threading.Thread(target=stderr, daemon=True).start()
         line = lines.get(timeout=15)
         assert line and line.endswith(b'\n')
-        assert env['RPI_WORK_HTTP_PASSWORD'].encode() not in line
+        assert env['PARA_PI_HTTP_PASSWORD'].encode() not in line
         self.info = json.loads(line)
         assert self.info['ready'] is True and self.info['nodeId']
         assert self.info['sharingEnabled'] is True and self.info['webHosted'] is False

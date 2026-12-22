@@ -106,14 +106,14 @@ impl Settings {
         for key in [
             "RPI_NODE_EASYTIER_RELAY",
             "RPI_NODE_EASYTIER_PEERS",
-            "RPI_WORK_ROAMING_MODES",
+            "PARA_PI_ROAMING_MODES",
             "RPI_NODE_EASYTIER_PRIVATE_PEER",
             "RPI_NODE_EASYTIER_OFFICIAL_RELAY",
         ] {
             command.env_remove(key);
         }
         // An explicit private deployment never silently contacts the public bridge.
-        let bridge = "RPI_WORK_PAIR_BRIDGE_URL";
+        let bridge = "PARA_PI_PAIR_BRIDGE_URL";
         command.env_remove(bridge);
         if roaming {
             if let Some(url) = std::env::var_os(bridge) {
@@ -132,7 +132,7 @@ impl Settings {
                 serde_json::json!(peers).to_string(),
             );
             command.env(
-                "RPI_WORK_ROAMING_MODES",
+                "PARA_PI_ROAMING_MODES",
                 serde_json::json!(modes).to_string(),
             );
             if let [single] = peers.as_slice() {
@@ -173,7 +173,7 @@ mod tests {
                     "wss://fallback.example"
                 ]),
             ),
-            ("RPI_WORK_ROAMING_MODES", json!(["p2p", "relay", "auto"])),
+            ("PARA_PI_ROAMING_MODES", json!(["p2p", "relay", "auto"])),
         ] {
             let raw = env[std::ffi::OsStr::new(name)].unwrap().to_str().unwrap();
             assert_eq!(serde_json::from_str::<Value>(raw).unwrap(), expected);

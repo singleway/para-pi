@@ -25,9 +25,9 @@ fn collect(root: &Path, directory: &Path, files: &mut Vec<(String, std::path::Pa
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=RPI_WORK_BUILTIN_WEB_DIR");
+    println!("cargo:rerun-if-env-changed=PARA_PI_BUILTIN_WEB_DIR");
     let mut files = Vec::new();
-    if let Some(root) = env::var_os("RPI_WORK_BUILTIN_WEB_DIR") {
+    if let Some(root) = env::var_os("PARA_PI_BUILTIN_WEB_DIR") {
         let root = fs::canonicalize(root).expect("built-in Work Web bundle must exist");
         assert!(
             root.join("index.html").is_file(),

@@ -1,7 +1,7 @@
 // Bind both calls to the same document and input, including across same-URL reloads.
 (function ({url, origin, selector, token, count, picker, files, image}) {
     if (location.href !== url || (origin && (location.origin !== origin || window.origin !== origin))) return 'changed';
-    const key = '__workrpiImageTarget';
+    const key = '__parapiImageTarget';
     const target = window[key];
     if (image) files = [image]; // Older single-image callers.
     if (files) {

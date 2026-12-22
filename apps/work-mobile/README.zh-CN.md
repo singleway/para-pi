@@ -1,12 +1,12 @@
-# WorkrPi 移动端
+# ParaPi 移动端
 
 [English](README.md) · **简体中文**
 
-Flutter 客户端面向 Android 和 iOS。手机可以通过最近连接、局域网发现、共享密码和一次性二维码打开 WorkrPi 节点。项目、会话和任务继续由该节点管理。
+Flutter 客户端面向 Android 和 iOS。手机可以通过最近连接、局域网发现、共享密码和一次性二维码打开 ParaPi 节点。项目、会话和任务继续由该节点管理。
 
 ## 连接和会话
 
-在目标电脑打开「设置 → 工作协同」，按提示启用本机协同并重启，打开「允许 WorkrPi 连接」。同一局域网内，电脑开启「局域网发现」后会出现在手机的附近节点中。
+在目标电脑打开「设置 → 工作协同」，按提示启用本机协同并重启，打开「允许 ParaPi 连接」。同一局域网内，电脑开启「局域网发现」后会出现在手机的附近节点中。
 
 | 目的 | 在电脑上 | 在手机上 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Flutter 客户端面向 Android 和 iOS。手机可以通过最近连接、局�
 - 已建立的 P2P 打洞连接在执行任务时每 5 秒探测一次，阅读和空闲时每 10 秒一次。实时通道连续 30 秒没有收到心跳应答或会话事件才按超时重连。短暂的列表刷新失败不会拆掉仍有响应的打洞连接。明确断网、切换网络、授权失效或证书异常仍会立即处理。
 - 已绑定的 Android 设备优先尝试上次成功的路径。连接尚未建立时，约半秒后尝试另一条路径。两条路径都要验证同一节点证书。Wi-Fi 稳定后可自动切回直连。连接诊断显示本次检查耗时、最近握手耗时、恢复记录和故障类别。
 
-支持在线更新的 Android ARM64 安装可在「应用更新」中检查、下载并安装正式发布包。移动端使用独立应用标识 `com.pirust.rpiwork.mobile`，可与旧 Android 客户端并存。
+支持在线更新的 Android ARM64 安装可在「应用更新」中检查、下载并安装正式发布包。移动端使用独立应用标识 `org.wscif.ai.agent.parapi.mobile`，可与旧 Android 客户端并存。
 
 ## 平板操作与设置
 
@@ -120,13 +120,13 @@ Android 调试 APK 可用 `flutter build apk --debug` 构建。用于分发的 A
 
 ## iOS 签名安装包
 
-GitHub Actions 的 **WorkrPi iOS signed IPA** 由操作者手动触发。GitHub 托管的 macOS runner 使用完整 Xcode（16 或更新版本）构建 Release 归档，为 Bundle ID `com.pirust.rpiwork.mobile` 导出 Ad Hoc 安装包。版本和构建号取自 `pubspec.yaml`。工作流校验归档和 IPA 中的签名、应用标识、签名权限及内嵌描述文件，只上传 `WorkrPi.ipa` 到本次运行的 Actions 制品，保留 14 天。
+GitHub Actions 的 **ParaPi iOS signed IPA** 由操作者手动触发。GitHub 托管的 macOS runner 使用完整 Xcode（16 或更新版本）构建 Release 归档，为 Bundle ID `org.wscif.ai.agent.parapi.mobile` 导出 Ad Hoc 安装包。版本和构建号取自 `pubspec.yaml`。工作流校验归档和 IPA 中的签名、应用标识、签名权限及内嵌描述文件，只上传 `ParaPi.ipa` 到本次运行的 Actions 制品，保留 14 天。
 
 ### 配置签名并运行
 
-1. 在 Apple Developer 账户中使用显式 App ID `com.pirust.rpiwork.mobile`，注册验收设备的 UDID，并创建 iOS Ad Hoc 描述文件。选择有效的 **Apple Distribution** 证书及验收设备。将该证书连同私钥导出为带口令的 `.p12`，并下载对应的 `.mobileprovision` 文件。
+1. 在 Apple Developer 账户中使用显式 App ID `org.wscif.ai.agent.parapi.mobile`，注册验收设备的 UDID，并创建 iOS Ad Hoc 描述文件。选择有效的 **Apple Distribution** 证书及验收设备。将该证书连同私钥导出为带口令的 `.p12`，并下载对应的 `.mobileprovision` 文件。
 2. 在 GitHub 仓库的 **Settings → Environments** 创建 `ios-signing`，将其部署分支或标签限制为可信构建来源。配置下表中的环境变量和机密。用 `base64 -i <文件路径> | tr -d '\r\n'` 对两个二进制文件分别编码。将结果直接存入对应的机密，避免写入仓库或构建日志。
-3. 在 **Actions → WorkrPi iOS signed IPA → Run workflow** 选择受信任的 ref 并运行。成功后从本次运行的 **Artifacts → workrpi-ios-ipa** 下载并解压，取得 `WorkrPi.ipa`。
+3. 在 **Actions → ParaPi iOS signed IPA → Run workflow** 选择受信任的 ref 并运行。成功后从本次运行的 **Artifacts → parapi-ios-ipa** 下载并解压，取得 `ParaPi.ipa`。
 
 | GitHub 环境配置 | 类型 | 值 |
 | --- | --- | --- |
@@ -139,8 +139,8 @@ GitHub Actions 的 **WorkrPi iOS signed IPA** 由操作者手动触发。GitHub 
 
 ### 真机验收
 
-1. 将描述文件中已登记的 iPhone 或 iPad（iOS/iPadOS 15.0 或更新版本）连接到装有完整 Xcode 的 Mac，按设备提示信任电脑。在 Xcode 的 **Window → Devices and Simulators** 选择该设备，在 **Installed Apps** 下点击 `+` 并选择 `WorkrPi.ipa`。
-2. 在设备上打开 WorkrPi，确认成功安装且能进入工作区。在与桌面节点同一局域网的设备上允许本地网络访问，检查附近节点发现，随后允许相机访问并扫描桌面签发的一次性二维码完成授权。
+1. 将描述文件中已登记的 iPhone 或 iPad（iOS/iPadOS 15.0 或更新版本）连接到装有完整 Xcode 的 Mac，按设备提示信任电脑。在 Xcode 的 **Window → Devices and Simulators** 选择该设备，在 **Installed Apps** 下点击 `+` 并选择 `ParaPi.ipa`。
+2. 在设备上打开 ParaPi，确认成功安装且能进入工作区。在与桌面节点同一局域网的设备上允许本地网络访问，检查附近节点发现，随后允许相机访问并扫描桌面签发的一次性二维码完成授权。
 3. 打开已授权节点的项目与会话，发送一条消息并收到流式回复。将 App 切到后台再回到前台，确认可继续读取会话并收取回复。在该次运行对应的验收记录中写明 Actions 运行链接、设备型号、系统版本和结果。
 
 ## 真实节点协议验证

@@ -82,7 +82,7 @@ mod tests {
         assert_ne!(path, directory(&snapshot, 1).unwrap());
         snapshot.sessions[0].project_id = "another".into();
         assert_ne!(path, directory(&snapshot, 0).unwrap());
-        snapshot.sessions[0].project_id = "rpi-work".into();
+        snapshot.sessions[0].project_id = "para-pi".into();
         snapshot.node_id = Some("two".into());
         assert_ne!(path, directory(&snapshot, 0).unwrap());
     }

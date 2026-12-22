@@ -182,7 +182,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    const COOKIE: &str = "rpi_work_desktop_0123456789abcdef=fixture-only";
+    const COOKIE: &str = "para_pi_desktop_0123456789abcdef=fixture-only";
     const PIN: &str = "fixture-node";
 
     fn run<T>(future: impl Future<Output = T>) -> T {
@@ -310,7 +310,7 @@ mod tests {
                     };
                     let body = body.to_string();
                     let cookie = if reply.set_cookie {
-                        "Set-Cookie: rpi_work_desktop_0123456789abcdef=probe-only; Path=/; HttpOnly\r\n"
+                        "Set-Cookie: para_pi_desktop_0123456789abcdef=probe-only; Path=/; HttpOnly\r\n"
                     } else {
                         ""
                     };
@@ -365,7 +365,7 @@ mod tests {
     fn envelope(address: &str, saved_at: u64) -> Value {
         json!({"version":1,"address":address,"nodeId":PIN,"session":{
             "endpoint":format!("{address}/"),
-            "cookieHeader":"rpi_work_desktop_0123456789abcdef=fixture-only",
+            "cookieHeader":"para_pi_desktop_0123456789abcdef=fixture-only",
             "savedAt":saved_at,"expiresAt":saved_at+43200
         }})
     }

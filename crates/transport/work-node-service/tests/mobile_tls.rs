@@ -862,7 +862,7 @@ async fn device_invitations_enforce_expiry_scope_and_revocation_over_tls() {
         let raw = result["link"]
             .as_str()
             .unwrap()
-            .strip_prefix("workrpi://pair#")
+            .strip_prefix("parapi://pair#")
             .unwrap();
         let body: Value = serde_json::from_slice(
             &data_encoding::BASE64URL_NOPAD
@@ -1151,7 +1151,7 @@ fn invitation_payload(invite: &Value) -> Value {
     let fragment = invite["link"]
         .as_str()
         .unwrap()
-        .strip_prefix("workrpi://pair#")
+        .strip_prefix("parapi://pair#")
         .unwrap();
     let body: Value = serde_json::from_slice(
         &data_encoding::BASE64URL_NOPAD

@@ -160,7 +160,7 @@ impl Global for Updates {}
 
 impl Updates {
     pub fn initialize(arguments: Vec<String>, cx: &mut App) {
-        let distribution = option_env!("RPI_WORK_GPUI_DISTRIBUTION") == Some("1")
+        let distribution = option_env!("PARA_PI_GPUI_DISTRIBUTION") == Some("1")
             && !arguments.iter().any(|argument| argument == "--sample");
         let install_support = if distribution {
             installer::install_support()

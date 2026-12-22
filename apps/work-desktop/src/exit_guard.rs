@@ -63,18 +63,18 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) -> bool {
 fn announce_background(locale: Locale, cx: &App) {
     let message = if cfg!(target_os = "macos") {
         locale.text(
-            "WorkrPi 正在后台运行，可从菜单栏恢复窗口或退出。",
-            "WorkrPi is running in the background. Restore the window or quit from the menu bar.",
+            "ParaPi 正在后台运行，可从菜单栏恢复窗口或退出。",
+            "ParaPi is running in the background. Restore the window or quit from the menu bar.",
         )
     } else if cfg!(target_os = "linux") {
         locale.text(
-            "WorkrPi 正在后台运行，可从任务栏或窗口切换器恢复。",
-            "WorkrPi is running in the background. Restore it from the taskbar or window switcher.",
+            "ParaPi 正在后台运行，可从任务栏或窗口切换器恢复。",
+            "ParaPi is running in the background. Restore it from the taskbar or window switcher.",
         )
     } else {
         locale.text(
-            "WorkrPi 正在后台运行，可从托盘恢复窗口或退出。",
-            "WorkrPi is running in the background. Restore the window or quit from the system tray.",
+            "ParaPi 正在后台运行，可从托盘恢复窗口或退出。",
+            "ParaPi is running in the background. Restore the window or quit from the system tray.",
         )
     };
     crate::notifications::show(message, cx.background_executor()).detach();

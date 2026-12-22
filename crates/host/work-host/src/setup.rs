@@ -123,7 +123,7 @@ fn node_error(error: crate::local_node::StartError) -> String {
     use crate::local_node::StartError;
     match error {
         StartError::Missing => "尚未安装 rpi-node。本机协同需要该扩展。".into(),
-        StartError::Incompatible => "当前 rpi-node 不支持托管 Work 服务，需要兼容版本。".into(),
+        StartError::Incompatible => "当前 rpi-node 不支持托管 ParaPi 服务，需要兼容版本。".into(),
         StartError::Startup(message) => message,
     }
 }
@@ -348,7 +348,7 @@ impl DesktopSetup {
             };
             if let Some(guard) = exited {
                 guard.shutdown();
-                self.finish_failure(Failure::startup("本机 Work 节点已退出。".into()));
+                self.finish_failure(Failure::startup("本机 ParaPi 节点已退出。".into()));
                 return;
             }
         }
@@ -686,7 +686,7 @@ fn write_preference(path: &Path, session_update: Option<SessionUpdate>) -> Resul
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let preference = Preference {
         path: path.to_owned(),
-        replaced_override: std::env::var_os("RPI_WORK_RPI_BIN").map(PathBuf::from),
+        replaced_override: std::env::var_os("PARA_PI_RPI_BIN").map(PathBuf::from),
         session_update,
     };
     let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
@@ -720,7 +720,7 @@ pub fn runtime_executable() -> Result<PathBuf, String> {
 /// Return the explicitly configured path, including a path that needs repair.
 #[must_use]
 pub fn configured_runtime_path() -> Option<PathBuf> {
-    let explicit = std::env::var_os("RPI_WORK_RPI_BIN").map(PathBuf::from);
+    let explicit = std::env::var_os("PARA_PI_RPI_BIN").map(PathBuf::from);
     read_preference()
         .filter(|saved| explicit.is_none() || saved.replaced_override == explicit)
         .map(|saved| saved.path)
@@ -874,7 +874,7 @@ pub async fn prepare_collaboration(path: &Path, network: &NetworkSettings) -> Re
     if !supports_collaboration(path).await {
         install_extension(path, network, "rpi-node").await?;
         if !supports_collaboration(path).await {
-            return Err("已安装的 rpi-node 不支持托管 Work 服务。需要等待兼容版本发布。".into());
+            return Err("已安装的 rpi-node 不支持托管 ParaPi 服务。需要等待兼容版本发布。".into());
         }
     }
     let preference = collaboration_preference()?;
@@ -1007,7 +1007,7 @@ fn probe_command(path: &Path, directory: &Path) -> Command {
     command
         .current_dir(directory)
         .env("RPI_CODING_AGENT_DIR", directory.join("agent"))
-        .env("RPI_WORK_DATA_DIR", directory.join("work"))
+        .env("PARA_PI_DATA_DIR", directory.join("work"))
         .env("RPI_OFFLINE", "1")
         .env_remove("RPI_SESSION_ID")
         .stdin(Stdio::piped())

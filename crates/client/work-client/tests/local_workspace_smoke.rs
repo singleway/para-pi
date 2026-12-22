@@ -94,10 +94,10 @@ async fn verify_and_restore_archived_session(client: &LocalWorkspace, id: &str, 
 
 /// No prompt, model request, HTTP server, global session directory, or user project.
 #[tokio::test]
-#[ignore = "requires installed rpi; set RPI_WORK_SMOKE_BIN to an explicit executable"]
+#[ignore = "requires installed rpi; set PARA_PI_SMOKE_BIN to an explicit executable"]
 async fn actual_rpi_local_workspace_restart_without_http_or_model() {
     let executable =
-        std::env::var_os("RPI_WORK_SMOKE_BIN").map_or_else(|| PathBuf::from("rpi"), PathBuf::from);
+        std::env::var_os("PARA_PI_SMOKE_BIN").map_or_else(|| PathBuf::from("rpi"), PathBuf::from);
     let version = std::process::Command::new(&executable)
         .arg("--version")
         .output()

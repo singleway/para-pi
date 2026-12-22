@@ -22,7 +22,7 @@ static NSURL *previewURL(NSString *address) {
 typedef void (*WorkAnnotationSelected)(const void *, uint64_t, const char *);
 
 static WKContentWorld *annotationWorld(void) {
-    return [WKContentWorld worldWithName:@"RPI Work Annotation"];
+    return [WKContentWorld worldWithName:@"ParaPi Annotation"];
 }
 
 static NSString *annotationScript(NSNumber *token) {

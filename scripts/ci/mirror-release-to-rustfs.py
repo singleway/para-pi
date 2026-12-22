@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mirror a published WorkrPi release and promote its verified CDN assets."""
+"""Mirror a published ParaPi release and promote its verified CDN assets."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -14,10 +14,9 @@ from urllib.parse import urlsplit
 
 
 CREDENTIALS = ("RPI_RUSTFS_ENDPOINT", "RPI_RUSTFS_BUCKET", "RPI_RUSTFS_ACCESS_KEY", "RPI_RUSTFS_SECRET_KEY")
-APK = "WorkrPi-android-arm64.apk"
-LEGACY_APK = "rpi-work-android-arm64.apk"
-DESKTOP_MANIFESTS = ("workrpi-update.json", "gpui-update.json")
-PREFIX = "rpi-work/releases"
+APK = "ParaPi-android-arm64.apk"
+DESKTOP_MANIFESTS = ("workrpi-update.json",)
+PREFIX = "para-pi/releases"
 IMMUTABLE = "public,max-age=31536000,immutable"
 LATEST = "public,max-age=60,s-maxage=60,must-revalidate"
 
@@ -49,9 +48,8 @@ def desktop_manifest_name(assets):
 
 
 def android_apk_name(assets):
-    # Historical releases can be mirrored under their originally published name.
     names = [name for name in assets if name.endswith(".apk")]
-    if len(names) != 1 or names[0] not in (APK, LEGACY_APK) or f"{names[0]}.sha256" not in assets:
+    if len(names) != 1 or names[0] != APK or f"{names[0]}.sha256" not in assets:
         raise ValueError("Expected one Android APK and its checksum")
     return names[0]
 
@@ -84,12 +82,12 @@ def check_assets(metadata, directory):
     manifest = json.loads((directory / desktop_manifest_name(assets)).read_bytes())
     if manifest["schema"] != 1 or f"v{manifest['version']}" != metadata["tag_name"] or not manifest["artifacts"]:
         raise ValueError("Desktop update manifest does not describe this release")
-    archives = [android_apk_name(assets), *(name for name in assets if name.startswith(("WorkrPi-", "rpi-work-cli-"))
+    archives = [android_apk_name(assets), *(name for name in assets if name.startswith(("ParaPi-", "pi-para-cli-"))
                        and name.endswith((".zip", ".tar.gz")))]
-    if "WorkrPi.zip" in assets or "WorkrPi.zip.sha256" in assets:
-        if "WorkrPi.zip" not in assets:
-            raise ValueError("Release contains a checksum without WorkrPi.zip")
-        archives.append("WorkrPi.zip")
+    if "ParaPi.zip" in assets or "ParaPi.zip.sha256" in assets:
+        if "ParaPi.zip" not in assets:
+            raise ValueError("Release contains a checksum without ParaPi.zip")
+        archives.append("ParaPi.zip")
     for artifact in manifest["artifacts"].values():
         name = artifact["name"]
         if (name not in assets or assets[name]["size"] != artifact["size"]
@@ -201,7 +199,7 @@ def mirror(repo, tag, base, require_config):
     bucket = settings["RPI_RUSTFS_BUCKET"]
     metadata = release_metadata(repo, tag)
     assets = metadata["assets"]
-    with tempfile.TemporaryDirectory(prefix="rpi-work-cdn.") as tmp:
+    with tempfile.TemporaryDirectory(prefix="para-pi-cdn.") as tmp:
         root = Path(tmp)
         files = root / "assets"
         patterns = [arg for asset in assets for arg in ("--pattern", asset["name"])]
@@ -231,14 +229,13 @@ def mirror(repo, tag, base, require_config):
             return
         local_copy = root / "latest-readback"
         name = android_apk_name(digests)
-        for alias in (APK, LEGACY_APK):
-            apk_key = f"{PREFIX}/latest/download/{alias}"
-            subprocess.run([
-                *storage, "s3api", "copy-object", "--bucket", bucket, "--key", apk_key,
-                "--copy-source", f"{bucket}/{PREFIX}/download/{tag}/{name}", "--metadata-directive", "REPLACE",
-                "--content-type", content_type(name), "--cache-control", LATEST, "--metadata", f"sha256={digests[name]}",
-            ], env=env, check=True, stdout=subprocess.DEVNULL)
-            verify_public(files / name, apk_key, digests[name], LATEST, base, local_copy)
+        apk_key = f"{PREFIX}/latest/download/{APK}"
+        subprocess.run([
+            *storage, "s3api", "copy-object", "--bucket", bucket, "--key", apk_key,
+            "--copy-source", f"{bucket}/{PREFIX}/download/{tag}/{name}", "--metadata-directive", "REPLACE",
+            "--content-type", content_type(name), "--cache-control", LATEST, "--metadata", f"sha256={digests[name]}",
+        ], env=env, check=True, stdout=subprocess.DEVNULL)
+        verify_public(files / name, apk_key, digests[name], LATEST, base, local_copy)
         latest = root / "latest.json"
         latest.write_text(json.dumps(metadata, ensure_ascii=False) + "\n", encoding="utf-8")
         key = f"{PREFIX}/latest.json"

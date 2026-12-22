@@ -11,7 +11,7 @@
 
 ## 旧版精选目录说明
 
-下文记录早期内嵌目录、浏览器下载和节点获取接口的范围，供维护旧数据和复验使用。旧 Web 的资源中心、公共库与开始工作面板已不适用于当前桌面。旧操作说明见[历史版本](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/curated-packages.md)。
+下文记录早期内嵌目录、浏览器下载和节点获取接口的范围，供维护旧数据和复验使用。旧 Web 的资源中心、公共库与开始工作面板已不适用于当前桌面。旧操作说明见[历史版本](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/curated-packages.md)。
 
 ### 首版目录与边界
 
@@ -25,7 +25,7 @@
 - 只接受代码内受控的固定身份 / 版本 / 摘要引用；不提供用户自定义下载地址或通用导入 API。
 - 首版只分发 Markdown 文本。没有 DLL、动态库、脚本、原生扩展平台/ABI 兼容承诺或自动升级。
 - `PackageBundle` JSON 是包含元数据、排序源码和摘要的**传输信封**，不是上游 rpi 可执行安装清单。当前原生安装使用信封对应的 canonical 源码目录，不能将下载的 JSON 文件路径直接填作安装来源。
-- 导出文件可用于保存、审阅和比对，但本批未提供通用跨节点导入或将任意本地发布物上传到目录的能力。不要把旧的 `rpi-work-design-package` 导入入口当作它的安装器。
+- 导出文件可用于保存、审阅和比对，但本批未提供通用跨节点导入或将任意本地发布物上传到目录的能力。不要把旧的 `para-pi-design-package` 导入入口当作它的安装器。
 - 本机下载能力取决于浏览器 / WebView 宿主，JS 下载请求成功不证明文件已经落盘。当前行为验收覆盖 Chromium，不替代 Windows WebView2 和 Android 下载验收。
 
 ### 状态与身份
@@ -62,4 +62,4 @@ cargo test --locked -p work-node-service --test package_distribution
 cargo test --locked --manifest-path apps/work-desktop/Cargo.toml
 ```
 
-可使用 [Unix 包分发验证](../../tests/support/unix-package-distribution.py) 和 [原生资源验证](native-resource-authoring.zh-CN.md#复现与证据) 补充隔离安装与原生执行证据。旧浏览器方案的命令和报告见 [历史版本](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/curated-packages.md)。
+可使用 [Unix 包分发验证](../../tests/support/unix-package-distribution.py) 和 [原生资源验证](native-resource-authoring.zh-CN.md#复现与证据) 补充隔离安装与原生执行证据。旧浏览器方案的命令和报告见 [历史版本](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/curated-packages.md)。

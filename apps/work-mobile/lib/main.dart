@@ -116,7 +116,7 @@ class _WorkMobileAppState extends State<WorkMobileApp> {
       preferences: _preferences,
       update: _updatePreferences,
       child: MaterialApp(
-        title: 'WorkrPi',
+        title: 'ParaPi',
         debugShowCheckedModeBanner: false,
         locale: _language.locale,
         supportedLocales: WorkLanguage.values.map(

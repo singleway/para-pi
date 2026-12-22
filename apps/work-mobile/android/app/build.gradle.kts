@@ -12,7 +12,7 @@ val downloadDefaults = JsonSlurper().parseText(providers.fileContents(downloadCo
 
 android {
     buildFeatures.buildConfig = true
-    namespace = "com.pirust.rpiwork"
+    namespace = "org.wscif.ai.agent.parapi"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -22,7 +22,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.pirust.rpiwork.mobile"
+        applicationId = "org.wscif.ai.agent.parapi.mobile"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -33,14 +33,14 @@ android {
         versionName = flutter.versionName
 
         for (key in listOf(
-            "RPI_WORK_UPDATE_METADATA_URL",
-            "RPI_WORK_UPDATE_RELEASES_URL",
-            "RPI_WORK_ANDROID_ASSET_REDIRECT_HOSTS",
+            "PARA_PI_UPDATE_METADATA_URL",
+            "PARA_PI_UPDATE_RELEASES_URL",
+            "PARA_PI_ANDROID_ASSET_REDIRECT_HOSTS",
             "RPI_CDN_BASE_URL",
             "RPI_GITHUB_DOWNLOAD_PREFIX",
         )) {
             val overrideValue = providers.environmentVariable(key).filter {
-                key == "RPI_WORK_ANDROID_ASSET_REDIRECT_HOSTS" ||
+                key == "PARA_PI_ANDROID_ASSET_REDIRECT_HOSTS" ||
                     key == "RPI_GITHUB_DOWNLOAD_PREFIX" || it.isNotBlank()
             }
             val defaultValue = downloadDefaults[key] as? String

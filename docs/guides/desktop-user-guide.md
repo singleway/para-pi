@@ -1,11 +1,11 @@
-# WorkrPi desktop user guide
+# ParaPi desktop user guide
 
 **English** · [简体中文](desktop-user-guide.zh-CN.md)
 
 ## Start your first conversation
 
-1. Under **Assets** in the [latest release](https://github.com/pi-rust/rpi-work/releases/latest), download `WorkrPi-<platform>-<architecture>`. Choose `arm64` for Apple Silicon or ARM64 and `x64` for Intel Macs or x86-64 PCs. For older `WorkrPi.zip` releases, open your platform folder after extraction.
-2. Extract and open `WorkrPi.app` on macOS, `WorkrPi.exe` on Windows or `WorkrPi` on Linux. Let WorkrPi detect `rpi`, download it, select an existing executable or connect to a running node.
+1. Under **Assets** in the [latest release](https://github.com/singleway/para-pi/releases/latest), download `ParaPi-<platform>-<architecture>`. Choose `arm64` for Apple Silicon or ARM64 and `x64` for Intel Macs or x86-64 PCs. For older `ParaPi.zip` releases, open your platform folder after extraction.
+2. Extract and open `ParaPi.app` on macOS, `ParaPi.exe` on Windows or `ParaPi` on Linux. Let ParaPi detect `rpi`, download it, select an existing executable or connect to a running node.
 3. Click **+** beside Projects, add a project and choose a folder on the selected node. Start a conversation there or click **+** on the project row.
 4. Select a model and reasoning level in the composer. Type a task and press Enter. Use Shift+Enter for a new line. If the model is missing, add a provider in Settings → Models and return to the composer.
 
@@ -69,7 +69,7 @@ Desktop restores drafts by node, project and session, including attachment copie
 | During a run | What happens |
 | --- | --- |
 | Enter | Eligible text appears as **Node · Queued**. Attachments, pending settings or earlier local items lead to **Local · Waiting**, up to 8 local follow-ups per session. Failed saves leave the draft intact. |
-| Up arrow on a queued message | Sends text and text file contents to the current task. For local sessions, the desktop saves image and binary copies in the WorkrPi data directory under `attachments/`, grouped by project and conversation and sends absolute paths for the agent to read. Remote images wait for the next turn. Slash commands, pending approvals and settings can block immediate delivery. After acknowledgment the message appears as **Sent · Awaiting processing**. Running tools may finish first. |
+| Up arrow on a queued message | Sends text and text file contents to the current task. For local sessions, the desktop saves image and binary copies in the ParaPi data directory under `attachments/`, grouped by project and conversation and sends absolute paths for the agent to read. Remote images wait for the next turn. Slash commands, pending approvals and settings can block immediate delivery. After acknowledgment the message appears as **Sent · Awaiting processing**. Running tools may finish first. |
 | Play, pencil or × | Prioritize next turn, restore to draft or remove. |
 | **Stop Run (Esc)** | Press the square or Esc. Returned messages go to the original session draft. |
 | Switch sessions or restart | Local items wait for the original session even after switching. Disconnecting or exiting stops delivery. After restart, **Local · Review** items are paused. Check history, queue and model before acting on each one. |
@@ -117,10 +117,10 @@ In **Settings → Integrations → Plugin Management**, select a plugin’s sett
 
 ## Connect a computer or phone
 
-On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow WorkrPi Connections**. Check the address and certificate fingerprint on the host.
+On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow ParaPi Connections**. Check the address and certificate fingerprint on the host.
 
 - **Settings → Collaboration → Connect to Another Computer** offers nearby nodes, manual addresses, recent connections and QR images. Enable **LAN Discovery** on the host for local announcements. Disconnect to keep the recent entry. Removing the node from the sidebar also clears that entry, even offline. Saved passwords and remote data remain.
-- Click **Show QR Code** in Collaboration. Scan with WorkrPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
+- Click **Show QR Code** in Collaboration. Scan with ParaPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
 - Under **Settings → Collaboration → Remote Discovery**, enable **Allow Remote Pairing and Reconnection** and restart when prompted. With a working pairing service, Android and iOS can pair over Wi-Fi or mobile data. The phone saves its device key in secure storage and renews access automatically. Open the computer from **Recent connections** and check the binding ID in **Connection diagnostics**. On the computer, choose **Requirements** before setup, **Bind Device** to display the code or **Manage Devices** to review and revoke access.
 - Under **Sign-in and Security → Shared Password**, use **Set Password** or **Change Password**. Saving invalidates existing logins and unused codes immediately. For **Two-Factor Authentication**, scan with an authenticator and enter six digits. This applies to desktop and mobile password logins. QR and Web sign-in remain independent of 2FA.
 - **Settings → Collaboration → Browser Access** controls Web access and **Web Trusted Domains** separately. Web uses the same password.
@@ -129,12 +129,12 @@ Pause connections to suspend client access. Turning local collaboration off also
 
 ## Background operation
 
-Open **Settings → General → Background Mode** in the local workbench on macOS, Windows or Linux. If Allow WorkrPi Connections is on, scan the single-use code in WorkrPi on your phone. With Web access enabled, you can choose **Open Web and Go to Background**. **Go to Background** keeps the local node and tasks running even when remote access is off.
+Open **Settings → General → Background Mode** in the local workbench on macOS, Windows or Linux. If Allow ParaPi Connections is on, scan the single-use code in ParaPi on your phone. With Web access enabled, you can choose **Open Web and Go to Background**. **Go to Background** keeps the local node and tasks running even when remote access is off.
 
-- **Settings → General → Minimize to tray on close** is on by default on macOS and Windows. The minimize button always minimizes normally. Click **×** to keep tasks running in the background and request a system notification. With the switch off, closing the last window checks for unsaved files and quits WorkrPi.
+- **Settings → General → Minimize to tray on close** is on by default on macOS and Windows. The minimize button always minimizes normally. Click **×** to keep tasks running in the background and request a system notification. With the switch off, closing the last window checks for unsaved files and quits ParaPi.
 - **macOS** — Choose **Show Workbench** from the menu bar to restore the window, or press `⌘Q` to quit. The menu bar also offers background mode.
-- **Windows** — Click the WorkrPi tray icon to restore the window. Right-click it to enter background mode or choose **Quit WorkrPi**. If notifications are blocked, hover over the tray icon to check the background status.
-- **Linux** — **Minimize on close** is off by default. Turn it on to minimize the window on close and request a background notification. Restore it from the taskbar or window switcher. Desktops with a compatible tray also offer **Enter Background Mode…** in the WorkrPi menu.
+- **Windows** — Click the ParaPi tray icon to restore the window. Right-click it to enter background mode or choose **Quit ParaPi**. If notifications are blocked, hover over the tray icon to check the background status.
+- **Linux** — **Minimize on close** is off by default. Turn it on to minimize the window on close and request a background notification. Restore it from the taskbar or window switcher. Desktops with a compatible tray also offer **Enter Background Mode…** in the ParaPi menu.
 
 ## Updates and troubleshooting
 

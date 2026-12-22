@@ -40,7 +40,7 @@ mod upload;
 pub(super) use interaction::{Interaction, Pending};
 
 const CONSOLE_SCRIPT: &str = include_str!("browser_console.js");
-const READ_CONSOLE: &str = "window.__workrpiReadConsoleErrors?.() ?? null";
+const READ_CONSOLE: &str = "window.__parapiReadConsoleErrors?.() ?? null";
 
 #[path = "browser_profiles.rs"]
 mod profiles;

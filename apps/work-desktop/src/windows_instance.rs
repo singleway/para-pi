@@ -14,7 +14,7 @@ use windows::{
     core::{Error, Owned, PCWSTR, Result, w},
 };
 
-pub(crate) const INSTANCE_NAME: PCWSTR = w!("Local\\com.pirust.workrpi.desktop");
+pub(crate) const INSTANCE_NAME: PCWSTR = w!("Local\\org.wscif.ai.agent.parapi.desktop");
 const STARTUP_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Instance {
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn second_launch_posts_activation_to_the_published_window() {
         let name = HSTRING::from(format!(
-            "Local\\com.pirust.workrpi.test.{}",
+            "Local\\org.wscif.ai.agent.parapi.test.{}",
             std::process::id()
         ));
         let key = PCWSTR(name.as_ptr());

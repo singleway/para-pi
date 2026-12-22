@@ -20,9 +20,9 @@ Flutter 测试在 `apps/work-mobile` 下运行 `flutter analyze` 和 `flutter te
 
 | 用例 | 启动配置 |
 | --- | --- |
-| `local_workspace_smoke` 的本地会话重启 | `RPI_WORK_SMOKE_BIN` 指向安装的 rpi |
-| `transport_fixtures` 的 `installed_rpi_runtime_passes_rpc_handshake` | `RPI_WORK_RPI_BIN` 指向安装的 rpi |
-| `transport_fixtures` 的 `installed_acp_adapter_passes_handshake` | `RPI_WORK_ACP_SMOKE_BIN` 指向 ACP stdio adapter，可用 `RPI_WORK_ACP_SMOKE_ARGS` 配置 JSON 字符串数组 |
+| `local_workspace_smoke` 的本地会话重启 | `PARA_PI_SMOKE_BIN` 指向安装的 rpi |
+| `transport_fixtures` 的 `installed_rpi_runtime_passes_rpc_handshake` | `PARA_PI_RPI_BIN` 指向安装的 rpi |
+| `transport_fixtures` 的 `installed_acp_adapter_passes_handshake` | `PARA_PI_ACP_SMOKE_BIN` 指向 ACP stdio adapter，可用 `PARA_PI_ACP_SMOKE_ARGS` 配置 JSON 字符串数组 |
 
 运行指定用例时给测试二进制传 `--ignored --exact`。部分 rpi 版本在初始化 RPC 时需要可解析的 provider 配置，即使测试没有发送模型提示。
 
@@ -44,7 +44,7 @@ node tests/e2e/desktop-web-attachment.cjs \
   /path/to/rpi-extension/packages/rpi-web/frontend
 ```
 
-EasyTier 设备隔离测试使用本机回环、独立临时目录和真实 WorkrPi 节点 fixture。请准备 EasyTier 2.6.4 的 `easytier-core`，以及由 `rpi-extension/.github/scripts/build-easytier-sdk.sh` 构建的带设备凭据接口的动态库。下面用 macOS 文件名举例。
+EasyTier 设备隔离测试使用本机回环、独立临时目录和真实 ParaPi 节点 fixture。请准备 EasyTier 2.6.4 的 `easytier-core`，以及由 `rpi-extension/.github/scripts/build-easytier-sdk.sh` 构建的带设备凭据接口的动态库。下面用 macOS 文件名举例。
 
 ```sh
 cargo build --locked -p work-node-service --example desktop_fixture -p work-client --bin rpc-fixture
@@ -61,4 +61,4 @@ python3 tools/review/smoke-easytier.py --network-sdk apps/work-mobile/build/rpi-
 
 HTML 设计原型与浏览器验证使用 `npm ci --prefix tools` 和 `npm run install-browser --prefix tools`。已有 Chrome 时可设置 `CHROME_PATH`。节点与资源的独立集成回归仍位于 `tests/e2e/`。
 
-Dioxus 和 React 的历史验证流程保留在 [v0.1.27 的测试说明](https://github.com/pi-rust/rpi-work/tree/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/README.md)。
+Dioxus 和 React 的历史验证流程保留在 [v0.1.27 的测试说明](https://github.com/singleway/para-pi/tree/8c57933a73c5313ddca618ff1a93eec6fc34d695/tests/README.md)。

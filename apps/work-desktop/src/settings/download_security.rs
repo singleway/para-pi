@@ -116,8 +116,8 @@ impl Shell {
             ))
         } else if policy.is_err() {
             Some(self.tr(
-                "RPI_WORK_TLS_TRUST 配置无效，已阻止下载。",
-                "Invalid RPI_WORK_TLS_TRUST setting. Downloads are blocked.",
+                "PARA_PI_TLS_TRUST 配置无效，已阻止下载。",
+                "Invalid PARA_PI_TLS_TRUST setting. Downloads are blocked.",
             ))
         } else {
             None

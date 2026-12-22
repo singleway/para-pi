@@ -36,19 +36,19 @@ import WebKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WorkHtmlPreview") {
-      registrar.register(HtmlPreviewFactory(), withId: "rpi_work/html_preview")
+      registrar.register(HtmlPreviewFactory(), withId: "para_pi/html_preview")
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WorkAttachmentDrop") {
       attachmentDrop.register(with: registrar)
     }
-    let appInfo = FlutterMethodChannel(name: "rpi_work/app_info", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    let appInfo = FlutterMethodChannel(name: "para_pi/app_info", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     appInfo.setMethodCallHandler { call, result in
       guard call.method == "version" else { result(FlutterMethodNotImplemented); return }
       result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
     }
-    FlutterEventChannel(name: "rpi_work/network", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    FlutterEventChannel(name: "para_pi/network", binaryMessenger: engineBridge.applicationRegistrar.messenger())
       .setStreamHandler(networkMonitor)
-    let delivery = FlutterMethodChannel(name: "rpi_work/follow_up_delivery", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    let delivery = FlutterMethodChannel(name: "para_pi/follow_up_delivery", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     delivery.setMethodCallHandler { [weak self] call, result in
       guard let self = self, let token = call.arguments as? Int else { result(nil); return }
       switch call.method {
@@ -69,7 +69,7 @@ import WebKit
     taskNotifications.register(with: engineBridge.applicationRegistrar.messenger())
     replySpeech.register(with: engineBridge.applicationRegistrar.messenger())
     let language = FlutterMethodChannel(
-      name: "rpi_work/language",
+      name: "para_pi/language",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     language.setMethodCallHandler { call, result in
@@ -89,7 +89,7 @@ import WebKit
       }
     }
     let presentation = FlutterMethodChannel(
-      name: "rpi_work/conversation_presentation",
+      name: "para_pi/conversation_presentation",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     presentation.setMethodCallHandler { call, result in
@@ -109,7 +109,7 @@ import WebKit
       }
     }
     let channel = FlutterMethodChannel(
-      name: "rpi_work/clipboard_attachments",
+      name: "para_pi/clipboard_attachments",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     channel.setMethodCallHandler { call, result in
@@ -196,7 +196,7 @@ private final class AttachmentDrop: NSObject, UIDropInteractionDelegate {
   private var pending = false
 
   func register(with registrar: FlutterPluginRegistrar) {
-    let channel = FlutterMethodChannel(name: "rpi_work/external_drop", binaryMessenger: registrar.messenger())
+    let channel = FlutterMethodChannel(name: "para_pi/external_drop", binaryMessenger: registrar.messenger())
     self.channel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       guard call.method == "target", let self = self else { result(FlutterMethodNotImplemented); return }
@@ -281,7 +281,7 @@ private final class ReplySpeech: NSObject, AVAudioPlayerDelegate {
   private static let autoReadPreference = "reply_read_aloud.auto_read_enabled"
 
   func register(with messenger: FlutterBinaryMessenger) {
-    let channel = FlutterMethodChannel(name: "rpi_work/reply_read_aloud", binaryMessenger: messenger)
+    let channel = FlutterMethodChannel(name: "para_pi/reply_read_aloud", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else {
         result(false)
@@ -371,7 +371,7 @@ private final class TaskNotifications: NSObject, UNUserNotificationCenterDelegat
 
   func register(with messenger: FlutterBinaryMessenger) {
     if center.delegate == nil { center.delegate = self }
-    let channel = FlutterMethodChannel(name: "rpi_work/task_notifications", binaryMessenger: messenger)
+    let channel = FlutterMethodChannel(name: "para_pi/task_notifications", binaryMessenger: messenger)
     channel.setMethodCallHandler { [self] call, result in
       // UserNotifications callbacks can run off the main platform thread.
       let finish: (Bool) -> Void = { value in DispatchQueue.main.async { result(value) } }
@@ -391,7 +391,7 @@ private final class TaskNotifications: NSObject, UNUserNotificationCenterDelegat
         checkPermission { allowed in
           guard allowed else { finish(false); return }
           let content = UNMutableNotificationContent()
-          content.title = "WorkrPi"
+          content.title = "ParaPi"
           content.body = message
           if arguments["sound"] as? Bool == true { content.sound = .default }
           content.userInfo = ["vibration": arguments["vibration"] as? Bool == true]
@@ -500,7 +500,7 @@ private final class HtmlPreview: NSObject, FlutterPlatformView, WKNavigationDele
     ]
     """
     WKContentRuleListStore.default().compileContentRuleList(
-      forIdentifier: "workrpi-offline-html-preview", encodedContentRuleList: rules
+      forIdentifier: "parapi-offline-html-preview", encodedContentRuleList: rules
     ) { [weak self] rules, _ in
       guard let self else { return }
       guard let rules else {

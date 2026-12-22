@@ -1,4 +1,4 @@
-//! Device-wide `WorkrPi` plugin registrations and legacy manifests.
+//! Device-wide `ParaPi` plugin registrations and legacy manifests.
 #![allow(clippy::missing_errors_doc)]
 
 use std::{
@@ -72,7 +72,7 @@ pub fn start_resource_owner() -> Result<crate::LocalGuard, String> {
     })
     .map_err(|error| {
         if error.kind == crate::StartupFailureKind::DataLocked {
-            "The local Work node is running. Close the local desktop or headless node and retry."
+            "The local ParaPi node is running. Close the local desktop or headless node and retry."
                 .into()
         } else {
             error.message

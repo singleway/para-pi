@@ -101,12 +101,12 @@ impl Node {
         command
             .args(["--node", &self.url])
             .args(args)
-            .env_remove("RPI_WORK_TRANSPORT")
-            .env_remove("RPI_WORK_PASSWORD")
-            .env("RPI_WORK_URL", "invalid-unused-environment-target")
-            .env("RPI_WORK_RPI_BIN", "DO_NOT_SPAWN_REAL_RPI");
+            .env_remove("PARA_PI_TRANSPORT")
+            .env_remove("PARA_PI_PASSWORD")
+            .env("PARA_PI_URL", "invalid-unused-environment-target")
+            .env("PARA_PI_RPI_BIN", "DO_NOT_SPAWN_REAL_RPI");
         if password {
-            command.env("RPI_WORK_PASSWORD", "synthetic-password");
+            command.env("PARA_PI_PASSWORD", "synthetic-password");
         }
         command.output().unwrap()
     }

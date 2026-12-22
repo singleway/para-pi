@@ -1,11 +1,11 @@
 // Test-only HTTP/WebSocket node. Never used by the product or real node settings.
 const http = require('node:http');
 const crypto = require('node:crypto');
-const projects = [{id:'rpi-work',name:'rpi-work',path:'D:/Projects/rpi-work'},{id:'pi-rust',name:'pi-rust',path:'D:/Projects/pi-rust'}];
+const projects = [{id:'para-pi',name:'para-pi',path:'D:/Projects/para-pi'},{id:'pi-rust',name:'pi-rust',path:'D:/Projects/pi-rust'}];
 const seedSessions = [
-  {sessionId:'dark',projectId:'rpi-work',title:'为工作台添加深色模式'},
-  {sessionId:'architecture',projectId:'rpi-work',title:'梳理 Agent 架构'},
-  {sessionId:'mobile',projectId:'rpi-work',title:'检查手机端布局'},
+  {sessionId:'dark',projectId:'para-pi',title:'为工作台添加深色模式'},
+  {sessionId:'architecture',projectId:'para-pi',title:'梳理 Agent 架构'},
+  {sessionId:'mobile',projectId:'para-pi',title:'检查手机端布局'},
   {sessionId:'rpc',projectId:'pi-rust',title:'验证 RPC 事件协议'},
 ].map(s=>({...s,status:'idle',createdAt:1792910000000,updatedAt:1792910000000,lastSeq:7}));
 const events = [
@@ -177,7 +177,7 @@ async function startFixture(port=0,options={}){
     if(options.authRequired && !authenticated) { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
     const key=req.headers['sec-websocket-key'];
     if(!key) { socket.destroy(); return; }
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: rpi-work.realtime.v1\r\nSec-WebSocket-Accept: ${websocketAccept(key)}\r\n\r\n`);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: para-pi.realtime.v1\r\nSec-WebSocket-Accept: ${websocketAccept(key)}\r\n\r\n`);
     const connection={socket,buffer:Buffer.alloc(0),subscriptions:new Map()};
     wsConnections.add(connection); sockets.add(socket);
     const connectionId=`fixture-connection-${++connectionSerial}`;
@@ -245,8 +245,8 @@ async function startFixture(port=0,options={}){
       res.end('<!doctype html><label>继续队列预览<input></label>');
       return;
     }
-    if(route==='/api/v1/health')return json({ok:true,service:'rpi-work-test-fixture',protocol:'rpi-web-v1',nodeId:'fixture-node'});
-    if(route==='/api/v1/transports')return json({version:1,nodeId:'fixture-node',ownerEpoch:'fixture-owner',path:'/api/v1/realtime',subprotocol:'rpi-work.realtime.v1',capabilities:{jsonText:true,binary:false,commandQueries:true,maxMessageBytes:2097152,maxEventsPerFrame:256}});
+    if(route==='/api/v1/health')return json({ok:true,service:'para-pi-test-fixture',protocol:'rpi-web-v1',nodeId:'fixture-node'});
+    if(route==='/api/v1/transports')return json({version:1,nodeId:'fixture-node',ownerEpoch:'fixture-owner',path:'/api/v1/realtime',subprotocol:'para-pi.realtime.v1',capabilities:{jsonText:true,binary:false,commandQueries:true,maxMessageBytes:2097152,maxEventsPerFrame:256}});
     if(route==='/api/v1/auth'){
       if(req.method==='POST'){
         if(data.password!=='test-only')return json({error:'Incorrect fixture password'},401);
@@ -297,9 +297,9 @@ async function startFixture(port=0,options={}){
       if(u.searchParams.get('path')==='src/module-2.rs')return json({error:'File deleted in fixture'},404);
       const fixtureOrigin=`http://127.0.0.1:${server.address().port}`;
       if(controls.fileContentByPath?.[u.searchParams.get('path')]!==undefined)return json({path:u.searchParams.get('path'),content:controls.fileContentByPath[u.searchParams.get('path')]});
-      return json({path:u.searchParams.get('path'),content:u.searchParams.get('path')?.endsWith('.html')?`<h1>项目预览</h1><p>Test fixture</p><script>parent.__previewExecuted=true</script><img src="${fixtureOrigin}/probe-preview-image"><a href="${fixtureOrigin}/probe-preview-link" target="_self">外部链接</a>`:'# RPI Work\n\nRust / Dioxus 工作台。\n\n```rust\nfn main() {}\n```'});
+      return json({path:u.searchParams.get('path'),content:u.searchParams.get('path')?.endsWith('.html')?`<h1>项目预览</h1><p>Test fixture</p><script>parent.__previewExecuted=true</script><img src="${fixtureOrigin}/probe-preview-image"><a href="${fixtureOrigin}/probe-preview-link" target="_self">外部链接</a>`:'# ParaPi\n\nRust / Dioxus 工作台。\n\n```rust\nfn main() {}\n```'});
     }
-    if(route.endsWith('/git/status'))return json({isRepository:true,branch:'codex/ui-parity',repositoryRoot:'D:/Projects/rpi-work',worktreePath:'D:/Projects/rpi-work',files:Array.from({length:120},(_,i)=>({path:i?`src/module-${i}.rs`:'src/theme.rs',originalPath:null,status:i===2?'D':'M',staged:false,unstaged:true}))});
+    if(route.endsWith('/git/status'))return json({isRepository:true,branch:'codex/ui-parity',repositoryRoot:'D:/Projects/para-pi',worktreePath:'D:/Projects/para-pi',files:Array.from({length:120},(_,i)=>({path:i?`src/module-${i}.rs`:'src/theme.rs',originalPath:null,status:i===2?'D':'M',staged:false,unstaged:true}))});
     if(route.endsWith('/git/diff'))return json({path:u.searchParams.get('path'),patch:'diff --git a/src/theme.rs b/src/theme.rs\n--- a/src/theme.rs\n+++ b/src/theme.rs\n@@ -1 +1 @@\n-let theme = "light";\n+let theme = "dark";'});
     const match=route.match(/^\/api\/v1\/sessions\/([^/]+)(?:\/(.*))?$/);
     if(match){

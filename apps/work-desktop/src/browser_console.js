@@ -49,7 +49,7 @@
     window.addEventListener("unhandledrejection", event => {
         if (event instanceof PromiseRejectionEvent) record("unhandledrejection", text(event.reason));
     });
-    Object.defineProperty(window, "__workrpiReadConsoleErrors", {
+    Object.defineProperty(window, "__parapiReadConsoleErrors", {
         value: () => stringify({ errors: entries, dropped }),
     });
 })();

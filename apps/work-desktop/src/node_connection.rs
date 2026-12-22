@@ -428,7 +428,7 @@ impl Shell {
         let raw = cx.read_from_clipboard().and_then(|item| item.text());
         let result = raw
             .as_deref()
-            .ok_or_else(|| "请先复制 WorkrPi 邀请链接。".to_owned())
+            .ok_or_else(|| "请先复制 ParaPi 邀请链接。".to_owned())
             .and_then(super::node_share::parse_invitation_link);
         match result {
             Ok((address, code)) => {

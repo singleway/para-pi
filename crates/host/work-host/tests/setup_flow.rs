@@ -15,24 +15,24 @@ fn setup_app_tls(command: &mut Command, directory: &Path, mode: &str) {
         port(&web)
     };
     command
-        .env("RPI_WORK_HTTP_PORT", port(&http).to_string())
-        .env("RPI_WORK_HTTP_PUBLIC_URL", "http://legacy.example")
-        .env("RPI_WORK_HTTP_ALLOWED_HOSTS", "legacy.example")
-        .env("RPI_WORK_HTTP_WEB_PORT", "1")
-        .env_remove("RPI_WORK_WEB_PUBLIC_URL")
-        .env("RPI_WORK_APP_TLS_PUBLIC_URL", "https://app.example")
-        .env("RPI_WORK_APP_TLS_PORT", app_port.to_string())
-        .env("RPI_WORK_WEB_LISTEN_PORT", web_port.to_string());
+        .env("PARA_PI_HTTP_PORT", port(&http).to_string())
+        .env("PARA_PI_HTTP_PUBLIC_URL", "http://legacy.example")
+        .env("PARA_PI_HTTP_ALLOWED_HOSTS", "legacy.example")
+        .env("PARA_PI_HTTP_WEB_PORT", "1")
+        .env_remove("PARA_PI_WEB_PUBLIC_URL")
+        .env("PARA_PI_APP_TLS_PUBLIC_URL", "https://app.example")
+        .env("PARA_PI_APP_TLS_PORT", app_port.to_string())
+        .env("PARA_PI_WEB_LISTEN_PORT", web_port.to_string());
     if mode.starts_with("strict-tls") {
-        command.env("RPI_WORK_HTTP_PUBLIC_URL", "obsolete-http-address");
+        command.env("PARA_PI_HTTP_PUBLIC_URL", "obsolete-http-address");
     }
     if mode.starts_with("app-tls") && mode != "app-tls-conflict" {
         let control = directory.join("easytier-control");
         std::fs::create_dir(&control).unwrap();
-        std::fs::write(control.join("protocol"), "workrpi-easytier-credentials-v1").unwrap();
+        std::fs::write(control.join("protocol"), "parapi-easytier-credentials-v1").unwrap();
         std::fs::write(control.join("relay"), "wss://fixture.example").unwrap();
         if mode == "app-tls" {
-            command.env("RPI_WORK_PAIR_BRIDGE_URL", "ws://127.0.0.1:1/bridge");
+            command.env("PARA_PI_PAIR_BRIDGE_URL", "ws://127.0.0.1:1/bridge");
             std::fs::write(control.join("isolation"), "app-tls-only-v1").unwrap();
         }
         command.env("RPI_NODE_EASYTIER_CONTROL_DIR", control);
@@ -57,23 +57,23 @@ fn child(mode: &str) {
         .env("LOCALAPPDATA", directory.path())
         .env("XDG_DATA_HOME", directory.path())
         .env("CARGO_HOME", directory.path().join("cargo"))
-        .env_remove("RPI_WORK_HOME")
-        .env("RPI_WORK_RPI_BIN", directory.path().join("missing-rpi"))
-        .env("RPI_WORK_DATA_DIR", directory.path().join("node"))
+        .env_remove("PARA_PI_HOME")
+        .env("PARA_PI_RPI_BIN", directory.path().join("missing-rpi"))
+        .env("PARA_PI_DATA_DIR", directory.path().join("node"))
         .env("RPI_CODING_AGENT_DIR", directory.path().join("agent"))
-        .env("RPI_WORK_HTTP_BIND", "127.0.0.1")
-        .env("RPI_WORK_HTTP_PORT", "0")
-        .env_remove("RPI_WORK_HTTP_PASSWORD")
+        .env("PARA_PI_HTTP_BIND", "127.0.0.1")
+        .env("PARA_PI_HTTP_PORT", "0")
+        .env_remove("PARA_PI_HTTP_PASSWORD")
         .env_remove("RPI_HTTP_PASSWORD")
-        .env_remove("RPI_WORK_HTTP_PUBLIC_URL")
-        .env_remove("RPI_WORK_HTTP_ASSETS")
-        .env_remove("RPI_WORK_HTTP_ALLOWED_HOSTS")
-        .env_remove("RPI_WORK_HTTP_WEB_PORT")
-        .env_remove("RPI_WORK_WEB_ALLOW_PROMPTS")
+        .env_remove("PARA_PI_HTTP_PUBLIC_URL")
+        .env_remove("PARA_PI_HTTP_ASSETS")
+        .env_remove("PARA_PI_HTTP_ALLOWED_HOSTS")
+        .env_remove("PARA_PI_HTTP_WEB_PORT")
+        .env_remove("PARA_PI_WEB_ALLOW_PROMPTS")
         .env_remove("RPI_NODE_EASYTIER_CONTROL_DIR")
         .env_remove("RPI_NODE_EASYTIER_PEERS")
-        .env_remove("RPI_WORK_ROAMING_MODES")
-        .env_remove("RPI_WORK_PAIR_BRIDGE_URL")
+        .env_remove("PARA_PI_ROAMING_MODES")
+        .env_remove("PARA_PI_PAIR_BRIDGE_URL")
         .env(
             "RPI_SETUP_FIXTURE_MODE",
             match mode {
@@ -87,23 +87,23 @@ fn child(mode: &str) {
             directory.path().join("probe-location"),
         );
     if mode == "web-prompts" {
-        command.env("RPI_WORK_WEB_LISTEN_PORT", "0").env(
+        command.env("PARA_PI_WEB_LISTEN_PORT", "0").env(
             "RPI_SETUP_WEB_PROMPTS_MARKER",
             directory.path().join("web-launches"),
         );
     }
     if mode == "web-domain" {
         command
-            .env("RPI_WORK_HTTP_WEB_PORT", "1")
-            .env("RPI_WORK_WEB_LISTEN_PORT", "0")
-            .env_remove("RPI_WORK_WEB_PUBLIC_URL");
+            .env("PARA_PI_HTTP_WEB_PORT", "1")
+            .env("PARA_PI_WEB_LISTEN_PORT", "0")
+            .env_remove("PARA_PI_WEB_PUBLIC_URL");
     }
     if mode.starts_with("app-tls") || mode.starts_with("strict-tls") {
         setup_app_tls(&mut command, directory.path(), mode);
     }
     if matches!(mode, "missing" | "cancel-download") {
         command
-            .env_remove("RPI_WORK_RPI_BIN")
+            .env_remove("PARA_PI_RPI_BIN")
             .env("PATH", directory.path());
     }
     if mode == "cancel-download" {
@@ -113,7 +113,7 @@ fn child(mode: &str) {
             .env_remove("no_proxy");
     }
     if mode == "download" {
-        command.env_remove("RPI_WORK_RPI_BIN");
+        command.env_remove("PARA_PI_RPI_BIN");
         command
             .stdout(std::process::Stdio::inherit())
             .stderr(std::process::Stdio::inherit());
@@ -232,7 +232,7 @@ fn setup_worker() {
             })
             .err()
             .unwrap();
-            assert!(error.to_string().contains("RPI_WORK_RPI_BIN"), "{error}");
+            assert!(error.to_string().contains("PARA_PI_RPI_BIN"), "{error}");
         }
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -473,7 +473,7 @@ async fn check_web_prompts(executable: std::path::PathBuf, reopened: bool) {
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "setup_worker", "--nocapture"])
             .env("RPI_SETUP_TEST_MODE", "reopen-web-prompts")
-            .env("RPI_WORK_WEB_ALLOW_PROMPTS", "1")
+            .env("PARA_PI_WEB_ALLOW_PROMPTS", "1")
             .output()
             .unwrap();
         assert!(
@@ -681,7 +681,7 @@ async fn check_app_tls(executable: std::path::PathBuf, port_conflict: bool) {
         let control =
             std::path::PathBuf::from(std::env::var_os("RPI_NODE_EASYTIER_CONTROL_DIR").unwrap());
         let isolated = control.join("isolation").is_file();
-        assert_eq!(control.join("workrpi-secure.json").is_file(), isolated);
+        assert_eq!(control.join("parapi-secure.json").is_file(), isolated);
         assert_eq!(sharing().await.relay_available, isolated);
         assert!(!grant.allow_relay);
         assert!(grant.bridge.is_none());
@@ -698,7 +698,7 @@ async fn check_app_tls(executable: std::path::PathBuf, port_conflict: bool) {
             assert!(relay_grant.is_err());
         }
         assert!(remote.redeem_qr_authorization(&grant.ticket).await.is_err());
-        let port = std::env::var("RPI_WORK_APP_TLS_PORT").unwrap();
+        let port = std::env::var("PARA_PI_APP_TLS_PORT").unwrap();
         entrances.push(
             work_client::WorkClient::new_with_certificate_pin(
                 &format!("https://127.0.0.1:{port}"),
@@ -712,7 +712,7 @@ async fn check_app_tls(executable: std::path::PathBuf, port_conflict: bool) {
         .await
         .unwrap();
     work_node_host::http::set_web_enabled(true).unwrap();
-    let port = std::env::var("RPI_WORK_WEB_LISTEN_PORT").unwrap();
+    let port = std::env::var("PARA_PI_WEB_LISTEN_PORT").unwrap();
     entrances.push(work_client::WorkClient::new(&format!("http://127.0.0.1:{port}")).unwrap());
     verify_live_password_change(&entrances, INITIAL_PASSWORD).await;
     work_node_host::http::set_shared(false).unwrap();
@@ -747,7 +747,7 @@ async fn check_strict_tls(executable: std::path::PathBuf, port_conflict: bool) {
         ..Default::default()
     })
     .unwrap();
-    let old_port = std::env::var("RPI_WORK_HTTP_PORT").unwrap();
+    let old_port = std::env::var("PARA_PI_HTTP_PORT").unwrap();
     let old_address = format!("127.0.0.1:{old_port}");
     assert_eq!(
         tokio::net::TcpStream::connect(&old_address)

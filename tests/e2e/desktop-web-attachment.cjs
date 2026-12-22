@@ -138,13 +138,13 @@ async function main() {
   }
   Object.assign(env, {
     HOME: path.join(root, 'home'), RPI_CODING_AGENT_DIR: agent,
-    RPI_WORK_DATA_DIR: path.join(root, 'node'), RPI_WORK_PROJECTS_ROOT: root, RPI_WORK_RPI_BIN: rpi,
-    RPI_WORK_LOCAL_CONTROL_ENDPOINT: socket, RPI_WORK_WEB_LISTEN_PORT: '0', RPI_WORK_HTTP_BIND: '127.0.0.1',
-    RPI_WORK_HTTP_PORT: '0', RPI_OFFLINE: '1', NO_PROXY: '127.0.0.1,localhost',
+    PARA_PI_DATA_DIR: path.join(root, 'node'), PARA_PI_PROJECTS_ROOT: root, PARA_PI_RPI_BIN: rpi,
+    PARA_PI_LOCAL_CONTROL_ENDPOINT: socket, PARA_PI_WEB_LISTEN_PORT: '0', PARA_PI_HTTP_BIND: '127.0.0.1',
+    PARA_PI_HTTP_PORT: '0', RPI_OFFLINE: '1', NO_PROXY: '127.0.0.1,localhost',
   });
-  if (writable) env.RPI_WORK_WEB_ALLOW_PROMPTS = '1';
+  if (writable) env.PARA_PI_WEB_ALLOW_PROMPTS = '1';
   const log = fs.openSync(path.join(root, 'node.log'), 'w');
-  const node = spawn(desktop, ['--rpi-work-local-service'], { cwd: project, env, stdio: ['pipe', 'pipe', log] });
+  const node = spawn(desktop, ['--para-pi-local-service'], { cwd: project, env, stdio: ['pipe', 'pipe', log] });
   fs.closeSync(log);
   node.stdin.write(`${control}\n`);
   const reader = readline.createInterface({ input: node.stdout });

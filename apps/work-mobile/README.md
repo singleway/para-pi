@@ -1,14 +1,14 @@
-# WorkrPi mobile
+# ParaPi mobile
 
 **English** · [简体中文](README.zh-CN.md)
 
-The Flutter client connects Android and iOS to a WorkrPi node. The node owns projects, sessions and running tasks.
+The Flutter client connects Android and iOS to a ParaPi node. The node owns projects, sessions and running tasks.
 
 ## Connect and sign in
 
-On the computer, enable local collaboration in **Settings → Collaboration**, restart when prompted and turn on **Allow WorkrPi Connections**. Enable LAN Discovery to appear on the same network.
+On the computer, enable local collaboration in **Settings → Collaboration**, restart when prompted and turn on **Allow ParaPi Connections**. Enable LAN Discovery to appear on the same network.
 
-- Click **Show QR Code** in Collaboration. Scan with WorkrPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
+- Click **Show QR Code** in Collaboration. Scan with ParaPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
 - **Password**. Under **Sign-in and Security → Shared Password**, choose **Set Password** or **Change Password**. Saving invalidates existing logins and unused codes immediately. Select a nearby node or choose **Sign in with password**. Enter the address and shared password. No username is needed. A bare IP uses HTTPS on port `13033` unless you specify a port. If the node requires **Two-Factor Authentication**, a dialog asks for the six-digit authenticator code once the password is verified.
 - Under **Settings → Collaboration → Remote Discovery**, enable **Allow Remote Pairing and Reconnection** and restart when prompted. With a working pairing service, Android and iOS can pair over Wi-Fi or mobile data. The phone saves its device key in secure storage and renews access automatically. Open the computer from **Recent connections** and check the binding ID in **Connection diagnostics**. On the computer, choose **Requirements** before setup, **Bind Device** to display the code or **Manage Devices** to review and revoke access.
 
@@ -56,12 +56,12 @@ During reconnection, the welcome screen shows when the app is connecting to your
 Startup reads cached projects and sessions and looks for nearby nodes. Switch from password to QR sign-in if needed. Recents are local and credentials use system secure storage. Open cached data from Recents and check the last sync time. Send offline drafts manually after reconnecting. A disconnect leaves tasks running. Invalid authorization or certificate failure pauses retries until you sign in or verify the certificate.
 
 - Both platforms follow network changes, including LANs without internet. Returning resumes from acknowledged events. A restart, gap or uncertain send triggers a snapshot.
-- For up to five minutes after switching apps, a verified TLS conversation can answer the computer’s WebSocket pings while the OS permits. During this time the app holds up to 1,024 events or 4 MiB of event frames. On return, WorkrPi checks access, status and the connection before showing buffered messages and enabling actions. A closed or full stream resubscribes from the last applied event. Network changes and longer absences require reconnection.
+- For up to five minutes after switching apps, a verified TLS conversation can answer the computer’s WebSocket pings while the OS permits. During this time the app holds up to 1,024 events or 4 MiB of event frames. On return, ParaPi checks access, status and the connection before showing buffered messages and enabling actions. A closed or full stream resubscribes from the last applied event. Network changes and longer absences require reconnection.
 - Backgrounding pauses list polling. Offline or without pending background work, client-initiated heartbeats and retries pause. Foreground heartbeats run roughly every 5 seconds during work, 10 when reading and 20 when idle. Idle refresh slows to 30 seconds. Retries back off.
 - An established P2P connection sends a probe every 5 seconds during work and every 10 seconds while reading or idle. The live stream times out after 30 consecutive seconds without a pong or session event. A transient catalog read failure leaves a responsive tunnel open. Network loss, path changes, authorization loss and certificate errors still take effect immediately.
 - Paired Android devices try the last successful route and start an alternative after about half a second if needed. Both verify the same certificate. Stable Wi-Fi may restore direct access. Diagnostics show timings, handshakes, recoveries and failures.
 
-Eligible Android ARM64 installations can check, download and install stable releases in app updates. `com.pirust.rpiwork.mobile` can coexist with the earlier Android client.
+Eligible Android ARM64 installations can check, download and install stable releases in app updates. `org.wscif.ai.agent.parapi.mobile` can coexist with the earlier Android client.
 
 ## Tablets and settings
 
@@ -111,17 +111,17 @@ Update the upstream connection module and Dart bindings first. From the root run
 
 ## Signed iOS IPA
 
-The manual **WorkrPi iOS signed IPA** workflow uses hosted macOS and Xcode 16+ to export an Ad Hoc Release for `com.pirust.rpiwork.mobile` with the version and build from `pubspec.yaml`. It verifies signatures, identity, entitlements and embedded profiles in the archive and IPA. Only `WorkrPi.ipa` is uploaded for 14 days.
+The manual **ParaPi iOS signed IPA** workflow uses hosted macOS and Xcode 16+ to export an Ad Hoc Release for `org.wscif.ai.agent.parapi.mobile` with the version and build from `pubspec.yaml`. It verifies signatures, identity, entitlements and embedded profiles in the archive and IPA. Only `ParaPi.ipa` is uploaded for 14 days.
 
 ### Configure signing
 
 1. Create an explicit App ID, register test UDIDs and generate an Ad Hoc profile using an Apple Distribution certificate. Export its private key and certificate as a password-protected `.p12` and download the `.mobileprovision`.
 2. Restrict the GitHub `ios-signing` environment to trusted refs. Set variable `IOS_TEAM_ID` (10 characters) and secrets `IOS_CERTIFICATE_PASSWORD`, `IOS_CERTIFICATE_P12_BASE64` and `IOS_PROVISIONING_PROFILE_BASE64`. Encode each binary with `base64 -i <file> | tr -d '\r\n'`. Keep values out of logs and source. The temporary keychain and profile are removed after use. Rotate secrets when renewing.
-3. Run the workflow on a trusted ref and extract **Artifacts → workrpi-ios-ipa**.
+3. Run the workflow on a trusted ref and extract **Artifacts → parapi-ios-ipa**.
 
 ### Device checks
 
-Connect a registered iPhone or iPad (15.0+) to a trusted Mac. In Xcode → Window → Devices and Simulators select the device, then Installed Apps → + and the IPA. Open WorkrPi, allow LAN and camera access, discover the computer, scan a one-time code, open a project and send a message. Check streaming and background recovery. Record the Actions link, device, OS and outcome.
+Connect a registered iPhone or iPad (15.0+) to a trusted Mac. In Xcode → Window → Devices and Simulators select the device, then Installed Apps → + and the IPA. Open ParaPi, allow LAN and camera access, discover the computer, scan a one-time code, open a project and send a message. Check streaming and background recovery. Record the Actions link, device, OS and outcome.
 
 ## Real node protocol tests
 

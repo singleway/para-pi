@@ -141,7 +141,7 @@ class WorkspaceTaskAlerts {
 }
 
 class TaskSystemNotifications {
-  static const _channel = MethodChannel('rpi_work/task_notifications');
+  static const _channel = MethodChannel('para_pi/task_notifications');
 
   /// Invoke only from an explicit user gesture in settings.
   static Future<bool> requestPermission() => _invoke('requestPermission');

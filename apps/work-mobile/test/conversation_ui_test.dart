@@ -5352,7 +5352,7 @@ class _FilePicker extends FileSelectorPlatform {
 }
 
 void _clipboard(WidgetTester t, List<Json> Function() read) {
-  const channel = MethodChannel('rpi_work/clipboard_attachments');
+  const channel = MethodChannel('para_pi/clipboard_attachments');
   final messenger = t.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(channel, (call) async {
     expect(call.method, 'read');
@@ -5380,7 +5380,7 @@ void _display(WidgetTester t, Size size, {required double scale}) {
 
 class _DeliveryHost {
   _DeliveryHost(this.t) {
-    const channel = MethodChannel('rpi_work/follow_up_delivery');
+    const channel = MethodChannel('para_pi/follow_up_delivery');
     final messenger = t.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);

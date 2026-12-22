@@ -148,7 +148,7 @@ impl Shell {
             .ok_or("Open an HTTP(S) page first")?;
         let root = root.to_owned();
         let token = Uuid::new_v4();
-        let key = format!("__workrpiDownload_{token}");
+        let key = format!("__parapiDownload_{token}");
         let args = json!({"key":key,"url":url,"selector":selector,"limit":LIMIT,"chunk":CHUNK,"timeout":TIMEOUT.as_millis()});
         let start = format!("{}({args})", SCRIPT.trim());
         let poll = format!("window['{key}']?.");

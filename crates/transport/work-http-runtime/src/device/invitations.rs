@@ -193,7 +193,7 @@ impl DeviceRegistry {
                     "expiresAt":expires_at, "bridge":{"url":endpoint.bridge.url,"channel":channel}
                 });
                 let link = format!(
-                    "workrpi://pair#{}",
+                    "parapi://pair#{}",
                     BASE64URL_NOPAD.encode(payload.to_string().as_bytes())
                 );
                 invites.insert(

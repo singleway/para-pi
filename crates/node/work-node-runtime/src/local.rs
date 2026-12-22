@@ -18,7 +18,7 @@ pub enum PrepareError {
     #[error("{0}")]
     Runtime(#[from] RuntimeLookup),
     #[error(
-        "本机节点已由另一个 RPI Work 宿主使用（桌面或无头进程）；请返回原窗口，或用 --connect <节点地址> 连接并独立登录。"
+        "本机节点已由另一个 ParaPi 宿主使用（桌面或无头进程）；请返回原窗口，或用 --connect <节点地址> 连接并独立登录。"
     )]
     Locked,
     #[error("{0}")]
@@ -47,7 +47,7 @@ impl Drop for LocalRuntime {
 
 impl LocalRuntime {
     /// Resolve the application sibling/PATH runtime and platform data directory.
-    /// `RPI_WORK_RPI_BIN`, when present, is authoritative even if missing.
+    /// `PARA_PI_RPI_BIN`, when present, is authoritative even if missing.
     pub fn prepare() -> Result<Self, PrepareError> {
         Self::prepare_with(None, None)
     }
@@ -65,7 +65,7 @@ impl LocalRuntime {
             .to_owned();
         let lookup = resolve_runtime(
             "rpi",
-            rpi_override.or_else(|| std::env::var_os("RPI_WORK_RPI_BIN").map(PathBuf::from)),
+            rpi_override.or_else(|| std::env::var_os("PARA_PI_RPI_BIN").map(PathBuf::from)),
             &application,
             std::env::var_os("PATH"),
         );
@@ -146,7 +146,7 @@ mod tests {
         let data = temp.path().join("data");
         let error =
             LocalRuntime::from_paths(temp.path().join("missing"), data.clone()).unwrap_err();
-        assert!(error.to_string().contains("RPI_WORK_RPI_BIN"));
+        assert!(error.to_string().contains("PARA_PI_RPI_BIN"));
         assert!(!data.exists());
         assert!(LocalRuntime::from_paths(temp.path().to_owned(), data).is_err());
     }
@@ -162,7 +162,7 @@ mod tests {
         assert!(data.join("node.lock").is_file());
         assert!(!data.join("rpc").exists());
         let error = LocalRuntime::from_paths(rpi.clone(), data.clone()).unwrap_err();
-        assert!(error.to_string().contains("另一个 RPI Work 宿主"));
+        assert!(error.to_string().contains("另一个 ParaPi 宿主"));
         // Compatibility mode and RPC use the very same lock file.
         let competing = OpenOptions::new()
             .read(true)

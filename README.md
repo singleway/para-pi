@@ -1,22 +1,22 @@
-# WorkrPi
+# ParaPi
 
 **English** · [简体中文](README.zh-CN.md)
 
-> WorkrPi provides a desktop workbench and a mobile client.
+> ParaPi provides a desktop workbench and a mobile client.
 
-[Latest release](https://github.com/pi-rust/rpi-work/releases/latest) · [All releases](https://github.com/pi-rust/rpi-work/releases) · [CI](https://github.com/pi-rust/rpi-work/actions/workflows/build.yml) · [Documentation](#documentation)
+[Latest release](https://github.com/singleway/para-pi/releases/latest) · [All releases](https://github.com/singleway/para-pi/releases) · [CI](https://github.com/singleway/para-pi/actions/workflows/build.yml) · [Documentation](#documentation)
 
 > This project is released under the [MIT License](LICENSE). Commercial plans, official services, and paid support are still being planned; the MIT grant itself permits commercial use. See the [legal and commercial status](docs/legal/licensing.md) for details.
 
 ## Release packages
 
-Download the `WorkrPi-<platform>-<architecture>` desktop archive for your operating system and CPU architecture. After extracting it, open `WorkrPi.app` on macOS, run `WorkrPi.exe` on Windows, or run `WorkrPi` on Linux.
+Download the `ParaPi-<platform>-<architecture>` desktop archive for your operating system and CPU architecture. After extracting it, open `ParaPi.app` on macOS, run `ParaPi.exe` on Windows, or run `ParaPi` on Linux.
 
-The Android ARM64 app is published separately as `WorkrPi-android-arm64.apk`.
+The Android ARM64 app is published separately as `ParaPi-android-arm64.apk`.
 
 Start with the [desktop guide](docs/guides/desktop-user-guide.md) or the [mobile guide](apps/work-mobile/README.md). Browse [all documentation](docs/README.md).
 
-## Run WorkrPi desktop from source
+## Run ParaPi desktop from source
 
 From the repository root:
 
@@ -36,7 +36,7 @@ The desktop app checks for `rpi` and opens the local workspace by default. Run `
 task desktop -- --connect http://127.0.0.1:13031
 ```
 
-Set `RPI_WORK_PASSWORD` in the environment or `.env.local` when the node requires authentication. The desktop app supports plain-text prompts, streamed replies, and session recovery. See the [desktop build notes](apps/work-desktop/README.md).
+Set `PARA_PI_PASSWORD` in the environment or `.env.local` when the node requires authentication. The desktop app supports plain-text prompts, streamed replies, and session recovery. See the [desktop build notes](apps/work-desktop/README.md).
 
 ## Architecture
 
@@ -60,13 +60,13 @@ cargo clippy --manifest-path apps/work-desktop/Cargo.toml --all-targets -- -D wa
 CLI examples:
 
 ```bash
-cargo run --locked -p work-cli --bin rpi-work -- --help
+cargo run --locked -p work-cli --bin para-pi -- --help
 cargo run --locked -p work-cli -- projects
 cargo run --locked -p work-cli -- sessions
 cargo run --locked -p work-cli -- watch SESSION_ID
 ```
 
-Use `rpi-work install`, `update`, `remove`, and `list` to manage desktop plugins. Supported sources include GitHub, CDNs, custom directories, and local TAR archives. See [plugin commands and distribution sources](docs/guides/work-plugin-spec.md#command-line-installation).
+Use `para-pi install`, `update`, `remove`, and `list` to manage desktop plugins. Supported sources include GitHub, CDNs, custom directories, and local TAR archives. See [plugin commands and distribution sources](docs/guides/work-plugin-spec.md#command-line-installation).
 
 See [`Taskfile.yml`](Taskfile.yml), the [local build guide](docs/guides/ci-builds.md), and [testing and artifacts](docs/guides/testing-artifacts.md) for more development workflows.
 
@@ -97,4 +97,4 @@ Issues, documentation improvements, and pull requests are welcome. Before submit
 
 ## Historical release
 
-[Version v0.1.22](https://github.com/pi-rust/rpi-work/releases/tag/v0.1.22) uses Dioxus.
+[Version v0.1.22](https://github.com/singleway/para-pi/releases/tag/v0.1.22) uses Dioxus.

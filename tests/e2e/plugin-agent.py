@@ -35,7 +35,7 @@ if __name__ == '__main__':
         (agent / 'models.json').write_text(json.dumps({'providers': {'fixture': provider}}))
         (agent / 'settings.json').write_text(json.dumps({'defaultProvider': 'fixture', 'defaultModel': 'fixture'}))
         env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root),
-                   RPI_WORK_CONFIG_DIR=str(root / 'config'), RPI_CODING_AGENT_DIR=str(agent),
+                   PARA_PI_CONFIG_DIR=str(root / 'config'), RPI_CODING_AGENT_DIR=str(agent),
                    PROJECT_FIXTURE_RPI=str(Path(sys.argv[2]).resolve(strict=True)))
         test = 'data::plugin_project::tests::agent_uses_an_empty_tool_list_and_returns_only_public_text'
         result = subprocess.run([str(Path(sys.argv[1]).resolve(strict=True)), test, '--exact', '--ignored'],

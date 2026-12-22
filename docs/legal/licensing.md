@@ -2,9 +2,9 @@
 
 ## 项目许可证 / Project license
 
-WorkrPi 当前采用 [MIT License](../../LICENSE)。该许可证适用于本项目拥有版权的源代码和相关项目内容；第三方依赖、字体、图标、图片、示例及 `assets/vendor` 中的资源仍以各自的上游许可证、版权声明和使用条件为准。
+ParaPi 当前采用 [MIT License](../../LICENSE)。该许可证适用于本项目拥有版权的源代码和相关项目内容；第三方依赖、字体、图标、图片、示例及 `assets/vendor` 中的资源仍以各自的上游许可证、版权声明和使用条件为准。
 
-WorkrPi is currently released under the [MIT License](../../LICENSE). The license applies to project source code and related project content for which this project holds copyright. Third-party dependencies, fonts, icons, images, examples, and resources under `assets/vendor` remain governed by their own upstream licenses, copyright notices, and conditions.
+ParaPi is currently released under the [MIT License](../../LICENSE). The license applies to project source code and related project content for which this project holds copyright. Third-party dependencies, fonts, icons, images, examples, and resources under `assets/vendor` remain governed by their own upstream licenses, copyright notices, and conditions.
 
 ## 商业使用 / Commercial use
 
@@ -22,14 +22,14 @@ Official commercial products, hosted services, SLAs, paid technical support, off
 
 - 私有模块、未公开代码或定制版本；
 - 商业支持、SLA、培训和集成服务；
-- WorkrPi 名称、Logo 和品牌的单独商标或品牌授权；
+- ParaPi 名称、Logo 和品牌的单独商标或品牌授权；
 - 与 MIT 许可无关的专有插件、托管服务或发行版权益。
 
 Such additional commercial offerings may include:
 
 - private modules, unreleased code, or customized versions;
 - commercial support, SLAs, training, and integration services;
-- separate trademark or brand authorization for the WorkrPi name and logo;
+- separate trademark or brand authorization for the ParaPi name and logo;
 - proprietary plugins, hosted services, or distribution rights outside the MIT grant.
 
 商业授权不能禁止既有 MIT 版本的合法商业使用，也不能替代第三方依赖的许可证。项目包含其他贡献者代码时，商业双重授权还必须获得相应版权人的授权。
@@ -44,8 +44,8 @@ The software is provided under the “AS IS” terms in the MIT License, without
 
 ## 联系 / Contact
 
-- 项目仓库 / Repository: <https://github.com/pi-rust/rpi-work>
-- Issue: <https://github.com/pi-rust/rpi-work/issues>
+- 项目仓库 / Repository: <https://github.com/singleway/para-pi>
+- Issue: <https://github.com/singleway/para-pi/issues>
 - 安全问题请勿公开披露可利用细节，优先使用 GitHub Security Advisories 或私下联系维护者。
 
 Do not publicly disclose exploitable security details; prefer GitHub Security Advisories or private contact with the maintainer.

@@ -78,7 +78,7 @@ mod tests {
         for raw in [
             "",
             "pc.example:13030",
-            "rpi-work://local",
+            "para-pi://local",
             "http://localhost:13030",
             "http://127.0.0.1",
             "http://[::1]",

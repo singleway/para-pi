@@ -32,7 +32,7 @@ pub(super) fn suggest_mobile_tls(
     if let Some(value) = explicit {
         return mobile_https_origin(value)
             .map(Some)
-            .map_err(|error| format!("RPI_WORK_APP_TLS_PUBLIC_URL 无效：{error}"));
+            .map_err(|error| format!("PARA_PI_APP_TLS_PUBLIC_URL 无效：{error}"));
     }
     let ip = match listener.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => {

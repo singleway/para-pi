@@ -10,7 +10,7 @@
 - `work-client`：客户端连接、认证、传输适配和消息投影。`WorkspaceClient` 统一本地门面与远程访问；本地可以进程内调用，不强制绕行 HTTP。保留的 `AgentClient` / `prepare_agent_session` 是兼容入口，不得作为新 UI 业务入口。
 - `work-node-runtime`：实际唯一 workspace owner、RPC/ACP、会话绑定、原生资源和源码服务。不得新建第二份 owner 或把桌面本机改成回环 HTTP。
 - `work-node-service`：同 owner 的 HTTP/WebSocket adapter，`work-http-runtime` 提供认证/共享辅助；集成测试和 examples 与 service 同 crate。不另建 owner 或第二套执行状态。
-- `work-node-host` 实现无 GUI 单 owner 初始化、组件注册、HTTP 配置、数据锁及协作退出；`work-host` 组合应用门面和本机 client。GPUI 与 `rpi-work serve` 共用，不另建会话库或执行系统。显式远程桌面是纯客户端，不能在连接失败后抢锁创建 owner。CLI 新业务走 typed 节点方法，直接 Agent 模式仅保留为显式兼容诊断。
+- `work-node-host` 实现无 GUI 单 owner 初始化、组件注册、HTTP 配置、数据锁及协作退出；`work-host` 组合应用门面和本机 client。GPUI 与 `para-pi serve` 共用，不另建会话库或执行系统。显式远程桌面是纯客户端，不能在连接失败后抢锁创建 owner。CLI 新业务走 typed 节点方法，直接 Agent 模式仅保留为显式兼容诊断。
 - `apps/work-desktop/src/` 和 `apps/work-mobile/lib/` 分别维护 GPUI 与 Flutter 界面。可复用的协议契约和 Rust 展示逻辑放在共享 crate，可测试的状态判断优先使用纯函数。
 - 正式应用不得依赖 `design/prototype/`、测试 fixture、邻接仓库或仅本机存在的开发资源。测试 harness 不进入正式安装包。
 - 不为尚无真实协议的功能创建通用 Plugin Trait、独立服务或动态加载器；先确认上游契约，再增加最小适配。
@@ -55,7 +55,7 @@
 | UI 显示偏好 | 以设备、扩展版本、contribution 为边界 | 隐藏 UI = 停用 Agent 或撤销权限 |
 | 工具/权限声明 | 只是请求和设计元数据 | 清单中的工具已注册、请求的权限已获授权 |
 
-当前 `extension.design.json` 是 WorkrPi 的**设计格式**，不是 rpi 原生安装清单。不能把设计导入、源码展示、结构校验、测试快照或个人发布包装成实际安装/编译/执行成功。
+当前 `extension.design.json` 是 ParaPi 的**设计格式**，不是 rpi 原生安装清单。不能把设计导入、源码展示、结构校验、测试快照或个人发布包装成实际安装/编译/执行成功。
 
 ## 3. Desired、observed、applied 与 UI preference 分离
 

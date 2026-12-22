@@ -33,7 +33,7 @@ Future<WorkNode> _browserNode() async {
           .substring(0, 16);
       response.headers.add(
         HttpHeaders.setCookieHeader,
-        'rpi_work_desktop_$hash=${'ab' * 32}; Path=/; Secure; HttpOnly',
+        'para_pi_desktop_$hash=${'ab' * 32}; Path=/; Secure; HttpOnly',
       );
     }
     final value = switch (uri.pathSegments.last) {

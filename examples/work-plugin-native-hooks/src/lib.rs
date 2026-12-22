@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 struct Review;
 impl Agent for Review {
     fn observe(&self, event: Event) {
-        if std::env::var_os("WORKRPI_EXAMPLE_TRACE").is_some() {
+        if std::env::var_os("PARAPI_EXAMPLE_TRACE").is_some() {
             eprintln!("review: {event:?}");
         }
     }

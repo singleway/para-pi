@@ -33,7 +33,7 @@ impl Totp {
 
     pub fn provisioning_uri(&self) -> String {
         format!(
-            "otpauth://totp/WorkrPi:Device%20login?secret={}&issuer=WorkrPi&algorithm=SHA1&digits={DIGITS}&period={PERIOD_SECONDS}",
+            "otpauth://totp/ParaPi:Device%20login?secret={}&issuer=ParaPi&algorithm=SHA1&digits={DIGITS}&period={PERIOD_SECONDS}",
             BASE32_NOPAD.encode(&self.secret)
         )
     }
@@ -129,10 +129,10 @@ mod tests {
         let uri = url::Url::parse(&totp.provisioning_uri()).unwrap();
         assert_eq!(uri.scheme(), "otpauth");
         assert_eq!(uri.host_str(), Some("totp"));
-        assert_eq!(uri.path(), "/WorkrPi:Device%20login");
+        assert_eq!(uri.path(), "/ParaPi:Device%20login");
         let params: std::collections::HashMap<_, _> = uri.query_pairs().collect();
         assert_eq!(params.len(), 5);
-        assert_eq!(params["issuer"], "WorkrPi");
+        assert_eq!(params["issuer"], "ParaPi");
         assert_eq!(params["algorithm"], "SHA1");
         assert_eq!(params["digits"], "6");
         assert_eq!(params["period"], "30");

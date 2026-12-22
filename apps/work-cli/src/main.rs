@@ -25,8 +25,8 @@ async fn main() -> ExitCode {
     let cli = match arguments.and_then(|arguments| {
         args::parse_environment(
             arguments,
-            env::var("RPI_WORK_TRANSPORT"),
-            env::var("RPI_WORK_URL"),
+            env::var("PARA_PI_TRANSPORT"),
+            env::var("PARA_PI_URL"),
         )
     }) {
         Ok(cli) => cli,
@@ -71,10 +71,10 @@ async fn run(cli: Cli) -> Result<(), String> {
             let password = if cli.password_stdin {
                 Some(password::stdin_password().await?)
             } else {
-                match env::var("RPI_WORK_PASSWORD") {
+                match env::var("PARA_PI_PASSWORD") {
                     Ok(value) => Some(password::Password::from_env(value)?),
                     Err(env::VarError::NotPresent) => None,
-                    Err(_) => return Err("RPI_WORK_PASSWORD must be UTF-8 (input omitted)".into()),
+                    Err(_) => return Err("PARA_PI_PASSWORD must be UTF-8 (input omitted)".into()),
                 }
             };
             let state = authenticate(&client, password.as_ref()).await;
@@ -108,7 +108,7 @@ async fn authenticate(
             client
                 .login_with_code(
                     password.as_str(),
-                    env::var("RPI_WORK_VERIFICATION_CODE").ok().as_deref(),
+                    env::var("PARA_PI_VERIFICATION_CODE").ok().as_deref(),
                 )
                 .await
         } else {
@@ -119,7 +119,7 @@ async fn authenticate(
     match result {
         Ok(Ok(state)) => Ok(state),
         Ok(Err(ClientError::Api { status, .. })) if status.as_u16() == 428 => {
-            Err("Set RPI_WORK_VERIFICATION_CODE to a fresh code from your authenticator.".into())
+            Err("Set PARA_PI_VERIFICATION_CODE to a fresh code from your authenticator.".into())
         }
         Ok(Err(_)) => {
             Err("authentication failed; verify node and password (details omitted)".into())
@@ -133,7 +133,7 @@ fn require_authenticated(state: &AuthState) -> Result<(), String> {
         return Ok(());
     }
     if state.required {
-        Err("node requires a password: use RPI_WORK_PASSWORD or --password-stdin (no login is saved across commands)".into())
+        Err("node requires a password: use PARA_PI_PASSWORD or --password-stdin (no login is saved across commands)".into())
     } else {
         Err("node has not authorized this client (required=false is not authorization); provide a password or check node sharing policy".into())
     }

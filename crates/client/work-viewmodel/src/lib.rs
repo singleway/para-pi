@@ -1,4 +1,4 @@
-//! Renderer-independent presentation logic shared by every `WorkrPi` client.
+//! Renderer-independent presentation logic shared by every `ParaPi` client.
 //!
 //! These items were crate-private display helpers inside `work-ui`. They are
 //! public here so a second renderer can reuse them, which turns the pedantic

@@ -65,7 +65,7 @@ async function connect(event) {
     }
     node.disabled = nodes.length < 2;
     query.disabled = nodes.length === 0;
-    if (!nodes.length) status.textContent = 'Connect to a WorkrPi node to query usage.';
+    if (!nodes.length) status.textContent = 'Connect to a ParaPi node to query usage.';
     else await runQuery();
   } catch (error) {
     status.textContent = error.message;

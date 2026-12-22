@@ -112,7 +112,7 @@ Dioxus 和 React 工作台的源码可在 v0.1.27 的仓库历史中查阅。下
 - 复制载荷在Rust AST中生成：回答为可读纯文本（段落空行、列表换行、表格tab），无作者、复制控件或工具内容；代码保留解析后字符串，CommonMark规范化换行不冒称原始字节复制。`CopyTextButton`只在用户手势调用Clipboard API；成功、pending、失败都明确，失败立即清旧成功图标，不走execCommand/选区后备路径。载荷变化与卸载使回调失效，A→B→A不复活旧反馈，不自动重试，也不声称能取消已发出的系统剪贴板写入。本批范围是回答及其代码，未重做registry工具/文件复制。
 - 视觉沿确认原型的标题、正文16px/舒适紧凑节奏、代码头和内侧focus outline，长代码和表格仅局部滚动，手机复制按钮44px；新增Rust code背景token绑定而非另定调色盘。截图复核实证代码后的段落margin被清零，补断言先红后修到16px；全可选主题浏览器审计另复现Reddit浅色keyword对比度4.4757:1，由共享Rust新增code文字角色仅在低于4.5时回退正文色，全局accent不变，不降低门槛。
 - 新增rich9项接现有runner和CI，总15→16套；历史结构/只读清单、HTML/链接/图片不联网、精确载荷与拒绝/缺失/同步异常、迟到focus/草稿选区/阅读位置/真实HTTP iframe、载荷A→B→A与会话切换、未闭合流式围栏→最终历史的正文/pre/anchor同DOM和局部横滚、上方富内容增高后的<2px锚点、双布局×明暗×1440/1024/390/320、所有5套主题明暗代码文字4.5:1、超深完整原文回退。剪贴板全部是隔离桩，禁止触及宿主；没有sleep猜协议完成。原settings14/scopes6/reading12及其余断言保留。
-- 键盘默认门槛是Tab进入与双向离开/返回、focus-visible内侧outline计算值/截图、局部横滚范围及整窗无横溢出。原生ArrowRight在Chromium连续重排后偶发无动作，已留/tmp诊断；确认原型的 `verify-code-focus.cjs` 原本也只把它作为可选平台探针，本批沿用 `RPI_WORKBENCH_NATIVE_SCROLL_PROBE=1`，没有新增模拟快捷键或声称原生跨平台手验通过。不是四边PNG像素定量审计或所有平台键盘验收的替代。
+- 键盘默认门槛是Tab进入与双向离开/返回、focus-visible内侧outline计算值/截图、局部横滚范围及整窗无横溢出。原生ArrowRight在Chromium连续重排后偶发无动作，已留/tmp诊断；确认原型的 `verify-code-focus.cjs` 原本也只把它作为可选平台探针，本批沿用 `PARA_PI_WORKBENCH_NATIVE_SCROLL_PROBE=1`，没有新增模拟快捷键或声称原生跨平台手验通过。不是四边PNG像素定量审计或所有平台键盘验收的替代。
 - 最终双构建和16套浏览器全绿，共享Rust151→161（Markdown9+代码色1），WASM binding6项，三crate WASM严格Clippy、fmt/diff及CI YAML通过；lint69警告/0错误，无压制。Cargo.lock只新增解析库与直接依赖，不夹带离线resolver的无关Windows版本变化；NOTICE补直接依赖说明，完整传递依赖许可分发仍是发行边界。截图实际复核后仅留忽略artifacts/rich-answer，日志/tmp；保护服务/三张PNG不变，仅本地提交不推送，未运行远程CI或实际模型/Native验收。
 - **整体目标仍active**：源码/diff与其他消息细节、未接通设置/真实协同、本机桥及Native/Android、刷新阅读持久化、真实模型长会话/各平台手动复验和正式发行仍未完成；本批富内容不等于完整UI交付。
 

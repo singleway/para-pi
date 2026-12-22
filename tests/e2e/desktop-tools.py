@@ -1,4 +1,4 @@
-"""Run the embedded extension against a real WorkrPi window and a local model fixture.
+"""Run the embedded extension against a real ParaPi window and a local model fixture.
 
 Usage: python3 tests/e2e/desktop-tools.py [--browser-only] /absolute/work-desktop /absolute/rpi
        python3 tests/e2e/desktop-tools.py --native-browser   (macOS)
@@ -81,8 +81,8 @@ def seed(desktop, env, project, root):
             return json.loads(body)
 
     with subprocess.Popen(
-        [desktop, "--rpi-work-local-service"], cwd=project,
-        env={**env, "RPI_WORK_LOCAL_CONTROL_ENDPOINT": address},
+        [desktop, "--para-pi-local-service"], cwd=project,
+        env={**env, "PARA_PI_LOCAL_CONTROL_ENDPOINT": address},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as child:
         try:
@@ -463,9 +463,9 @@ def run(desktop, rpi, *, browser_only=False, project_only=False):
         env.update(
             # Messaging profiles resolve USERPROFILE before HOME, independently of the model directory.
             USERPROFILE=str(root),
-            RPI_WORK_HOME=str(root / "work"), RPI_WORK_CONFIG_DIR=str(config), RPI_CODING_AGENT_DIR=str(agent),
-            RPI_WORK_DATA_DIR=str(root / "data"), RPI_WORK_PROJECTS_ROOT=str(root),
-            RPI_WORK_RPI_BIN=rpi, TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp),
+            PARA_PI_HOME=str(root / "work"), PARA_PI_CONFIG_DIR=str(config), RPI_CODING_AGENT_DIR=str(agent),
+            PARA_PI_DATA_DIR=str(root / "data"), PARA_PI_PROJECTS_ROOT=str(root),
+            PARA_PI_RPI_BIN=rpi, TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp),
             RPI_NODE_EASYTIER="0", RPI_DISABLE_UPDATE_CHECK="1",
             RPI_OFFLINE="1", NO_PROXY="127.0.0.1,localhost",
         )
@@ -599,7 +599,7 @@ def run(desktop, rpi, *, browser_only=False, project_only=False):
         caller = subprocess.Popen(
             [desktop, "--mode", "rpc", "--session-id", session, "--session-dir", str(root / "test-caller"),
              "--provider", "fixture", "--model", "test"],
-            env={**env, "RPI_WORK_DESKTOP_AGENT_LIBRARY": str(library)}, cwd=project,
+            env={**env, "PARA_PI_DESKTOP_AGENT_LIBRARY": str(library)}, cwd=project,
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True,
         )
         stack.callback(stop, caller)

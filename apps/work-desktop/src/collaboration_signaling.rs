@@ -128,8 +128,8 @@ impl Shell {
         let palette = self.palette;
         div().flex().flex_col().gap_3()
             .child(self.text(self.tr(
-                "手机需要使用相同的信令服务器和接入密钥。保存后重启 WorkrPi 生效。",
-                "Use the same signaling server and access key on your phone. Restart WorkrPi to apply changes.",
+                "手机需要使用相同的信令服务器和接入密钥。保存后重启 ParaPi 生效。",
+                "Use the same signaling server and access key on your phone. Restart ParaPi to apply changes.",
             ), 13., palette.muted))
             .child(self.text(self.tr("域名或 WSS 地址", "Domain or WSS address"), 13., palette.text))
             .child(Input::new(&settings.address).disabled(busy))

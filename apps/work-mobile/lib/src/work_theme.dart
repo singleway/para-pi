@@ -287,7 +287,7 @@ class WorkWordmark extends StatelessWidget {
       ),
       const SizedBox(width: 8),
       const Flexible(
-        child: Text('WorkrPi', maxLines: 2, overflow: TextOverflow.ellipsis),
+        child: Text('ParaPi', maxLines: 2, overflow: TextOverflow.ellipsis),
       ),
     ],
   );

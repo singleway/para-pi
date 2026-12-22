@@ -9,7 +9,7 @@ use work_node_runtime::workspace::LocalWorkspace;
 use work_node_service::{HttpServer, MobileTlsIdentity, ServerConfig};
 
 #[tokio::test]
-#[ignore = "requires isolated RPI_CODING_AGENT_DIR, RPI_WORK_RPI_BIN and WORK_RPC_FIXTURE"]
+#[ignore = "requires isolated RPI_CODING_AGENT_DIR, PARA_PI_RPI_BIN and WORK_RPC_FIXTURE"]
 async fn extension_carries_password_http_and_pinned_qr_realtime() {
     assert_eq!(std::env::var("RPI_TEST_ISOLATED").as_deref(), Ok("1"));
     let root = tempfile::tempdir().unwrap();

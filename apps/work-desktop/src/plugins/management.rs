@@ -181,7 +181,7 @@ impl Shell {
                 } else {
                     self.tr(
                         "与此工作台版本不兼容",
-                        "Incompatible with this Work version",
+                        "Incompatible with this ParaPi version",
                     )
                 };
                 card.child(self.text(status, 13., palette.muted))

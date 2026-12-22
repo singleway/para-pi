@@ -254,8 +254,8 @@ impl Snapshot {
             projects: vec![
                 ProjectItem {
                     package_appearance: None,
-                    id: "rpi-work".into(),
-                    name: "rpi-work".into(),
+                    id: "para-pi".into(),
+                    name: "para-pi".into(),
                     path: String::new(),
                     removed: false,
                 },
@@ -271,7 +271,7 @@ impl Snapshot {
                 SessionItem {
                     package_appearance: None,
                     id: "dark".into(),
-                    project_id: "rpi-work".into(),
+                    project_id: "para-pi".into(),
                     title: "为工作台添加深色模式".into(),
                     created_at: 1_792_910_000_000,
                     updated_at: 1_792_910_000_000,
@@ -286,7 +286,7 @@ impl Snapshot {
                 SessionItem {
                     package_appearance: None,
                     id: "architecture".into(),
-                    project_id: "rpi-work".into(),
+                    project_id: "para-pi".into(),
                     title: "梳理 Agent 架构".into(),
                     created_at: 1_792_900_000_000,
                     updated_at: 1_792_900_000_000,
@@ -301,7 +301,7 @@ impl Snapshot {
                 SessionItem {
                     package_appearance: None,
                     id: "mobile".into(),
-                    project_id: "rpi-work".into(),
+                    project_id: "para-pi".into(),
                     title: "检查手机端布局".into(),
                     created_at: 1_792_890_000_000,
                     updated_at: 1_792_890_000_000,
@@ -577,7 +577,7 @@ impl Node {
 
     pub fn connect(origin: &str, password: Option<&str>) -> Result<(Snapshot, Self), String> {
         let runtime = Self::runtime()?;
-        let certificate_pin = std::env::var("RPI_WORK_NODE_CERT_SHA256").ok();
+        let certificate_pin = std::env::var("PARA_PI_NODE_CERT_SHA256").ok();
         let (client, connection) = runtime.block_on(work_host::node_client::connect(
             origin,
             certificate_pin.as_deref(),
@@ -589,11 +589,11 @@ impl Node {
                 .await
                 .map_err(|error| format!("读取认证状态失败：{error}"))?;
             if auth.required && !auth.authenticated {
-                let password = password.ok_or("节点需要密码：设置 RPI_WORK_PASSWORD 后重试")?;
+                let password = password.ok_or("节点需要密码：设置 PARA_PI_PASSWORD 后重试")?;
                 client
                     .login_with_code(
                         password,
-                        std::env::var("RPI_WORK_VERIFICATION_CODE").ok().as_deref(),
+                        std::env::var("PARA_PI_VERIFICATION_CODE").ok().as_deref(),
                     )
                     .await
                     .map_err(|error| format!("登录失败：{error}"))?;
@@ -646,7 +646,7 @@ impl Node {
                     bounded("读取本机会话", client.sessions()),
                 );
                 Ok::<_, ClientError>(Snapshot::connected(
-                    "rpi-work://local".into(),
+                    "para-pi://local".into(),
                     None,
                     None,
                     projects?,
@@ -3172,7 +3172,7 @@ impl Node {
             .block_on(node.client.create_project("test", path.to_str(), false))
             .unwrap();
         (
-            Snapshot::connected("rpi-work://local".into(), None, None, vec![project], vec![]),
+            Snapshot::connected("para-pi://local".into(), None, None, vec![project], vec![]),
             node,
         )
     }

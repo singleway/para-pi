@@ -87,10 +87,10 @@ def release_notes(tag, published_commit, source_commit, compare):
     subjects = output("git", "log", "--no-merges", "--format=%s", f"{published_commit}..{source_commit}")
     bullets = []
     for subject in subjects.splitlines():
-        if subject and not re.fullmatch(r"Release (?:WorkrPi|RPI Work) v[0-9.]+", subject):
+        if subject and not re.fullmatch(r"Release (?:ParaPi|WorkrPi|RPI Work) v[0-9.]+", subject):
             escaped = re.sub(r"([\\`*_{}\[\]()#+!|<>])", r"\\\1", subject)
             bullets.append(f"- {escaped}")
-    sections = [f"## WorkrPi {tag}"]
+    sections = [f"## ParaPi {tag}"]
     if bullets:
         sections.append("\n".join(bullets))
     sections.append(f"[查看完整变更]({compare})")
@@ -158,8 +158,8 @@ def daily_release(repo, apply):
     run("git", "config", "user.name", "github-actions[bot]")
     run("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
     run("git", "add", "--", *(str(path) for path in updates))
-    run("git", "commit", "-m", f"Release WorkrPi {tag}")
-    run("git", "tag", "-a", tag, "-m", f"WorkrPi {tag}")
+    run("git", "commit", "-m", f"Release ParaPi {tag}")
+    run("git", "tag", "-a", tag, "-m", f"ParaPi {tag}")
     run("git", "push", "--atomic", "origin", "HEAD:refs/heads/main", f"refs/tags/{tag}")
     dispatch(repo, tag, apply)
 

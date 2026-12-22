@@ -21,7 +21,7 @@ pub(super) const SUPPORTED: bool = cfg!(any(
 ));
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-const SERVICE: &str = "com.pirust.rpiwork.node-password";
+const SERVICE: &str = "org.wscif.ai.agent.parapi.node-password";
 
 // Only the desktop UI thread promotes verified credentials to the session cache.
 // Background prefill and submit share one lookup, including a missing or denied entry.

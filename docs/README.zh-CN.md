@@ -8,7 +8,7 @@
 - [项目结构与开发入口](guides/project-structure.zh-CN.md)
 - [开发规范与 review 清单](guides/development-standards.zh-CN.md)
 - [构建与平台产物（含 Android NDK 检查）](guides/ci-builds.zh-CN.md)
-- [WorkrPi 桌面使用指南](guides/desktop-user-guide.zh-CN.md) · [桌面端构建与设置](../apps/work-desktop/README.zh-CN.md) · [内置帮助](../apps/work-desktop/agent-extension/src/desktop-docs.zh-CN.md)
+- [ParaPi 桌面使用指南](guides/desktop-user-guide.zh-CN.md) · [桌面端构建与设置](../apps/work-desktop/README.zh-CN.md) · [内置帮助](../apps/work-desktop/agent-extension/src/desktop-docs.zh-CN.md)
 - [Flutter 移动端使用与构建](../apps/work-mobile/README.zh-CN.md)
 - [模型供应商、订阅登录与全局默认值](guides/provider-management.zh-CN.md)
 - [桌面连接与移动端扫码](guides/node-connection.zh-CN.md)

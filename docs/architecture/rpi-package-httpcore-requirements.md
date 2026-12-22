@@ -9,7 +9,7 @@
 当前存在两套相近的 HTTP 实现：
 
 - `rpi-package/packages/rpi-httpcore`：面向 `rpi_extcore::service::Service` 的标准 rpi HTTP/SSE API；
-- `rpi-work/crates/transport/work-http-runtime` 与 `work-node-service`：面向 Work `LocalWorkspace` 的 HTTP、SSE、WebSocket、认证、共享和撤权逻辑。
+- `para-pi/crates/transport/work-http-runtime` 与 `work-node-service`：面向 Work `LocalWorkspace` 的 HTTP、SSE、WebSocket、认证、共享和撤权逻辑。
 
 两套实现的项目、会话、文件、Git、SSE、认证和 Host/Origin 处理存在重叠，但 Work 还额外需要：
 
@@ -50,7 +50,7 @@ rpi-http-transport 或 rpi-httpcore::transport
 rpi-httpcore
     rpi Service 的标准 HTTP/SSE API
 
-rpi-work
+para-pi
     work-node-runtime
         Work LocalWorkspace、多项目和业务状态
     work-node-service

@@ -1,4 +1,4 @@
-//! Launch WorkrPi sessions through rpi's existing local Host RPC.
+//! Launch ParaPi sessions through rpi's existing local Host RPC.
 use super::Preferences;
 use crate::file_lock::FileLock;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ use std::{
 const AGENT_DIR: &str = "RPI_CODING_AGENT_DIR";
 const EXTENSION_DIRS: &str = "RPI_EXTENSIONS_DIR";
 const STATE: &str = ".workrpi-host";
-const AREA_PREFIX: &str = "workrpi-";
+const AREA_PREFIX: &str = "parapi-";
 const IDLE_GRACE: Duration = Duration::from_secs(30);
 
 fn agent_home() -> io::Result<PathBuf> {
@@ -215,7 +215,7 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Publish or remove only WorkrPi's entry in the native Host configuration.
+/// Publish or remove only ParaPi's entry in the native Host configuration.
 fn profile(home: &Path, name: &str, policy: &Value, publish: bool) -> io::Result<()> {
     const LIMIT: u64 = 64 * 1024;
     let _guard = lock(&home.join(STATE).join("config.lock"), false)?;
@@ -237,7 +237,7 @@ fn profile(home: &Path, name: &str, policy: &Value, publish: bool) -> io::Result
         .ok_or_else(|| io::Error::other("invalid native Host areas"))?;
     match (publish, areas.get(name)) {
         (true, Some(entry)) if entry != policy => {
-            return Err(io::Error::other("WorkrPi Host area name is occupied"));
+            return Err(io::Error::other("ParaPi Host area name is occupied"));
         }
         (true, Some(_)) => return Ok(()),
         (false, Some(entry)) if entry == policy => {
@@ -287,7 +287,7 @@ fn host_name(
     let key = serde_json::to_vec(&(
         "desktop-inbox-v1",
         area.as_os_str().as_encoded_bytes(),
-        std::env::var_os("RPI_WORK_DATA_DIR").map(|value| value.as_encoded_bytes().to_vec()),
+        std::env::var_os("PARA_PI_DATA_DIR").map(|value| value.as_encoded_bytes().to_vec()),
         policy,
         runtime.as_os_str().as_encoded_bytes(),
         fs::metadata(runtime)?.modified()?,
@@ -448,14 +448,14 @@ pub(super) fn supervise(runtime: &Path, generation: &Path) -> io::Result<()> {
         .then_some(())
     };
     if valid(generation).is_none() {
-        return Err(io::Error::other("invalid WorkrPi Host directory"));
+        return Err(io::Error::other("invalid ParaPi Host directory"));
     }
     private_dir(generation)?;
     let area = generation.parent().unwrap();
     let name = generation.file_name().unwrap().to_str().unwrap();
     let _owner = lock(&generation.join("owner.lock"), true)?;
     let policy = read_json(&generation.join("policy.json"), 4096)?
-        .ok_or_else(|| io::Error::other("missing WorkrPi Host policy"))?;
+        .ok_or_else(|| io::Error::other("missing ParaPi Host policy"))?;
     let mut command = Command::new(runtime);
     configure_client(&mut command);
     let mut host = command

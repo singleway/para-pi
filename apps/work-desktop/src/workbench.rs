@@ -119,7 +119,7 @@ impl Workbench {
                 let next = nodes
                     .iter()
                     .find(|view| {
-                        !removed.contains(view) && view.read(cx).snapshot.node == "rpi-work://local"
+                        !removed.contains(view) && view.read(cx).snapshot.node == "para-pi://local"
                     })
                     .or_else(|| nodes.iter().find(|view| !removed.contains(view)))
                     .cloned();

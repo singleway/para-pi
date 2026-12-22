@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
-$runDirectory = Join-Path ([IO.Path]::GetTempPath()) ('workrpi-dashboard-' + [Guid]::NewGuid().ToString('N'))
+$runDirectory = Join-Path ([IO.Path]::GetTempPath()) ('parapi-dashboard-' + [Guid]::NewGuid().ToString('N'))
 Write-Host "Dashboard test output: $runDirectory"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, System.Runtime.WindowsRuntime
 Add-Type @'
@@ -44,7 +44,7 @@ Write-Host "Display $($screen.Width)x$($screen.Height)"
 function Read-Screen($label) {
     if ($null -ne $app) {
         $app.Refresh()
-        if ($app.HasExited) { throw "WorkrPi exited with code $($app.ExitCode) before capture $label" }
+        if ($app.HasExited) { throw "ParaPi exited with code $($app.ExitCode) before capture $label" }
     }
     $file = Join-Path $evidence "$label.png"
     $bitmap = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
@@ -95,34 +95,34 @@ $desktopDirectory = Join-Path $runDirectory 'desktop'
 $cliDirectory = Join-Path $runDirectory 'cli'
 Expand-Archive -LiteralPath $DesktopArchive -DestinationPath $desktopDirectory
 Expand-Archive -LiteralPath $CliArchive -DestinationPath $cliDirectory
-$desktop = Get-ChildItem -LiteralPath $desktopDirectory -Filter 'WorkrPi.exe' -File -Recurse | Select-Object -First 1
-$cli = Get-ChildItem -LiteralPath $cliDirectory -Filter 'rpi-work.exe' -File -Recurse | Select-Object -First 1
-if (!$desktop -or !$cli) { throw 'Expected WorkrPi.exe and rpi-work.exe in the supplied archives' }
+$desktop = Get-ChildItem -LiteralPath $desktopDirectory -Filter 'ParaPi.exe' -File -Recurse | Select-Object -First 1
+$cli = Get-ChildItem -LiteralPath $cliDirectory -Filter 'para-pi.exe' -File -Recurse | Select-Object -First 1
+if (!$desktop -or !$cli) { throw 'Expected ParaPi.exe and para-pi.exe in the supplied archives' }
 $version = $desktop.VersionInfo.ProductVersion
-if (!$version) { throw 'WorkrPi.exe is missing its product version' }
-$env:RPI_WORK_CONFIG_DIR = Join-Path $runDirectory 'isolated-dashboard-config'
+if (!$version) { throw 'ParaPi.exe is missing its product version' }
+$env:PARA_PI_CONFIG_DIR = Join-Path $runDirectory 'isolated-dashboard-config'
 $plugin = Join-Path $repoRoot 'examples/work-plugin-token-usage/token-usage-1.0.1.tar'
 & $cli.FullName install $plugin --grant-panel desktop.usageNodes --grant-panel desktop.queryUsage
 if ($LASTEXITCODE) { throw 'Dashboard installation failed' }
-$seen = Join-Path $env:RPI_WORK_CONFIG_DIR 'changelog-seen'
+$seen = Join-Path $env:PARA_PI_CONFIG_DIR 'changelog-seen'
 New-Item -ItemType Directory -Path $seen -Force | Out-Null
 New-Item -ItemType File -Path (Join-Path $seen $version) | Out-Null
-'{"locale":"en-US","color":"light","automaticUpdates":false}' | Set-Content -Path (Join-Path $env:RPI_WORK_CONFIG_DIR 'settings.json') -Encoding ascii
+'{"locale":"en-US","color":"light","automaticUpdates":false}' | Set-Content -Path (Join-Path $env:PARA_PI_CONFIG_DIR 'settings.json') -Encoding ascii
 $env:RUST_BACKTRACE = '1'
-$stderr = Join-Path $runDirectory 'workrpi-stderr.log'
-$stdout = Join-Path $runDirectory 'workrpi-stdout.log'
+$stderr = Join-Path $runDirectory 'parapi-stderr.log'
+$stdout = Join-Path $runDirectory 'parapi-stdout.log'
 $app = Start-Process -FilePath $desktop.FullName -RedirectStandardError $stderr -RedirectStandardOutput $stdout -PassThru
 try {
     for ($attempt = 0; $attempt -lt 30 -and !$app.MainWindowHandle; $attempt++) {
         Start-Sleep -Seconds 1
         $app.Refresh()
     }
-    if (!$app.MainWindowHandle) { throw 'WorkrPi window never appeared' }
+    if (!$app.MainWindowHandle) { throw 'ParaPi window never appeared' }
     $windowBounds = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     Start-Sleep -Seconds 3
     $app.Refresh()
     $window = $app.MainWindowHandle
-    Write-Host "Move WorkrPi window $window with desktop bounds $windowBounds"
+    Write-Host "Move ParaPi window $window with desktop bounds $windowBounds"
     if (![DesktopInput]::SetWindowPos($window, [IntPtr]::Zero, $windowBounds.Left, $windowBounds.Top, $windowBounds.Width, $windowBounds.Height, 0x0040)) { throw 'Could not resize the workbench window' }
     [void][DesktopInput]::SetForegroundWindow($window)
     Start-Sleep -Seconds 2
@@ -143,7 +143,7 @@ try {
     Start-Sleep -Seconds 24
     $dashboard = Read-Screen '02-dashboard'
     Require-Text $dashboard 'Query usage'
-    if ($dashboard.Text -notmatch 'No recorded usage|Connect to a WorkrPi node') { throw "The dashboard did not receive its node list: $($dashboard.Text)" }
+    if ($dashboard.Text -notmatch 'No recorded usage|Connect to a ParaPi node') { throw "The dashboard did not receive its node list: $($dashboard.Text)" }
     $windowBounds = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     Click-Screen 29 ($windowBounds.Bottom - $screen.Top - 33)
     $settings = Read-Screen '03-settings'
@@ -166,10 +166,10 @@ try {
     $fallback = Read-Screen '09-text-fallback'
     Require-Text $fallback 'View recorded token usage'
     if ($fallback.Text -match 'Query usage') { throw 'The interactive dashboard is still visible after revocation' }
-    Write-Host 'Stock WorkrPi displayed the interactive dashboard and the revoked text fallback.'
+    Write-Host 'Stock ParaPi displayed the interactive dashboard and the revoked text fallback.'
 } finally {
     Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
     Get-Content $stderr -Tail 100
     Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3); Id=1000,1001} -ErrorAction SilentlyContinue |
-        Where-Object Message -Match 'WorkrPi.exe' | Select-Object Id,Message | Format-List
+        Where-Object Message -Match 'ParaPi.exe' | Select-Object Id,Message | Format-List
 }

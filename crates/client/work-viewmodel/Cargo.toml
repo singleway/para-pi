@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.85"
 publish = false
-description = "Renderer-independent presentation state and formatting rules for RPI Work clients."
+description = "Renderer-independent presentation state and formatting rules for ParaPi clients."
 
 [lints.clippy]
 all = "warn"

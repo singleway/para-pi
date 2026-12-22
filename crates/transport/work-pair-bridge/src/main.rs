@@ -22,10 +22,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), &'static str> {
-    let bind: SocketAddr = setting("RPI_WORK_BRIDGE_BIND", "127.0.0.1:13034")?
+    let bind: SocketAddr = setting("PARA_PI_BRIDGE_BIND", "127.0.0.1:13034")?
         .parse()
-        .map_err(|_| "invalid RPI_WORK_BRIDGE_BIND")?;
-    let path = setting("RPI_WORK_BRIDGE_PATH", DEFAULT_PATH)?;
+        .map_err(|_| "invalid PARA_PI_BRIDGE_BIND")?;
+    let path = setting("PARA_PI_BRIDGE_PATH", DEFAULT_PATH)?;
     let listener = TcpListener::bind(bind)
         .await
         .map_err(|_| "cannot bind broker listener")?;

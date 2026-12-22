@@ -1,4 +1,4 @@
-"""Check a release key or generate private Caddy fragments for the WorkrPi edge."""
+"""Check a release key or generate private Caddy fragments for the ParaPi edge."""
 import argparse
 import base64
 import hashlib
@@ -16,11 +16,11 @@ def main():
     parser.add_argument('--dart-file', type=Path)
     parser.add_argument('--verify', type=Path)
     args = parser.parse_args()
-    password = os.environ.get('RPI_WORK_RELAY_PASSWORD', '')
+    password = os.environ.get('PARA_PI_RELAY_PASSWORD', '')
     if not re.fullmatch('[0-9a-f]{64}', password):
-        parser.error('RPI_WORK_RELAY_PASSWORD must be 32 random bytes encoded as lowercase hex')
+        parser.error('PARA_PI_RELAY_PASSWORD must be 32 random bytes encoded as lowercase hex')
     fingerprint = hashlib.sha256(password.encode()).hexdigest()
-    if not hmac.compare_digest(fingerprint, os.environ.get('RPI_WORK_RELAY_SHA256', '')):
+    if not hmac.compare_digest(fingerprint, os.environ.get('PARA_PI_RELAY_SHA256', '')):
         parser.error('Relay password does not match the deployed fingerprint')
     if args.verify:
         if args.verify.suffix == '.apk':
@@ -34,10 +34,10 @@ def main():
     if args.dart_file:
         if os.environ.get('GITHUB_ACTIONS') == 'true':
             # Flutter passes base64-encoded Dart defines to Gradle and Xcode.
-            define = f'RPI_WORK_RELAY_PASSWORD={password}'.encode()
+            define = f'PARA_PI_RELAY_PASSWORD={password}'.encode()
             print('::add-mask::' + base64.b64encode(define).decode(), flush=True)
         with args.dart_file.open('x') as f:
-            f.write(f'RPI_WORK_RELAY_PASSWORD={password}\n')
+            f.write(f'PARA_PI_RELAY_PASSWORD={password}\n')
     if args.caddy_dir:
         if not re.fullmatch(r'[a-zA-Z0-9.-]+:[0-9]+', args.upstream or ''):
             parser.error('Expected EasyTier upstream host:port')

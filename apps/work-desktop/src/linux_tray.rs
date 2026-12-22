@@ -26,7 +26,7 @@ struct Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "com.pirust.rpiwork".into()
+        "org.wscif.ai.agent.parapi".into()
     }
 
     fn title(&self) -> String {
@@ -37,7 +37,7 @@ impl ksni::Tray for Tray {
         static ICON: LazyLock<ksni::Icon> = LazyLock::new(|| {
             let image =
                 image::load_from_memory(include_bytes!("../../../assets/branding/rpi-256.png"))
-                    .expect("bundled WorkrPi icon")
+                    .expect("bundled ParaPi icon")
                     .thumbnail(32, 32);
             let mut data = image.to_rgba8().into_raw();
             // StatusNotifierItem specifies ARGB32 in network byte order.
@@ -85,7 +85,7 @@ pub(crate) fn initialize(cx: &App) {
         labels: *labels.borrow_and_update(),
     };
     cx.spawn(async move |cx| {
-        // Watch for a panel that starts after WorkrPi or restarts mid-session.
+        // Watch for a panel that starts after ParaPi or restarts mid-session.
         let Ok(handle) = tray.assume_sni_available(true).spawn().await else {
             return;
         };

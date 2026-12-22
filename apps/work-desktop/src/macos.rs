@@ -25,7 +25,7 @@ pub(crate) fn install_app_menu(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.set_menus(vec![Menu {
         name: crate::PRODUCT_NAME.into(),
-        items: vec![MenuItem::action("退出 WorkrPi", Quit)],
+        items: vec![MenuItem::action("退出 ParaPi", Quit)],
     }]);
 }
 

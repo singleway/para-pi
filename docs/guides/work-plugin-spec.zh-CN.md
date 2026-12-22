@@ -1,8 +1,8 @@
-# WorkrPi 插件归档规范
+# ParaPi 插件归档规范
 
 [English](work-plugin-spec.md) · **简体中文**
 
-WorkrPi 插件是可在桌面安装的 TAR 归档。一份归档可组合工作台界面、原生 Package、独立 Skills 和预构建 rpi 扩展。每项资源可随包携带，也可精确引用本机 rpi 全局目录中已有的版本。只提供界面的归档可以独立安装。
+ParaPi 插件是可在桌面安装的 TAR 归档。一份归档可组合工作台界面、原生 Package、独立 Skills 和预构建 rpi 扩展。每项资源可随包携带，也可精确引用本机 rpi 全局目录中已有的版本。只提供界面的归档可以独立安装。
 
 ## 快速开始
 
@@ -19,16 +19,16 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench.tar \
 
 ## 命令行安装
 
-从 WorkrPi Release 下载对应系统和架构的 `rpi-work-cli-*`，解压后把 `rpi-work`（Windows 为 `rpi-work.exe`）放进 `PATH`。从源码也可以运行 `cargo install --locked --path apps/work-cli --bin rpi-work`。CLI 和桌面使用同一设备注册表。
+从 ParaPi Release 下载对应系统和架构的 `pi-para-cli-*`，解压后把 `para-pi`（Windows 为 `para-pi.exe`）放进 `PATH`。从源码也可以运行 `cargo install --locked --path apps/work-cli --bin para-pi`。CLI 和桌面使用同一设备注册表。
 
 ```sh
-rpi-work search review
-rpi-work install review-workbench
-rpi-work install ./review-workbench.tar
-rpi-work list
-rpi-work update review-workbench
-rpi-work update --all
-rpi-work remove review-workbench
+para-pi search review
+para-pi install review-workbench
+para-pi install ./review-workbench.tar
+para-pi list
+para-pi update review-workbench
+para-pi update --all
+para-pi remove review-workbench
 ```
 
 `install`、`update` 和 `remove` 也接受目录或本机注册表中唯一的短名，例如 `review-workbench`。`install` 本地 TAR 或指定源表示信任该来源及插件随附的原生代码。声明原生资源或依赖的 TAR 需要本机已有可用的 `rpi`。CLI 会短时启动同一个本机资源所有者。若桌面或无头节点已占用同一数据目录，请先退出该本机宿主，再执行 CLI 安装或更新。仅含界面贡献且没有原生依赖的插件、查询和移除可以直接运行。已打开的桌面在窗口重新激活时读取注册变更。
@@ -38,12 +38,12 @@ rpi-work remove review-workbench
 ### 发行源和 CDN
 
 ```sh
-rpi-work install review-workbench --source cdn
-rpi-work update review-workbench --source github
-rpi-work search --source https://mirror.example/plugins/plugin-index.json
+para-pi install review-workbench --source cdn
+para-pi update review-workbench --source github
+para-pi search --source https://mirror.example/plugins/plugin-index.json
 ```
 
-默认目录为 `https://github.com/pi-rust/rpi-plugins/releases/latest/download/plugin-index.json`。`RPI_WORK_PLUGIN_INDEX_URL` 可设置安装和搜索所用的默认目录。`--source cdn` 默认选择 `https://assets.bigfisharc.cn/rpi-plugins/releases/latest/download/plugin-index.json`，可通过 `RPI_WORK_PLUGIN_CDN_INDEX_URL` 覆盖。`--source github` 始终选用官方 GitHub 目录。显式切换源并校验通过后，后续更新使用新源。
+默认目录为 `https://github.com/pi-rust/rpi-plugins/releases/latest/download/plugin-index.json`。`PARA_PI_PLUGIN_INDEX_URL` 可设置安装和搜索所用的默认目录。`--source cdn` 默认选择 `https://assets.bigfisharc.cn/rpi-plugins/releases/latest/download/plugin-index.json`，可通过 `PARA_PI_PLUGIN_CDN_INDEX_URL` 覆盖。`--source github` 始终选用官方 GitHub 目录。显式切换源并校验通过后，后续更新使用新源。
 
 桌面「资源目录 → 发现资源 → 插件」读取官网 `/api/packages?type=plugin`，并汇总官方插件仓库的稳定独立 Release 与旧版总索引。独立 Release 按页读取，同一插件优先核对最新稳定版本。部分发行索引读取失败时，已验证的插件仍可用，页面会提示目录不完整。旧版总索引优先读取 CDN，失败后回退到 GitHub。只有通过发行索引验证的插件提供桌面安装，其他官网条目可打开详情页查看安装说明。下载 TAR 时按插件各自的 Release 锁定版本，验证归档大小、摘要和清单，CDN 归档失败时回到同一版本的 GitHub Release。
 
@@ -165,7 +165,7 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-ui.tar \
   -C examples/work-plugin-ui plugin.json
 ```
 
-从「设置 → 集成 → 资源目录 → 已安装 → 插件」导入，或运行 `rpi-work install ./review-workbench-ui.tar`。安装后选择一个项目。首页和侧栏都有评审清单入口，点击后打开右侧页签。打开会话后可以在消息上复制正文用于评审，并用输入区按钮向草稿追加评审请求。设置中的开关会立即影响回合卡和页脚指标。[完整示例](../../examples/work-plugin-ui/plugin.json)
+从「设置 → 集成 → 资源目录 → 已安装 → 插件」导入，或运行 `para-pi install ./review-workbench-ui.tar`。安装后选择一个项目。首页和侧栏都有评审清单入口，点击后打开右侧页签。打开会话后可以在消息上复制正文用于评审，并用输入区按钮向草稿追加评审请求。设置中的开关会立即影响回合卡和页脚指标。[完整示例](../../examples/work-plugin-ui/plugin.json)
 
 | `slot` | 贡献 | 作用域与要求 |
 | --- | --- | --- |
@@ -252,7 +252,7 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-ui.tar \
 
 ### 开发归档热重载
 
-启动桌面前把 `RPI_WORK_PLUGIN_DEV_ARCHIVE` 设为本地 TAR 的绝对路径。桌面会检测归档更新，重新校验并重载同一来源的开发插件，已打开的同 ID 面板会更新。开发归档支持声明式 UI 和不请求宿主能力的客户端模块。需要原生资源或面板权限的插件使用常规导入和确认流程。可用 `RPI_WORK_CONFIG_DIR` 指定隔离的绝对配置目录，桌面和 CLI 使用相同位置。开发期间可在插件管理页停用贡献，原位替换 TAR 会保留停用状态。移除 TAR 会卸载该来源的开发插件。
+启动桌面前把 `PARA_PI_PLUGIN_DEV_ARCHIVE` 设为本地 TAR 的绝对路径。桌面会检测归档更新，重新校验并重载同一来源的开发插件，已打开的同 ID 面板会更新。开发归档支持声明式 UI 和不请求宿主能力的客户端模块。需要原生资源或面板权限的插件使用常规导入和确认流程。可用 `PARA_PI_CONFIG_DIR` 指定隔离的绝对配置目录，桌面和 CLI 使用相同位置。开发期间可在插件管理页停用贡献，原位替换 TAR 会保留停用状态。移除 TAR 会卸载该来源的开发插件。
 
 ## 右侧富面板
 
@@ -261,7 +261,7 @@ v2 插件可在 TAR 内附上 `panels/component.json` 和它引用的 UTF-8 HTML
 ```sh
 COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-panel.tar \
   -C examples/work-plugin-rich-panel plugin.json panels
-rpi-work install ./review-workbench-panel.tar
+para-pi install ./review-workbench-panel.tar
 ```
 
 选择项目后，从首页的评审卡片或右侧页签打开面板。桌面按需把 HTML 投影为原生标题、列表、表格、代码及格式化文字。有序列表默认从 1 开始，也支持非负整数 `start`。链接和图片只显示文字，脚本、样式和表单不参与渲染。页签继承贡献的作用域、可见性和排序。文档缺失、读取失败或没有可见内容时，显示贡献里的 `text`。同一归档的更新和移除会随注册变更替换或释放面板内容。[富面板示例](../../examples/work-plugin-rich-panel/panels/component.json)
@@ -354,7 +354,7 @@ port.postMessage({type: 'call', id: '1', action: 'update', arguments: {items: [
 
 ```json
 {
-  "nodeId": "rpi-work://local",
+  "nodeId": "para-pi://local",
   "entries": [{"sessionId":"s1","entryId":"e1","timestamp":100,"provider":"example","model":"m","input":8,"output":4,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":0.01}],
   "removed": [{"sessionId":"s1","entryId":"e0"}],
   "nextCursor": "opaque", "hasMore": false, "reset": false,
@@ -389,7 +389,7 @@ port.postMessage({type: 'call', id: '1', action: 'update', arguments: {items: [
 ```sh
 COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-interactive.tar \
   -C examples/work-plugin-interactive-panel plugin.json panels
-rpi-work install ./review-workbench-interactive.tar \
+para-pi install ./review-workbench-interactive.tar \
   --grant-panel desktop.insertDraft --grant-panel node.sharing.read
 ```
 
@@ -397,7 +397,7 @@ rpi-work install ./review-workbench-interactive.tar \
 
 面板文档在隔离 iframe 中运行。允许归档内的内联脚本、内联样式、打包客户端模块和 `data:` 图片。页面向 `parent` 发送 `{ type: "rpi-component-ready", protocol: 1 }`，从 `rpi-component-init` 消息的 `ports[0]` 取得专用端口。向端口发送 `{ type: "call", id, action, arguments }`，等待 `{ type: "result", id, value }` 或 `{ type: "result", id, error }`。请求 ID 最长 64 字节，字符为 ASCII 字母、数字、下划线和连字符。最多 8 个待处理请求，每次参数最多 16 KiB，节点结果最多 64 KiB。面板脚本应处理错误，使用 `textContent` 显示用户或节点返回的字符串。
 
-握手后和 WorkrPi 主题变化时，端口会收到 `{ type: "theme", id, mode, values }`。`id` 是主题 ID，`mode` 为 `light` 或 `dark`，`values` 还可包含状态色 `--red`、`--green`、`--gold`。基础色包括 `--bg`、`--card`、`--fg`、`--muted`、`--line` 和 `--accent`。面板可用它们更新自己的 CSS 自定义属性与 `color-scheme`。
+握手后和 ParaPi 主题变化时，端口会收到 `{ type: "theme", id, mode, values }`。`id` 是主题 ID，`mode` 为 `light` 或 `dark`，`values` 还可包含状态色 `--red`、`--green`、`--gold`。基础色包括 `--bg`、`--card`、`--fg`、`--muted`、`--line` 和 `--accent`。面板可用它们更新自己的 CSS 自定义属性与 `color-scheme`。
 
 用量查询读取节点已经保存的原生助手记录和活动会话的历史。费用使用记录中的金额。某项用量缺少原始字段时，该会话与模型的汇总会省略该项。旧协议记录、无法归属的数据和扫描上限会反映在结果的覆盖字段中。[Token 用量示例](../../examples/work-plugin-token-usage/README.zh-CN.md)
 

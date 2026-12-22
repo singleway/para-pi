@@ -180,7 +180,7 @@ fn decode_image_qr(image: &[u8]) -> Option<String> {
     found
 }
 
-pub(super) const INVITATION_PREFIX: &str = "workrpi://pair#";
+pub(super) const INVITATION_PREFIX: &str = "parapi://pair#";
 
 fn parse_node_code(raw: &str, now: u64) -> Result<NodeCode, String> {
     if let Some(payload) = raw.trim().strip_prefix(INVITATION_PREFIX) {
@@ -201,7 +201,7 @@ fn parse_node_code(raw: &str, now: u64) -> Result<NodeCode, String> {
     )?;
     let fields = value.as_object().map(|object| object.len());
     match (version, kind, fields) {
-        (Some(1), Some("rpi-work-node-address"), Some(3)) => Ok(NodeCode::Address(address)),
+        (Some(1), Some("para-pi-node-address"), Some(3)) => Ok(NodeCode::Address(address)),
         (Some(1), Some("rpi-work-node-auth"), Some(6))
         | (Some(2), Some("rpi-work-node-auth"), Some(7))
         | (Some(3 | 4), Some("rpi-work-node-auth"), Some(8))
@@ -247,7 +247,7 @@ fn parse_node_code(raw: &str, now: u64) -> Result<NodeCode, String> {
                 },
             ))
         }
-        _ => Err("请选择 WorkrPi 节点地址或授权二维码。".into()),
+        _ => Err("请选择 ParaPi 节点地址或授权二维码。".into()),
     }
 }
 
@@ -255,13 +255,13 @@ pub(super) fn parse_invitation_link(raw: &str) -> Result<(String, NodeAuthorizat
     let payload = raw
         .trim()
         .strip_prefix(INVITATION_PREFIX)
-        .ok_or("请复制完整的 WorkrPi 邀请链接。")?;
+        .ok_or("请复制完整的 ParaPi 邀请链接。")?;
     parse_invitation(payload, unix_seconds())
 }
 
 fn parse_invitation(payload: &str, now: u64) -> Result<(String, NodeAuthorization), String> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    const INVALID: &str = "WorkrPi 邀请链接无效。";
+    const INVALID: &str = "ParaPi 邀请链接无效。";
     if payload.len() > 8192 - INVITATION_PREFIX.len() {
         return Err(INVALID.into());
     }
@@ -665,8 +665,8 @@ impl Shell {
         } else if background {
             if cfg!(target_os = "windows") {
                 self.tr(
-                    "本机节点和当前任务会继续运行。点击系统托盘中的 WorkrPi 图标恢复窗口。",
-                    "The local node and tasks keep running. Click WorkrPi in the system tray to restore the window.",
+                    "本机节点和当前任务会继续运行。点击系统托盘中的 ParaPi 图标恢复窗口。",
+                    "The local node and tasks keep running. Click ParaPi in the system tray to restore the window.",
                 )
             } else if cfg!(target_os = "macos") {
                 self.tr(
@@ -680,11 +680,11 @@ impl Shell {
                 )
             }
         } else if share.allow_relay {
-            self.tr("用手机 WorkrPi 扫码并确认配对。手机将保存设备凭据，之后自动连接。请勿分享二维码。",
-                "Scan with WorkrPi and confirm pairing. Your phone saves a device credential to reconnect automatically. Keep this code private.")
+            self.tr("用手机 ParaPi 扫码并确认配对。手机将保存设备凭据，之后自动连接。请勿分享二维码。",
+                "Scan with ParaPi and confirm pairing. Your phone saves a device credential to reconnect automatically. Keep this code private.")
         } else {
-            self.tr("用手机 WorkrPi 扫码登录。当前仅支持直连，跨网配对需在「外网发现」开启漫游并重启。",
-                "Scan with WorkrPi for direct sign-in. For remote pairing, enable roaming in Remote Discovery and restart.")
+            self.tr("用手机 ParaPi 扫码登录。当前仅支持直连，跨网配对需在「外网发现」开启漫游并重启。",
+                "Scan with ParaPi for direct sign-in. For remote pairing, enable roaming in Remote Discovery and restart.")
         };
         let width = (width - 32.0).clamp(0.0, 440.0);
         let max_height = (height - 32.0).max(0.0);
@@ -714,8 +714,8 @@ impl Shell {
                 let seconds=expiry.saturating_sub(unix_seconds());
                 dialog
                     .when(background, |dialog| dialog.child(self.text(self.tr(
-                        "用手机 WorkrPi 扫码连接。授权仅可使用一次，最多有效两分钟。",
-                        "Scan in WorkrPi on your phone. This single-use code expires within two minutes.",
+                        "用手机 ParaPi 扫码连接。授权仅可使用一次，最多有效两分钟。",
+                        "Scan in ParaPi on your phone. This single-use code expires within two minutes.",
                     ), 13.0, palette.muted)))
                     .child(div().flex_none().child(code.element(px(qr_side))))
                     .child(self.text(address.clone(), 12.0, palette.muted))
@@ -975,8 +975,8 @@ impl Shell {
             ))
         } else if target.is_none() && web_qr.is_none() {
             Some(self.tr(
-                "手机扫码需要在「工作协同」中开启「允许 WorkrPi 连接」。",
-                "Enable Allow WorkrPi Connections in Collaboration to connect by phone.",
+                "手机扫码需要在「工作协同」中开启「允许 ParaPi 连接」。",
+                "Enable Allow ParaPi Connections in Collaboration to connect by phone.",
             ))
         } else {
             None
@@ -1110,7 +1110,7 @@ mod tests {
     fn authenticator_qr_scans_at_common_display_scales() {
         let key = "A".repeat(32);
         let uri = format!(
-            "otpauth://totp/WorkrPi:Device%20login?secret={key}&issuer=WorkrPi&algorithm=SHA1&digits=6&period=30"
+            "otpauth://totp/ParaPi:Device%20login?secret={key}&issuer=ParaPi&algorithm=SHA1&digits=6&period=30"
         );
         check_scannable(&uri, &[256, 320, 384, 512]);
     }
@@ -1334,7 +1334,7 @@ mod tests {
     fn previously_generated_address_codes_can_still_be_imported() {
         let address = "https://work.example.invalid";
         let encoded = work_viewmodel::qr::seal(
-            r#"{"v":1,"type":"rpi-work-node-address","address":"https://work.example.invalid"}"#,
+            r#"{"v":1,"type":"para-pi-node-address","address":"https://work.example.invalid"}"#,
         );
         for raw in [address, &encoded] {
             assert!(matches!(

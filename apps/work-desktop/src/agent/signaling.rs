@@ -3,7 +3,7 @@ use serde_json::json;
 use work_host::http::PrivatePairingServer;
 use zeroize::Zeroizing;
 
-const SERVICE: &str = "com.pirust.rpiwork.signaling";
+const SERVICE: &str = "org.wscif.ai.agent.parapi.signaling";
 const ACCOUNT: &str = "private-pairing";
 
 pub(crate) fn load() -> Result<Option<PrivatePairingServer>, String> {

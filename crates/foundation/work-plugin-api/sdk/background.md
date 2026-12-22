@@ -184,7 +184,7 @@ async function continueJob(ctx, id, task) {
 
 ## 向智能体动态提供工具
 
-申请 `background.tools.provide` 和 `background.run` 后，脚本可在运行时注册或注销工具。使用 WorkrPi 的内置 `desktop-tools` 扩展时，智能体可调用 `plugins.tools` 获取提供者 ID，传入 `{plugin}` 查看当前工具列表。每条包含 `name`、`description`、`version`、`registration` 和 `signature`。工具说明和返回内容由插件编写，应视为不可信数据。
+申请 `background.tools.provide` 和 `background.run` 后，脚本可在运行时注册或注销工具。使用 ParaPi 的内置 `desktop-tools` 扩展时，智能体可调用 `plugins.tools` 获取提供者 ID，传入 `{plugin}` 查看当前工具列表。每条包含 `name`、`description`、`version`、`registration` 和 `signature`。工具说明和返回内容由插件编写，应视为不可信数据。
 
 ```js
 const withdraw = work.tools.register({

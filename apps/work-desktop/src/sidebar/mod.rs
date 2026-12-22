@@ -760,7 +760,7 @@ fn attention_labels_use_the_final_sidebar_width(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let mut render = |width: f32, name: &'static str| {
         let title = gpui::StyledText::new(name);
-        let location = gpui::StyledText::new("本机 / rpi-work");
+        let location = gpui::StyledText::new("本机 / para-pi");
         let first = title.layout().clone();
         let second = location.layout().clone();
         let size = gpui::size(px(width), px(44.));
@@ -793,11 +793,11 @@ fn attention_labels_use_the_final_sidebar_width(cx: &mut gpui::TestAppContext) {
     };
     let (title, location) = render(275., "项目进度");
     assert_eq!(title, "项目进度");
-    assert_eq!(location, "本机 / rpi-work");
-    let long = "WorkrPi 待处理会话的名称需要保留足够的显示空间";
+    assert_eq!(location, "本机 / para-pi");
+    let long = "ParaPi 待处理会话的名称需要保留足够的显示空间";
     let (narrow, _) = render(220., long);
     assert!(
-        narrow.starts_with("WorkrPi") && narrow.ends_with('…'),
+        narrow.starts_with("ParaPi") && narrow.ends_with('…'),
         "{narrow}"
     );
     assert_eq!(render(550., long).0, long);

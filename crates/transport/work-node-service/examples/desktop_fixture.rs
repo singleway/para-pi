@@ -133,7 +133,7 @@ fn start_mobile(
         config.bind.set_ip(ip.into());
     }
     if bridge.is_some() {
-        config.allowed_hosts.push("workrpi.invalid:13033".into());
+        config.allowed_hosts.push("parapi.invalid:13033".into());
     }
     let identity = MobileTlsIdentity::load_or_create(root).unwrap();
     ready["certSha256"] = json!(identity.certificate_sha256());

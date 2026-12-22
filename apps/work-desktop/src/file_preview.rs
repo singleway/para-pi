@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn only_document_previews_resolve_project_images() {
-        let text = "![WorkrPi 深色界面](../assets/screen.png)\n\n![变更面板](https://example.org/diff.png)";
+        let text = "![ParaPi 深色界面](../assets/screen.png)\n\n![变更面板](https://example.org/diff.png)";
         let view =
             markdown::present_document(text, |source| document_image_path("docs/guide.md", source));
         let Node::Element { children, .. } = &view.nodes[0] else {

@@ -1,10 +1,10 @@
-# WorkrPi desktop workbench
+# ParaPi desktop workbench
 
 **English** · [简体中文](README.zh-CN.md)
 
 [Desktop user guide](../../docs/guides/desktop-user-guide.md) · [Desktop actions](agent-extension/src/desktop-docs.md#desktop-actions) · [Mobile client](../work-mobile/README.md) · [Layout reference](../../design/reui-message-layout/README.md)
 
-From the repository root, choose one of the following commands. Set `RPI_WORK_PASSWORD` in the environment or `.env.local` for authenticated connections.
+From the repository root, choose one of the following commands. Set `PARA_PI_PASSWORD` in the environment or `.env.local` for authenticated connections.
 
 ```bash
 # Open the local workspace
@@ -20,7 +20,7 @@ task desktop -- --connect http://127.0.0.1:13031
 cargo run --locked --manifest-path apps/work-desktop/Cargo.toml
 ```
 
-Startup checks configured and common paths including `~/.local/bin` on macOS, then platform tools (`whereis`, `where.exe` or `command -v`). WorkrPi verifies version and RPC support before opening projects. If missing, let it download `rpi`, press Esc to cancel, retry or select an executable or installation folder. You can also connect directly to a remote node.
+Startup checks configured and common paths including `~/.local/bin` on macOS, then platform tools (`whereis`, `where.exe` or `command -v`). ParaPi verifies version and RPC support before opening projects. If missing, let it download `rpi`, press Esc to cancel, retry or select an executable or installation folder. You can also connect directly to a remote node.
 
 Extract the release first and keep the installation directory writable. Stable builds check on startup and every six hours. In Settings → About, manage automatic checks, download, restart and install, inspect the local host path or restart idle sessions. [Updates and signatures](../../docs/guides/automatic-updates.md)
 
@@ -75,7 +75,7 @@ Desktop restores drafts by node, project and session, including attachment copie
 | During a run | What happens |
 | --- | --- |
 | Enter | Eligible text appears as **Node · Queued**. Attachments, pending settings or earlier local items lead to **Local · Waiting**, up to 8 local follow-ups per session. Failed saves leave the draft intact. |
-| Up arrow on a queued message | Sends text and text file contents to the current task. For local sessions, the desktop saves image and binary copies in the WorkrPi data directory under `attachments/`, grouped by project and conversation and sends absolute paths for the agent to read. Remote images wait for the next turn. Slash commands, pending approvals and settings can block immediate delivery. After acknowledgment the message appears as **Sent · Awaiting processing**. Running tools may finish first. |
+| Up arrow on a queued message | Sends text and text file contents to the current task. For local sessions, the desktop saves image and binary copies in the ParaPi data directory under `attachments/`, grouped by project and conversation and sends absolute paths for the agent to read. Remote images wait for the next turn. Slash commands, pending approvals and settings can block immediate delivery. After acknowledgment the message appears as **Sent · Awaiting processing**. Running tools may finish first. |
 | Play, pencil or × | Prioritize next turn, restore to draft or remove. |
 | **Stop Run (Esc)** | Press the square or Esc. Returned messages go to the original session draft. |
 | Switch sessions or restart | Local items wait for the original session even after switching. Disconnecting or exiting stops delivery. After restart, **Local · Review** items are paused. Check history, queue and model before acting on each one. |
@@ -133,26 +133,26 @@ Project defaults are stored under `project-resource-config/`. To clear them, cho
 
 ## Connect a computer or phone
 
-On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow WorkrPi Connections**. Check the address and certificate fingerprint on the host.
+On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow ParaPi Connections**. Check the address and certificate fingerprint on the host.
 
 - **Settings → Collaboration → Connect to Another Computer** offers nearby nodes, manual addresses, recent connections and QR images. Enable **LAN Discovery** on the host for local announcements. Disconnect to keep the recent entry. Removing the node from the sidebar also clears that entry, even offline. Saved passwords and remote data remain.
-- Click **Show QR Code** in Collaboration. Scan with WorkrPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
+- Click **Show QR Code** in Collaboration. Scan with ParaPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
 - Under **Settings → Collaboration → Remote Discovery**, enable **Allow Remote Pairing and Reconnection** and restart when prompted. With a working pairing service, Android and iOS can pair over Wi-Fi or mobile data. The phone saves its device key in secure storage and renews access automatically. Open the computer from **Recent connections** and check the binding ID in **Connection diagnostics**. On the computer, choose **Requirements** before setup, **Bind Device** to display the code or **Manage Devices** to review and revoke access.
 - Under **Sign-in and Security → Shared Password**, use **Set Password** or **Change Password**. Saving invalidates existing logins and unused codes immediately. For **Two-Factor Authentication**, scan with an authenticator and enter six digits. This applies to desktop and mobile password logins. QR and Web sign-in remain independent of 2FA.
 - **Settings → Collaboration → Browser Access** controls Web access and **Web Trusted Domains** separately. Web uses the same password.
 
-Desktop reuses a compatible official extension or calls `rpi install rpi-node` with the selected runtime. If hosting fails, view the error in Collaboration and continue local work. Hover over disabled controls for prerequisites. Browser Access can install and validate rpi-web independently. Set the port and start it, then open the ready address. A blank port uses the default on the next node start. `RPI_WORK_WEB_LISTEN_PORT` overrides saved values. See [HTTP configuration](../../docs/guides/desktop-http.md).
+Desktop reuses a compatible official extension or calls `rpi install rpi-node` with the selected runtime. If hosting fails, view the error in Collaboration and continue local work. Hover over disabled controls for prerequisites. Browser Access can install and validate rpi-web independently. Set the port and start it, then open the ready address. A blank port uses the default on the next node start. `PARA_PI_WEB_LISTEN_PORT` overrides saved values. See [HTTP configuration](../../docs/guides/desktop-http.md).
 
 Pause connections to suspend client access. Turning local collaboration off also revokes all remote bindings and disables automatic startup. Local tasks and Web settings remain intact.
 
 ## Background operation
 
-Open **Settings → General → Background Mode** in the local workbench on macOS, Windows or Linux. If Allow WorkrPi Connections is on, scan the single-use code in WorkrPi on your phone. With Web access enabled, you can choose **Open Web and Go to Background**. **Go to Background** keeps the local node and tasks running even when remote access is off.
+Open **Settings → General → Background Mode** in the local workbench on macOS, Windows or Linux. If Allow ParaPi Connections is on, scan the single-use code in ParaPi on your phone. With Web access enabled, you can choose **Open Web and Go to Background**. **Go to Background** keeps the local node and tasks running even when remote access is off.
 
-- **Settings → General → Minimize to tray on close** is on by default on macOS and Windows. The minimize button always minimizes normally. Click **×** to keep tasks running in the background and request a system notification. With the switch off, closing the last window checks for unsaved files and quits WorkrPi.
+- **Settings → General → Minimize to tray on close** is on by default on macOS and Windows. The minimize button always minimizes normally. Click **×** to keep tasks running in the background and request a system notification. With the switch off, closing the last window checks for unsaved files and quits ParaPi.
 - **macOS** — Choose **Show Workbench** from the menu bar to restore the window, or press `⌘Q` to quit. The menu bar also offers background mode.
-- **Windows** — Click the WorkrPi tray icon to restore the window. Right-click it to enter background mode or choose **Quit WorkrPi**. If notifications are blocked, hover over the tray icon to check the background status.
-- **Linux** — **Minimize on close** is off by default. Turn it on to minimize the window on close and request a background notification. Restore it from the taskbar or window switcher. Desktops with a compatible tray also offer **Enter Background Mode…** in the WorkrPi menu.
+- **Windows** — Click the ParaPi tray icon to restore the window. Right-click it to enter background mode or choose **Quit ParaPi**. If notifications are blocked, hover over the tray icon to check the background status.
+- **Linux** — **Minimize on close** is off by default. Turn it on to minimize the window on close and request a background notification. Restore it from the taskbar or window switcher. Desktops with a compatible tray also offer **Enter Background Mode…** in the ParaPi menu.
 
 ## Composer and transcript
 
@@ -172,11 +172,11 @@ Markdown and standalone image links request thumbnails automatically. Click the 
 
 Use Settings → General to edit `settings.json`. Valid changes apply automatically. Choose appearance, avatars, density, typography, tool grouping, code wrapping and theme import/export. `messageWidth` accepts `narrow` (560 px), `standard` (720), `wide` (960) and `full`. Full-screen messages fill the area while the composer retains its width. Enable **Settings → Notifications → Session completion and approval notifications** to receive alerts. You can also find the switch by searching for “completion notification”.
 
-Save settings with ⌘S or Ctrl+S. Invalid JSON and concurrent disk edits preserve the draft. In Appearance, import or export [theme JSON](../../examples/themes/codex-reading.json) with a unique ID. Version 2 applies conversation and code sizes and line height. User and assistant avatars are independently disabled by default. Enable either for the RPI logo or choose a PNG, JPEG, GIF or WebP. WorkrPi stores a 128×128 crop in settings. Adjust `avatars.user.visible` and `avatars.assistant.visible` or reset the associated `png` to null.
+Save settings with ⌘S or Ctrl+S. Invalid JSON and concurrent disk edits preserve the draft. In Appearance, import or export [theme JSON](../../examples/themes/codex-reading.json) with a unique ID. Version 2 applies conversation and code sizes and line height. User and assistant avatars are independently disabled by default. Enable either for the RPI logo or choose a PNG, JPEG, GIF or WebP. ParaPi stores a 128×128 crop in settings. Adjust `avatars.user.visible` and `avatars.assistant.visible` or reset the associated `png` to null.
 
 When enabled, in-app notifications open the affected session. Background notifications report status without titles, message text or approval details. Test delivery separately from the preference. Check OS permissions and focus settings. macOS bundles request permission while Cargo builds use `osascript`. Windows uses tray notifications. Linux requires a notification service and `notify-send`.
 
-Fresh installs use `~/.rpi/workrpi/` under the user home (`%USERPROFILE%` on Windows).
+Fresh installs use `~/.rpi/parapi/` under the user home (`%USERPROFILE%` on Windows).
 
 | Directory | Contents |
 | --- | --- |
@@ -185,7 +185,7 @@ Fresh installs use `~/.rpi/workrpi/` under the user home (`%USERPROFILE%` on Win
 | `runtime/` | Managed host versions and selection |
 | `cache/updates/` | Downloads and updater files |
 
-Upgrades retain existing config, data and runtime directories under `~/Library/Application Support/rpi-work/`, `%LOCALAPPDATA%\rpi-work` or the XDG config and data roots (`~/.config`, `~/.local/share`). Set absolute `RPI_WORK_HOME` consistently before starting desktop, CLI and node. `RPI_WORK_CONFIG_DIR` and `RPI_WORK_DATA_DIR` take precedence. Existing data, attachments referenced by older messages, rpi data and browser caches stay in place.
+Upgrades retain existing config, data and runtime directories under `~/Library/Application Support/para-pi/`, `%LOCALAPPDATA%\para-pi` or the XDG config and data roots (`~/.config`, `~/.local/share`). Set absolute `PARA_PI_HOME` consistently before starting desktop, CLI and node. `PARA_PI_CONFIG_DIR` and `PARA_PI_DATA_DIR` take precedence. Existing data, attachments referenced by older messages, rpi data and browser caches stay in place.
 
 Use standard JSON. Omitted fields use defaults. `color` accepts light, dark or system. Themes include codex, paper, ocean, graphite, reddit and IDs from `customThemes`. Switch away before removing a theme.
 
@@ -210,7 +210,7 @@ Click **Install Extension** to review the release. Check its source, choose the 
 
 Configure Streamable HTTP names and URLs in `~/.rpi/agent/mcp.json` (or `RPI_CODING_AGENT_DIR`) and copy the `mcp_list` instructions. Configure remote MCP on the executing computer.
 
-Expand RPI in **Settings → Agents** to manage Host mode. On macOS and Linux, compatible `rpi --host` runtimes use the `WorkrPi` domain by default. Advanced settings show counts and configure domain, session cap (256) and idle timeout (0 disables). Local previews show saved messages until connected. Older or remote hosts wait for live history. Reopening within roughly 30 seconds may reuse a host with matching workspace, domain, runtime and extensions. Domain changes use `host.json` and preserve credentials and history. Restart idle sessions or apply to new sessions only.
+Expand RPI in **Settings → Agents** to manage Host mode. On macOS and Linux, compatible `rpi --host` runtimes use the `ParaPi` domain by default. Advanced settings show counts and configure domain, session cap (256) and idle timeout (0 disables). Local previews show saved messages until connected. Older or remote hosts wait for live history. Reopening within roughly 30 seconds may reuse a host with matching workspace, domain, runtime and extensions. Domain changes use `host.json` and preserve credentials and history. Restart idle sessions or apply to new sessions only.
 
 ## Messaging integrations
 
@@ -234,10 +234,10 @@ cargo test --manifest-path apps/work-desktop/Cargo.toml
 cargo clippy --manifest-path apps/work-desktop/Cargo.toml --all-targets -- -D warnings
 ```
 
-On macOS, restore from the menu bar or quit with ⌘Q to stop the owned node too. Packaging reads the minimum OS version and creates `dist/WorkrPi.app` with a Finder icon and ad hoc signature. Override the path with the second argument. Set `WORKRPI_MACOS_SIGN_IDENTITY` to a valid keychain certificate name or fingerprint for consistent keychain access. Invalid identities fail packaging.
+On macOS, restore from the menu bar or quit with ⌘Q to stop the owned node too. Packaging reads the minimum OS version and creates `dist/ParaPi.app` with a Finder icon and ad hoc signature. Override the path with the second argument. Set `PARAPI_MACOS_SIGN_IDENTITY` to a valid keychain certificate name or fingerprint for consistent keychain access. Invalid identities fail packaging.
 
 ```bash
 cargo build --manifest-path apps/work-desktop/Cargo.toml --release --locked
 bash apps/work-desktop/bundle-macos.sh apps/work-desktop/target/release/work-desktop
-open 'dist/WorkrPi.app'
+open 'dist/ParaPi.app'
 ```

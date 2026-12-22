@@ -10,10 +10,10 @@ Rust 动态库需要在会话启动后增删工具时，参见 [原生工具动�
 | --- | --- | --- | --- |
 | 原生 Agent 资源 | rpi 原生 Package / Skill / 扩展；资源页与会话资源配置 | typed `native_*` 管理、精确配置、实际 readback、恢复及源码测试/本地发布 | 安装不等于本会话 loaded；旧设计 pin 不等于 applied |
 | Work 自定义组件 | `work-component-api::Bundle` 与节点组件接口 | 组件目录、授权、安装/卸载、面板文档和调用协议 | 不安装 DLL、不选择节点宿主；不授予父页面 DOM 或网络凭据 |
-| Work 惰性设计 | `rpi-work-design-package` 内的 `extension.design.json` | Agent-only / UI-only / combined 的旧声明格式与校验 | 不编译、安装、加载或执行源码 |
+| Work 惰性设计 | `para-pi-design-package` 内的 `extension.design.json` | Agent-only / UI-only / combined 的旧声明格式与校验 | 不编译、安装、加载或执行源码 |
 | Work 桌面插件归档 | 根目录含 `plugin.json` 的 TAR，设置 → 集成 → 资源目录 → 插件 | 组合 `promptTemplate`、只读 `settingsPanel`、原生 Package、Skill 和扩展，也可精确复用已有全局资源 | 工作台启停影响设备界面；原生加载由会话配置决定 |
 
-桌面客户端管理归档的注册和 GPUI 界面。模板可用于本机和远程会话。归档声明的原生资源由本机节点通过现有 rpi 全局安装和观测机制管理。旧 `gpui-plugins` JSON 清单继续兼容。规范与示例见 [WorkrPi 插件归档规范](../guides/work-plugin-spec.md)。
+桌面客户端管理归档的注册和 GPUI 界面。模板可用于本机和远程会话。归档声明的原生资源由本机节点通过现有 rpi 全局安装和观测机制管理。旧 `gpui-plugins` JSON 清单继续兼容。规范与示例见 [ParaPi 插件归档规范](../guides/work-plugin-spec.md)。
 
 原生闭环见[资源架构](resources.md)与[使用指南](../guides/native-resource-authoring.md)；自定义 UI 的隔离/动作/授权协议见[组件组合](component-composition.md)。下文的 schema、pins、静态 widget 和旧 applied 类型均专指**惰性设计**，不是整个应用的原生或动态 UI 能力上限。
 
@@ -36,14 +36,14 @@ Rust 动态库需要在会话启动后增删工具时，参见 [原生工具动�
 
 ## 惰性设计格式：一份包中的两个独立部分
 
-这部分记录仍由 `work-core::extensions` 校验的格式及其在旧 Dioxus 界面中的使用。旧界面中的设计预览、Footer 挂载及设备偏好以 [历史实现说明](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/architecture/extensions.md) 对应的版本为准。现行 GPUI 插件使用 [TAR 归档规范](../guides/work-plugin-spec.md)。
+这部分记录仍由 `work-core::extensions` 校验的格式及其在旧 Dioxus 界面中的使用。旧界面中的设计预览、Footer 挂载及设备偏好以 [历史实现说明](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/architecture/extensions.md) 对应的版本为准。现行 GPUI 插件使用 [TAR 归档规范](../guides/work-plugin-spec.md)。
 
-`extension.design.json` 是 **WorkrPi 设计格式**，不是上游 rpi 安装清单。它仍封装在 `rpi-work-design-package` 的 `design.sources` 中；外层 ID、版本与内层必须一致，Agent entry 必须在 sources 中存在。
+`extension.design.json` 是 **ParaPi 设计格式**，不是上游 rpi 安装清单。它仍封装在 `para-pi-design-package` 的 `design.sources` 中；外层 ID、版本与内层必须一致，Agent entry 必须在 sources 中存在。
 
 ```json
 {
   "schemaVersion": 1,
-  "kind": "rpi-work-extension-design",
+  "kind": "para-pi-extension-design",
   "id": "personal.review",
   "name": "Review",
   "version": "0.1.0",

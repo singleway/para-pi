@@ -1,4 +1,4 @@
-"""Build the WorkrPi plugin from a fixed list of files with stable ustar metadata."""
+"""Build the ParaPi plugin from a fixed list of files with stable ustar metadata."""
 
 import argparse
 import io

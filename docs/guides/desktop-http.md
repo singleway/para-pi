@@ -24,16 +24,16 @@ Under **Settings → Collaboration → Browser Access**, save a shared password,
 
 | Environment variable | Purpose |
 | --- | --- |
-| `RPI_WORK_HTTP_BIND`, `RPI_WORK_HTTP_PORT` | Collaboration listener, initially `0.0.0.0:13031` |
-| `RPI_WORK_HTTP_PASSWORD` | Login password, falling back to `RPI_HTTP_PASSWORD` if unset. Required for headless startup |
-| `RPI_WORK_HTTP_PUBLIC_URL`, `RPI_WORK_HTTP_ALLOWED_HOSTS` | Public origin and extra Host authorities |
-| `RPI_WORK_WEB_ALLOW_PROMPTS=1` | Startup default until the browser message switch is saved. Requires a saved shared password |
-| `RPI_WORK_REMOTE_PROJECT_FILE_WRITES=1` | Opt in to authenticated remote editing at startup |
-| `RPI_WORK_WEB_LISTEN_PORT` | rpi-web port |
-| `RPI_WORK_HTTP_ASSETS`, `RPI_WORK_HTTP_WEB_PORT`, `RPI_WORK_WEB_PUBLIC_URL` | Legacy Web and proxy options |
-| `RPI_WORK_APP_TLS_PORT`, `RPI_WORK_APP_TLS_PUBLIC_URL` | App TLS port and reachable HTTPS origin |
-| `RPI_WORK_PROJECTS_ROOT` | Absolute project browsing and creation root |
-| `RPI_WORK_MOBILE_PROJECT_CREATE_ROOT` | Existing absolute directory where authenticated App HTTPS clients may create projects. The mobile picker starts here and allows creation here and in browsable subfolders. If unset, creation is limited to direct children of the original default folder. Does not grant file editing. |
+| `PARA_PI_HTTP_BIND`, `PARA_PI_HTTP_PORT` | Collaboration listener, initially `0.0.0.0:13031` |
+| `PARA_PI_HTTP_PASSWORD` | Login password, falling back to `RPI_HTTP_PASSWORD` if unset. Required for headless startup |
+| `PARA_PI_HTTP_PUBLIC_URL`, `PARA_PI_HTTP_ALLOWED_HOSTS` | Public origin and extra Host authorities |
+| `PARA_PI_WEB_ALLOW_PROMPTS=1` | Startup default until the browser message switch is saved. Requires a saved shared password |
+| `PARA_PI_REMOTE_PROJECT_FILE_WRITES=1` | Opt in to authenticated remote editing at startup |
+| `PARA_PI_WEB_LISTEN_PORT` | rpi-web port |
+| `PARA_PI_HTTP_ASSETS`, `PARA_PI_HTTP_WEB_PORT`, `PARA_PI_WEB_PUBLIC_URL` | Legacy Web and proxy options |
+| `PARA_PI_APP_TLS_PORT`, `PARA_PI_APP_TLS_PUBLIC_URL` | App TLS port and reachable HTTPS origin |
+| `PARA_PI_PROJECTS_ROOT` | Absolute project browsing and creation root |
+| `PARA_PI_MOBILE_PROJECT_CREATE_ROOT` | Existing absolute directory where authenticated App HTTPS clients may create projects. The mobile picker starts here and allows creation here and in browsable subfolders. If unset, creation is limited to direct children of the original default folder. Does not grant file editing. |
 
 Binaries inherit process variables. Task also loads `.env.local`. Saved collaboration settings can override listener defaults. Match public URLs to actual access. Host, Origin and password checks apply.
 
@@ -45,4 +45,4 @@ Enable remote writes and collaboration for existing UTF-8 files up to 1 MiB. Whe
 
 ### Authentication and verification
 
-Web signs in separately. Password changes immediately invalidate existing logins and unused codes across clients. Ensure the [QR address and port](node-connection.md#one-time-qr-authorization) are reachable. Run shared owner, QR and realtime cases in [work-node-service tests](../../tests/README.md). [Historical proxy and tray guide](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/desktop-http.md)
+Web signs in separately. Password changes immediately invalidate existing logins and unused codes across clients. Ensure the [QR address and port](node-connection.md#one-time-qr-authorization) are reachable. Run shared owner, QR and realtime cases in [work-node-service tests](../../tests/README.md). [Historical proxy and tray guide](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/desktop-http.md)

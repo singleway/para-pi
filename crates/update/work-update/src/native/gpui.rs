@@ -19,7 +19,7 @@ use std::{
 
 pub const APPLY_FLAG: &str = "--apply-gpui-update";
 const HELPER_PREFIX: &str = "helper-";
-const STAGE_PREFIX: &str = ".rpi-work-update-";
+const STAGE_PREFIX: &str = ".para-pi-update-";
 const PLAN: &str = "install.json";
 const HELPER: &str = if cfg!(windows) {
     "apply-update.exe"
@@ -32,18 +32,14 @@ const EXECUTABLE: &str = if cfg!(windows) {
     "work-gpui"
 };
 const INSTALLABLE_EXECUTABLES: &[&str] = if cfg!(windows) {
-    &["WorkrPi.exe", "RpiWork.exe", "RPI Work.exe", EXECUTABLE]
-} else if cfg!(target_os = "linux") {
-    &["WorkrPi", "RpiWork", "rpi-work", EXECUTABLE]
+    &["ParaPi.exe", EXECUTABLE]
 } else {
-    &["WorkrPi", EXECUTABLE]
+    &["ParaPi", EXECUTABLE]
 };
-pub const RESULT_ENV: &str = "RPI_WORK_GPUI_UPDATE_ERROR";
-const CLEANUP_ENV: &str = "RPI_WORK_GPUI_UPDATE_CLEANUP";
-const MAC_APP: &str = "RPI Work.app";
-const BRANDED_MAC_APP: &str = "WorkrPi.app";
-const MAC_BINARY: &str = "Contents/MacOS/work-gpui";
-const BRANDED_MAC_BINARY: &str = "Contents/MacOS/WorkrPi";
+pub const RESULT_ENV: &str = "PARA_PI_GPUI_UPDATE_ERROR";
+const CLEANUP_ENV: &str = "PARA_PI_GPUI_UPDATE_CLEANUP";
+const BRANDED_MAC_APP: &str = "ParaPi.app";
+const BRANDED_MAC_BINARY: &str = "Contents/MacOS/ParaPi";
 const MAC_FILES: [&str; 3] = [
     "Contents/Info.plist",
     "Contents/Resources/rpi.icns",
@@ -66,24 +62,24 @@ struct InstallPlan {
 
 fn legacy_package(target: &str) -> Option<&'static str> {
     Some(match target {
-        "x86_64-pc-windows-msvc" => "rpi-work-windows-x64.zip",
-        "aarch64-pc-windows-msvc" => "rpi-work-windows-arm64.zip",
-        "x86_64-apple-darwin" => "rpi-work-macos-x64.zip",
-        "aarch64-apple-darwin" => "rpi-work-macos-arm64.zip",
-        "x86_64-unknown-linux-gnu" => "rpi-work-linux-x64.tar.gz",
-        "aarch64-unknown-linux-gnu" => "rpi-work-linux-arm64.tar.gz",
+        "x86_64-pc-windows-msvc" => "para-pi-windows-x64.zip",
+        "aarch64-pc-windows-msvc" => "para-pi-windows-arm64.zip",
+        "x86_64-apple-darwin" => "para-pi-macos-x64.zip",
+        "aarch64-apple-darwin" => "para-pi-macos-arm64.zip",
+        "x86_64-unknown-linux-gnu" => "para-pi-linux-x64.tar.gz",
+        "aarch64-unknown-linux-gnu" => "para-pi-linux-arm64.tar.gz",
         _ => return None,
     })
 }
 
 fn standard_package(target: &str) -> Option<&'static str> {
     Some(match target {
-        "x86_64-pc-windows-msvc" => "WorkrPi-windows-x64.zip",
-        "aarch64-pc-windows-msvc" => "WorkrPi-windows-arm64.zip",
-        "x86_64-apple-darwin" => "WorkrPi-macos-x64.zip",
-        "aarch64-apple-darwin" => "WorkrPi-macos-arm64.zip",
-        "x86_64-unknown-linux-gnu" => "WorkrPi-linux-x64.tar.gz",
-        "aarch64-unknown-linux-gnu" => "WorkrPi-linux-arm64.tar.gz",
+        "x86_64-pc-windows-msvc" => "ParaPi-windows-x64.zip",
+        "aarch64-pc-windows-msvc" => "ParaPi-windows-arm64.zip",
+        "x86_64-apple-darwin" => "ParaPi-macos-x64.zip",
+        "aarch64-apple-darwin" => "ParaPi-macos-arm64.zip",
+        "x86_64-unknown-linux-gnu" => "ParaPi-linux-x64.tar.gz",
+        "aarch64-unknown-linux-gnu" => "ParaPi-linux-arm64.tar.gz",
         _ => return None,
     })
 }
@@ -98,11 +94,10 @@ fn mac_bundle_files(binary: &'static str) -> impl Iterator<Item = &'static str> 
 
 fn mac_bundle(stage: &Path) -> Result<(PathBuf, &'static str), String> {
     let branded = stage.join(BRANDED_MAC_APP);
-    let legacy = stage.join(MAC_APP);
-    match (branded.exists(), legacy.exists()) {
-        (true, false) => Ok((branded, BRANDED_MAC_BINARY)),
-        (false, true) => Ok((legacy, MAC_BINARY)),
-        _ => Err("更新包必须包含一个 macOS 应用".into()),
+    if branded.exists() {
+        Ok((branded, BRANDED_MAC_BINARY))
+    } else {
+        Err("更新包必须包含一个 macOS 应用".into())
     }
 }
 
@@ -115,7 +110,7 @@ fn select(manifest: Manifest, current: &str, target: &str) -> Result<Option<Rele
     let standard = standard_package(target).ok_or("当前平台不支持自动更新")?;
     let branded_mac = target
         .ends_with("-apple-darwin")
-        .then(|| manifest.artifacts.get(&format!("{target}-workrpi")))
+        .then(|| manifest.artifacts.get(&format!("{target}-parapi")))
         .flatten();
     let artifact = if let Some(artifact) = branded_mac {
         if artifact.name != standard {
@@ -159,26 +154,26 @@ fn update_sources(network: &NetworkSettings) -> Result<(Vec<Url>, Vec<Url>), Str
         .transpose()
         .map_err(|error| error.to_string())?;
     let configured_metadata = network
-        .url("RPI_WORK_UPDATE_METADATA_URL")?
+        .url("PARA_PI_UPDATE_METADATA_URL")?
         .ok_or("缺少应用更新元数据地址")?;
     let configured_releases = network
-        .url("RPI_WORK_UPDATE_RELEASES_URL")?
+        .url("PARA_PI_UPDATE_RELEASES_URL")?
         .ok_or("缺少应用发布目录")?;
-    let default_metadata = work_downloads::bundled_url("RPI_WORK_UPDATE_METADATA_URL")?;
+    let default_metadata = work_downloads::bundled_url("PARA_PI_UPDATE_METADATA_URL")?;
     let official = network
         .url("RPI_CDN_BASE_URL")?
-        .map(|base| append_path(base, &["rpi-work", "releases"]));
+        .map(|base| append_path(base, &["para-pi", "releases"]));
     let mut metadata = Vec::new();
     let mut releases = Vec::new();
     if network
-        .url_override("RPI_WORK_UPDATE_METADATA_URL")
+        .url_override("PARA_PI_UPDATE_METADATA_URL")
         .is_some()
         || configured_metadata != default_metadata
     {
         metadata.push(configured_metadata.clone());
     }
-    let default_releases = work_downloads::bundled_url("RPI_WORK_UPDATE_RELEASES_URL")?;
-    let explicit_releases = network.url_override("RPI_WORK_UPDATE_RELEASES_URL");
+    let default_releases = work_downloads::bundled_url("PARA_PI_UPDATE_RELEASES_URL")?;
+    let explicit_releases = network.url_override("PARA_PI_UPDATE_RELEASES_URL");
     releases.extend(explicit_releases.cloned());
     if let Some(legacy) = legacy {
         metadata.push(append_path(legacy.clone(), &["latest.json"]));
@@ -189,7 +184,7 @@ fn update_sources(network: &NetworkSettings) -> Result<(Vec<Url>, Vec<Url>), Str
     }
     let domestic = append_path(
         work_downloads::bundled_url("RPI_CDN_BASE_URL")?,
-        &["rpi-work", "releases"],
+        &["para-pi", "releases"],
     );
     for base in official.into_iter().chain([domestic]) {
         metadata.push(append_path(base.clone(), &["latest.json"]));
@@ -199,7 +194,7 @@ fn update_sources(network: &NetworkSettings) -> Result<(Vec<Url>, Vec<Url>), Str
     releases.extend([
         configured_releases,
         publisher,
-        work_downloads::bundled_url("RPI_WORK_UPDATE_RELEASES_URL")?,
+        work_downloads::bundled_url("PARA_PI_UPDATE_RELEASES_URL")?,
     ]);
     stable_unique(&mut metadata);
     stable_unique(&mut releases);
@@ -348,7 +343,7 @@ fn destination(executable: &Path) -> Result<PathBuf, String> {
             .iter()
             .any(|candidate| name == Some(OsStr::new(candidate)))
     {
-        return Err("请从原名发布包运行 WorkrPi，以启用自动更新".into());
+        return Err("请从原名发布包运行 ParaPi，以启用自动更新".into());
     }
     if cfg!(target_os = "macos") {
         executable
@@ -356,12 +351,10 @@ fn destination(executable: &Path) -> Result<PathBuf, String> {
             .nth(3)
             .filter(|bundle| {
                 bundle.extension() == Some(OsStr::new("app"))
-                    && [MAC_BINARY, BRANDED_MAC_BINARY]
-                        .iter()
-                        .any(|binary| bundle.join(binary) == executable)
+                    && bundle.join(BRANDED_MAC_BINARY) == executable
             })
             .map(Path::to_owned)
-            .ok_or_else(|| "请从已解压的 WorkrPi.app 启动".into())
+            .ok_or_else(|| "请从已解压的 ParaPi.app 启动".into())
     } else {
         Ok(executable.to_owned())
     }
@@ -378,7 +371,7 @@ pub fn start_install(prepared: &Prepared, arguments: Vec<String>) -> Result<(), 
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let destination = destination(&executable)?;
     if cfg!(target_os = "macos") && is_translocated_bundle(&destination) {
-        return Err("请退出 WorkrPi，将 WorkrPi.app 移到「应用程序」，再从那里打开并更新。".into());
+        return Err("请退出 ParaPi，将 ParaPi.app 移到「应用程序」，再从那里打开并更新。".into());
     }
     let parent = destination.parent().ok_or("找不到安装目录")?;
     let stage = tempfile::Builder::new()
@@ -451,7 +444,7 @@ fn extract(archive: &Path, staging: &Path, target: &str) -> Result<PathBuf, Stri
         for entry in tar.entries().map_err(|error| error.to_string())? {
             let mut entry = entry.map_err(|error| error.to_string())?;
             let path = entry.path().map_err(|error| error.to_string())?;
-            if (path.as_ref() != Path::new(staged_binary) && path.as_ref() != Path::new("WorkrPi"))
+            if (path.as_ref() != Path::new(staged_binary) && path.as_ref() != Path::new("ParaPi"))
                 || !entry.header().entry_type().is_file()
             {
                 return Err("Linux 更新包包含非预期文件".into());
@@ -473,7 +466,7 @@ fn extract(archive: &Path, staging: &Path, target: &str) -> Result<PathBuf, Stri
                 continue;
             }
             let expected = if mac {
-                [(MAC_APP, MAC_BINARY), (BRANDED_MAC_APP, BRANDED_MAC_BINARY)]
+                [(BRANDED_MAC_APP, BRANDED_MAC_BINARY)]
                     .into_iter()
                     .any(|(bundle, binary)| {
                         path.strip_prefix(bundle).ok().is_some_and(|relative| {
@@ -481,7 +474,7 @@ fn extract(archive: &Path, staging: &Path, target: &str) -> Result<PathBuf, Stri
                         })
                     })
             } else {
-                path == Path::new(staged_binary) || path == Path::new("WorkrPi.exe")
+                path == Path::new(staged_binary) || path == Path::new("ParaPi.exe")
             };
             if !expected {
                 return Err("更新包包含非预期文件".into());
@@ -642,7 +635,7 @@ fn launch(
     command
         .spawn()
         .map(drop)
-        .map_err(|error| format!("无法重新启动 WorkrPi：{error}"))
+        .map_err(|error| format!("无法重新启动 ParaPi：{error}"))
 }
 
 pub fn previous_install_succeeded() -> bool {
@@ -736,13 +729,13 @@ mod tests {
             .unwrap();
         network
             .set_url(
-                "RPI_WORK_UPDATE_METADATA_URL",
+                "PARA_PI_UPDATE_METADATA_URL",
                 "https://custom.test/releases/latest.json",
             )
             .unwrap();
         network
             .set_url(
-                "RPI_WORK_UPDATE_RELEASES_URL",
+                "PARA_PI_UPDATE_RELEASES_URL",
                 "https://custom.test/releases",
             )
             .unwrap();
@@ -753,12 +746,12 @@ mod tests {
         );
         assert_eq!(
             metadata[1].as_str(),
-            "https://domestic.test/root/rpi-work/releases/latest.json"
+            "https://domestic.test/root/para-pi/releases/latest.json"
         );
         assert_eq!(archives[0].as_str(), "https://custom.test/releases");
         assert_eq!(
             archives[1].as_str(),
-            "https://domestic.test/root/rpi-work/releases"
+            "https://domestic.test/root/para-pi/releases"
         );
         assert_eq!(metadata.last().unwrap().host_str(), Some("api.github.com"));
         assert_eq!(archives.last().unwrap().host_str(), Some("github.com"));
@@ -766,17 +759,12 @@ mod tests {
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn updates_the_portable_and_legacy_executables_in_place() {
+    fn updates_the_portable_and_branded_executables_in_place() {
         let root = tempfile::tempdir().unwrap();
         let names = if cfg!(windows) {
-            [
-                "WorkrPi.exe",
-                "RpiWork.exe",
-                "RPI Work.exe",
-                "work-gpui.exe",
-            ]
+            ["ParaPi.exe", "work-gpui.exe"]
         } else {
-            ["WorkrPi", "RpiWork", "rpi-work", "work-gpui"]
+            ["ParaPi", "work-gpui"]
         };
         for name in names {
             let executable = root.path().join(name);
@@ -787,35 +775,30 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn updates_the_branded_and_legacy_app_bundles_in_place() {
+    fn updates_the_branded_app_bundle_in_place() {
         let root = tempfile::tempdir().unwrap();
-        for name in ["WorkrPi.app", "RpiWork.app", "RPI Work.app"] {
-            let bundle = root.path().join(name);
-            assert_eq!(destination(&bundle.join(MAC_BINARY)).unwrap(), bundle);
-            assert_eq!(
-                destination(&bundle.join(BRANDED_MAC_BINARY)).unwrap(),
-                bundle
-            );
-        }
+        let bundle = root.path().join(BRANDED_MAC_APP);
+        assert_eq!(
+            destination(&bundle.join(BRANDED_MAC_BINARY)).unwrap(),
+            bundle
+        );
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn identifies_translocated_bundles_for_both_executable_names() {
+    fn identifies_translocated_bundles_for_the_branded_executable() {
         let translocated = Path::new(
-            "/private/var/folders/example/T/AppTranslocation/01234567-89AB-CDEF-0123-456789ABCDEF/d/WorkrPi.app",
+            "/private/var/folders/example/T/AppTranslocation/01234567-89AB-CDEF-0123-456789ABCDEF/d/ParaPi.app",
         );
-        let regular = Path::new("/Users/example/AppTranslocation/WorkrPi.app");
-        for name in [MAC_BINARY, BRANDED_MAC_BINARY] {
-            assert_eq!(
-                support_for_executable(&translocated.join(name)),
-                InstallSupport::MacAppTranslocation
-            );
-            assert_eq!(
-                support_for_executable(&regular.join(name)),
-                InstallSupport::Available
-            );
-        }
+        let regular = Path::new("/Users/example/AppTranslocation/ParaPi.app");
+        assert_eq!(
+            support_for_executable(&translocated.join(BRANDED_MAC_BINARY)),
+            InstallSupport::MacAppTranslocation
+        );
+        assert_eq!(
+            support_for_executable(&regular.join(BRANDED_MAC_BINARY)),
+            InstallSupport::Available
+        );
     }
 
     #[test]
@@ -828,7 +811,7 @@ mod tests {
             artifacts: [(
                 target.into(),
                 Artifact {
-                    name: "rpi-work-macos-arm64.zip".into(),
+                    name: "para-pi-macos-arm64.zip".into(),
                     size: 128,
                     sha256: "a".repeat(64),
                 },
@@ -839,12 +822,12 @@ mod tests {
         assert!(select(manifest.clone(), "2.0.0", target).unwrap().is_none());
         assert!(select(manifest.clone(), "1.2.2", target).unwrap().is_some());
         assert!(select(manifest.clone(), "1.2.2", "x86_64-apple-darwin").is_err());
-        manifest.artifacts.get_mut(target).unwrap().name = "rpi-work-macos-x64.zip".into();
+        manifest.artifacts.get_mut(target).unwrap().name = "para-pi-macos-x64.zip".into();
         assert!(select(manifest.clone(), "1.2.2", target).is_err());
         manifest.artifacts.insert(
-            format!("{target}-workrpi"),
+            format!("{target}-parapi"),
             Artifact {
-                name: "WorkrPi-macos-arm64.zip".into(),
+                name: "ParaPi-macos-arm64.zip".into(),
                 size: 128,
                 sha256: "b".repeat(64),
             },
@@ -855,7 +838,7 @@ mod tests {
                 .unwrap()
                 .artifact
                 .name,
-            "WorkrPi-macos-arm64.zip"
+            "ParaPi-macos-arm64.zip"
         );
     }
 
@@ -864,23 +847,23 @@ mod tests {
         for (target, name, wrong) in [
             (
                 "x86_64-pc-windows-msvc",
-                "WorkrPi-windows-x64.zip",
-                "WorkrPi-windows-arm64.zip",
+                "ParaPi-windows-x64.zip",
+                "ParaPi-windows-arm64.zip",
             ),
             (
                 "aarch64-pc-windows-msvc",
-                "WorkrPi-windows-arm64.zip",
-                "WorkrPi-windows-x64.zip",
+                "ParaPi-windows-arm64.zip",
+                "ParaPi-windows-x64.zip",
             ),
             (
                 "x86_64-unknown-linux-gnu",
-                "WorkrPi-linux-x64.tar.gz",
-                "WorkrPi-linux-arm64.tar.gz",
+                "ParaPi-linux-x64.tar.gz",
+                "ParaPi-linux-arm64.tar.gz",
             ),
             (
                 "aarch64-unknown-linux-gnu",
-                "WorkrPi-linux-arm64.tar.gz",
-                "WorkrPi-linux-x64.tar.gz",
+                "ParaPi-linux-arm64.tar.gz",
+                "ParaPi-linux-x64.tar.gz",
             ),
         ] {
             let mut manifest = Manifest {
@@ -921,10 +904,10 @@ mod tests {
     }
 
     #[test]
-    fn extracts_all_three_release_layouts_and_rejects_incomplete_bundles() {
+    fn extracts_release_layouts_and_rejects_incomplete_bundles() {
         let root = tempfile::tempdir().unwrap();
         let archive = root.path().join("fixture");
-        for name in ["work-gpui.exe", "WorkrPi.exe"] {
+        for name in ["work-gpui.exe", "ParaPi.exe"] {
             let windows = tempfile::tempdir_in(root.path()).unwrap();
             zip_fixture(&archive, &[name]);
             assert_eq!(
@@ -934,20 +917,9 @@ mod tests {
         }
         let windows = root.path().join("mixed-windows");
         fs::create_dir(&windows).unwrap();
-        zip_fixture(&archive, &["work-gpui.exe", "WorkrPi.exe"]);
+        zip_fixture(&archive, &["work-gpui.exe", "ParaPi.exe"]);
         assert!(extract(&archive, &windows, "aarch64-pc-windows-msvc").is_err());
 
-        let files: Vec<_> = mac_bundle_files(MAC_BINARY)
-            .map(|file| format!("{MAC_APP}/{file}"))
-            .collect();
-        let mut files: Vec<_> = files.iter().map(String::as_str).collect();
-        files.push("__MACOSX/._RPI Work.app");
-        let mac = root.path().join("mac");
-        zip_fixture(&archive, &files);
-        assert_eq!(
-            extract(&archive, &mac, "aarch64-apple-darwin").unwrap(),
-            mac.join(MAC_APP)
-        );
         let branded: Vec<_> = mac_bundle_files(BRANDED_MAC_BINARY)
             .map(|file| format!("{BRANDED_MAC_APP}/{file}"))
             .collect();
@@ -958,17 +930,7 @@ mod tests {
             extract(&archive, &branded_stage, "aarch64-apple-darwin").unwrap(),
             branded_stage.join(BRANDED_MAC_APP)
         );
-        let mixed: Vec<_> = files.iter().chain(&branded).copied().collect();
-        zip_fixture(&archive, &mixed);
-        assert!(
-            extract(
-                &archive,
-                &root.path().join("mixed-mac"),
-                "aarch64-apple-darwin"
-            )
-            .is_err()
-        );
-        zip_fixture(&archive, &files[..2]);
+        zip_fixture(&archive, &branded[..2]);
         assert!(
             extract(
                 &archive,
@@ -980,7 +942,7 @@ mod tests {
         zip_fixture(&archive, &["../work-gpui.exe"]);
         assert!(extract(&archive, &windows, "x86_64-pc-windows-msvc").is_err());
 
-        for name in ["work-gpui", "WorkrPi"] {
+        for name in ["work-gpui", "ParaPi"] {
             let bytes = b"fixture";
             let gzip = flate2::write::GzEncoder::new(
                 fs::File::create(&archive).unwrap(),

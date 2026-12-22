@@ -54,7 +54,7 @@ extension _TabletWorkspace on _WorkspaceScreenState {
 
   bool _openSessionLink(WorkNode node, SessionSummary source, String? href) {
     final uri = href == null ? null : Uri.tryParse(href);
-    if (uri == null || uri.scheme != 'workrpi' || uri.host != 'session') {
+    if (uri == null || uri.scheme != 'parapi' || uri.host != 'session') {
       return false;
     }
     if (!mounted || widget.node != node || _selected?.id != source.id) {

@@ -15,7 +15,7 @@ const root = fs.mkdtempSync(path.resolve('target/acp-live-'));
 const summarizeError = value => JSON.stringify(value).replace(/(?:sk-|Bearer\s+)[\w-]+/gi, '[REDACTED]').slice(0, 1500);
 for (const backend of backends) {
     const cwd = path.join(root, backend); fs.mkdirSync(cwd);
-    const prefix = `RPI_WORK_${backend.toUpperCase()}_ACP`;
+    const prefix = `PARA_PI_${backend.toUpperCase()}_ACP`;
     const override = process.env[`${prefix}_BIN`];
     const executable = override || (backend === 'opencode' ? 'opencode' : process.execPath);
     const commandArgs = process.env[`${prefix}_ARGS`] ? JSON.parse(process.env[`${prefix}_ARGS`]) :
@@ -52,7 +52,7 @@ for (const backend of backends) {
             pending.delete(value.id); clearTimeout(task.timer);
             if (value.error) task.reject(new Error(summarizeError(value.error))); else task.resolve(value.result);
         });
-        const init = await request('initialize', { protocolVersion: 1, clientInfo: { name: 'rpi-work-live-smoke', version: '0.1.9' }, clientCapabilities: {} });
+        const init = await request('initialize', { protocolVersion: 1, clientInfo: { name: 'para-pi-live-smoke', version: '0.1.9' }, clientCapabilities: {} });
         report.initialize = init.protocolVersion === 1;
         report.agentInfo = init.agentInfo;
         report.capabilities = init.agentCapabilities;

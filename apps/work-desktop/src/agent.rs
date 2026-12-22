@@ -9,7 +9,7 @@ use work_host::{DESKTOP_AGENT_LIBRARY_ENV, LaunchOverrides};
 mod probes;
 pub(crate) mod signaling;
 
-pub(crate) const EXTENSION: &[u8] = include_bytes!(env!("RPI_WORK_DESKTOP_AGENT"));
+pub(crate) const EXTENSION: &[u8] = include_bytes!(env!("PARA_PI_DESKTOP_AGENT"));
 pub(crate) const SYSTEM_PROMPT_ENV: &str = "RPI_RPC_DEFAULT_CLIENT_SYSTEM_PROMPT";
 pub(crate) const SYSTEM_PROMPT: &str = include_str!("agent/system_prompt.md");
 
@@ -88,7 +88,7 @@ pub(crate) async fn run_node_service(service: bool) -> Result<(), String> {
 }
 
 pub(crate) fn runtime_path(extension: &Path) -> Result<PathBuf, String> {
-    let runtime = std::env::var_os("RPI_WORK_RPI_BIN")
+    let runtime = std::env::var_os("PARA_PI_RPI_BIN")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("Missing native runtime for the desktop session launcher")?;

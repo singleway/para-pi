@@ -421,7 +421,7 @@ class WorkNode {
     if (health['sharingEnabled'] != true ||
         id is! String ||
         !_validRealtimeId(id)) {
-      throw const NodeException('请使用已开启「工作协同」的 WorkrPi 节点地址。');
+      throw const NodeException('请使用已开启「工作协同」的 ParaPi 节点地址。');
     }
     if (id == nodeId) {
       String? fact(Object? value) =>
@@ -613,7 +613,7 @@ class WorkNode {
 
   static Future<String> _deviceModel() async {
     try {
-      final value = await const MethodChannel('rpi_work/app_info')
+      final value = await const MethodChannel('para_pi/app_info')
           .invokeMethod<String>('model');
       final model = value?.replaceAll(RegExp(r'[^ -~]'), '').trim();
       if (model != null && model.isNotEmpty && model.length <= 96) return model;
@@ -1759,7 +1759,7 @@ String _nodeCookieName(String nodeId, {required bool paired}) {
   // A Cookie's scope does not include its port. Mirror the server's App namespace.
   final scope = paired ? 'mobile-tls:$nodeId' : nodeId;
   final hash = sha256.convert(utf8.encode(scope)).toString().substring(0, 16);
-  return 'rpi_work_desktop_$hash';
+  return 'para_pi_desktop_$hash';
 }
 
 bool _sameRelay(EasyTierProfile? left, EasyTierProfile? right) =>

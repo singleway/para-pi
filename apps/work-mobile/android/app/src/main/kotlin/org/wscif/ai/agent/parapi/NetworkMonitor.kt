@@ -1,4 +1,4 @@
-package com.pirust.rpiwork
+package org.wscif.ai.agent.parapi
 
 import android.content.Context
 import android.net.ConnectivityManager
@@ -10,10 +10,10 @@ import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 
-/** A route hint only. A LAN without validated internet can still reach WorkrPi. */
+/** A route hint only. A LAN without validated internet can still reach ParaPi. */
 internal class NetworkMonitor(context: Context, messenger: BinaryMessenger) : EventChannel.StreamHandler {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
-    private val channel = EventChannel(messenger, "rpi_work/network")
+    private val channel = EventChannel(messenger, "para_pi/network")
     private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
     private var last: String? = null

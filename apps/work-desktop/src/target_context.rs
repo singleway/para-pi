@@ -168,7 +168,7 @@ mod tests {
         );
         assert_eq!(
             conversation_project(&snapshot, Some(0), Some(1)),
-            Some("rpi-work")
+            Some("para-pi")
         );
         snapshot.projects[0].name = "桌面工作台".into();
         snapshot.sessions[0].title.clear();
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(project_name(&snapshot, id), "桌面工作台");
         snapshot.projects.remove(0);
         let id = conversation_project(&snapshot, Some(0), Some(0)).unwrap();
-        assert_eq!(project_name(&snapshot, id), "rpi-work");
+        assert_eq!(project_name(&snapshot, id), "para-pi");
         snapshot.sessions[0].project_id.clear();
         assert_eq!(conversation_project(&snapshot, Some(0), Some(1)), None);
         assert_eq!(conversation_project(&snapshot, Some(99), Some(1)), None);

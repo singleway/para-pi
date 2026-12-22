@@ -38,7 +38,7 @@
 下面是可直接导入的**偏好**示例，不是完整主题：
 
 ```json
-{"schemaVersion":1,"kind":"rpi-work-appearance","preset":"codex","mode":"light","density":"standard","toolRendering":"detailed"}
+{"schemaVersion":1,"kind":"para-pi-appearance","preset":"codex","mode":"light","density":"standard","toolRendering":"detailed"}
 ```
 
 两种模式复用同一个原生 `details` 节点。切换不重新创建工具或丢失展开状态、草稿；取消 / Esc 恢复原设置。工具结果、失败 / 等待状态、计划及 Ask 确认不会被替代或自动确认，也不会触发 Agent 操作。
@@ -94,7 +94,7 @@
 8. 全面屏安全区不属于主题。Web 使用 `viewport-fit=cover`，由 `--app-safe-{top,right,bottom,left}` 读取系统 `env(safe-area-inset-*)`；壳层在 `100dvh` 内统一留出安全区，输入区不重复扣底部，抽屉、上下文面板和弹窗不再预留不存在的 30/34px 标题栏。Android 由原生 content 根按实际系统栏、刘海和 IME Insets 设置一次 padding 并消费 Insets，再让 WebView 填满剩余区域；不能在 CSS 中再写固定状态栏高度。短视口允许输入区内部滚动，避免横屏/键盘遮住底部操作。
 
 9. 工具卡片的状态、参数/结果标记、复制和命令展开操作使用低干扰的 12px 线性图标，简洁/详情模式一致；Codex 工具名降为辅助字号、不加粗。图标保留 `title`、可访问名称及复制反馈，手机操作目标仍至少 44px；真实命令、参数、结果和失败警告不隐藏，也不降低正文阅读字号。
-早期手机 WebView 的安全区、键盘和资源菜单验收见 [历史主题指南](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/theme-design.md)。
+早期手机 WebView 的安全区、键盘和资源菜单验收见 [历史主题指南](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/theme-design.md)。
 
 ## 开发入口
 

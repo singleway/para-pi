@@ -29,7 +29,7 @@ class _HtmlPreview extends StatefulWidget {
 }
 
 class _HtmlPreviewState extends State<_HtmlPreview> {
-  static const _view = 'rpi_work/html_preview';
+  static const _view = 'para_pi/html_preview';
   bool _showSource = false;
   late final _code = WorkCodeContent(widget.source);
   // Install policy before parsing any attachment markup. The native instances

@@ -261,7 +261,7 @@ pub(super) fn immutable(path: &Path, bytes: &[u8]) -> Result<(), WorkspaceError>
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let stage = parent.join(format!(".rpi-work-stage-{}-{time}-{n}", std::process::id()));
+    let stage = parent.join(format!(".para-pi-stage-{}-{time}-{n}", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

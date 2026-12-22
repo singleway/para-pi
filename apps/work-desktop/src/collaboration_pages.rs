@@ -127,8 +127,8 @@ impl Shell {
         if self.sharing_access() != Ok(true) {
             return self
                 .tr(
-                    "请先允许 WorkrPi 连接。",
-                    "Allow WorkrPi connections first.",
+                    "请先允许 ParaPi 连接。",
+                    "Allow ParaPi connections first.",
                 )
                 .into();
         }
@@ -354,7 +354,7 @@ impl Shell {
             ))
             .when(active != enabled, |row| {
                 row.child(self.text(
-                    self.tr("完全退出并重新打开 WorkrPi 后生效。", "Quit and reopen WorkrPi to apply."),
+                    self.tr("完全退出并重新打开 ParaPi 后生效。", "Quit and reopen ParaPi to apply."),
                     12.,
                     self.palette.muted,
                 ).pb_3())
@@ -595,7 +595,7 @@ impl Shell {
         div().flex().flex_col().gap_4()
             .child(self.access_box()
                 .child(self.access_row("qr-image",self.tr("扫码连接","Scan to Connect"),
-                    self.tr("使用手机 WorkrPi 扫码，核对电脑信息后确认连接。","Scan in WorkrPi, verify the computer and confirm the connection."),
+                    self.tr("使用手机 ParaPi 扫码，核对电脑信息后确认连接。","Scan in ParaPi, verify the computer and confirm the connection."),
                     self.authorization_button(false,cx)).border_b_1().border_color(self.palette.line))
                 .child(self.access_row("keyboard",self.tr("密码登录","Password Sign-in"),
                     self.tr("使用账号 work 和共享密码。仅登录不会签发异地凭据。","Sign in as work with the shared password. This does not issue remote credentials."),

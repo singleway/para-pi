@@ -230,9 +230,9 @@ async fn fetch_portal<T: DeserializeOwned>(
     network: Option<&NetworkSettings>,
 ) -> Result<T, WorkspaceError> {
     let setting = match kind {
-        "skill" => Some("RPI_WORK_SKILLS_PORTAL_URL"),
-        "extension" => Some("RPI_WORK_EXTENSIONS_PORTAL_URL"),
-        "package" => Some("RPI_WORK_PACKAGES_PORTAL_URL"),
+        "skill" => Some("PARA_PI_SKILLS_PORTAL_URL"),
+        "extension" => Some("PARA_PI_EXTENSIONS_PORTAL_URL"),
+        "package" => Some("PARA_PI_PACKAGES_PORTAL_URL"),
         _ => None,
     };
     let resolve = |key| {
@@ -294,14 +294,14 @@ fn extension_cdn(
     let url = |key| network.map_or_else(|| optional_url(key), |network| network.url(key));
     if PROVIDER_PACKAGES.contains(&request.name.as_str()) && request.repository == PROVIDERS_REPO {
         if let Some(provider) =
-            network.and_then(|settings| settings.url_override("RPI_WORK_PROVIDER_CDN_URL"))
+            network.and_then(|settings| settings.url_override("PARA_PI_PROVIDER_CDN_URL"))
         {
             return Ok(Some(provider.clone()));
         }
         if network.is_none_or(|settings| settings.url_override("RPI_CDN_BASE_URL").is_none())
             && std::env::var_os("RPI_CDN_BASE_URL").is_none()
         {
-            return url("RPI_WORK_PROVIDER_CDN_URL").map_err(|error| invalid(&error));
+            return url("PARA_PI_PROVIDER_CDN_URL").map_err(|error| invalid(&error));
         }
     }
     url("RPI_CDN_BASE_URL").map_err(|error| invalid(&error))
@@ -1201,7 +1201,7 @@ impl LocalWorkspace {
         network: Option<&NetworkSettings>,
         download: Option<&Lease<'_>>,
     ) -> Result<Option<(tempfile::TempDir, PathBuf, Value)>, WorkspaceError> {
-        let key = "RPI_WORK_PACKAGE_RELEASES_URL";
+        let key = "PARA_PI_PACKAGE_RELEASES_URL";
         let publisher = work_downloads::bundled_url(key).map_err(|error| invalid(&error))?;
         let primary = network
             .map_or_else(|| optional_url(key), |network| network.url(key))

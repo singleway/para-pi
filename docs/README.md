@@ -1,4 +1,4 @@
-# WorkrPi documentation
+# ParaPi documentation
 
 **English** · [简体中文](README.zh-CN.md)
 

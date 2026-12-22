@@ -160,7 +160,7 @@ void main() {
   testWidgets('inactive results survive muted alerts without replay', (
     tester,
   ) async {
-    const channel = MethodChannel('rpi_work/task_notifications');
+    const channel = MethodChannel('para_pi/task_notifications');
     final messenger = tester.binding.defaultBinaryMessenger;
     final posts = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -241,7 +241,7 @@ void main() {
   testWidgets(
     'private session details stay in the app and denied notifications still allow opening a prompt',
     (tester) async {
-      const channel = MethodChannel('rpi_work/task_notifications');
+      const channel = MethodChannel('para_pi/task_notifications');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final calls = <MethodCall>[];
@@ -292,7 +292,7 @@ void main() {
   testWidgets(
     'opening settings does not prompt until system permission is tapped',
     (tester) async {
-      const channel = MethodChannel('rpi_work/task_notifications');
+      const channel = MethodChannel('para_pi/task_notifications');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final methods = <String>[];
@@ -322,7 +322,7 @@ void main() {
       await tester.tap(permission);
       await tester.pumpAndSettle();
       expect(methods, ['requestPermission']);
-      expect(find.text('可在系统设置中检查 WorkrPi 的通知权限。'), findsOneWidget);
+      expect(find.text('可在系统设置中检查 ParaPi 的通知权限。'), findsOneWidget);
     },
   );
 

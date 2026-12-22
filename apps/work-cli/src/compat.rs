@@ -9,12 +9,12 @@ pub(crate) async fn run_native_agent(
     command: String,
     arguments: Vec<String>,
 ) -> Result<ExitCode, Box<dyn Error>> {
-    let executable = env::var_os("RPI_WORK_RPI_BIN").unwrap_or_else(|| "rpi".into());
-    let cwd = env::var_os("RPI_WORK_PROJECT").map_or(env::current_dir()?, std::path::PathBuf::from);
+    let executable = env::var_os("PARA_PI_RPI_BIN").unwrap_or_else(|| "rpi".into());
+    let cwd = env::var_os("PARA_PI_PROJECT").map_or(env::current_dir()?, std::path::PathBuf::from);
     let client = match transport {
         "rpc" => AgentClient::spawn_rpc(&executable, &cwd).await?,
         "acp" => AgentClient::spawn_acp(&executable, &["--acp".into()], &cwd).await?,
-        other => return Err(format!("unsupported RPI_WORK_TRANSPORT `{other}`").into()),
+        other => return Err(format!("unsupported PARA_PI_TRANSPORT `{other}`").into()),
     };
     let result: Result<(), Box<dyn Error>> = async { match command.as_str() {
         "agent-info" => {

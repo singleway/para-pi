@@ -75,7 +75,7 @@ def main(test, rpi, mess):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root),
-                   RPI_MESS_STATE_DIR=str(root/'mess'), RPI_WORK_CONFIG_DIR=str(root/'config'),
+                   RPI_MESS_STATE_DIR=str(root/'mess'), PARA_PI_CONFIG_DIR=str(root/'config'),
                    FLOW_FIXTURE_RPI=rpi)
         def command(*args, state=None):
             result = subprocess.run([mess, *args], env=dict(env, RPI_MESS_STATE_DIR=str(state)) if state else env, capture_output=True, timeout=15)

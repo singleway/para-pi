@@ -53,8 +53,8 @@ impl RowAction {
         match self {
             Self::SendNow { via_files: true } => (
                 "arrow-up",
-                "立即发送，图片和二进制附件会存入 WorkrPi 的会话附件目录，并以文件路径发送",
-                "Send now. WorkrPi stores image and binary copies in the conversation’s attachment folder and sends their file paths.",
+                "立即发送，图片和二进制附件会存入 ParaPi 的会话附件目录，并以文件路径发送",
+                "Send now. ParaPi stores image and binary copies in the conversation’s attachment folder and sends their file paths.",
             ),
             Self::SendNow { via_files: false } => (
                 "arrow-up",

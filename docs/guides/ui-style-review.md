@@ -12,4 +12,4 @@ After changing brand sources or exported icons, run the SVG and platform asset c
 node tests/e2e/verify-brand-assets.cjs
 ```
 
-Verify actual windows, launchers and installed apps separately. [Tests](../../tests/README.md) · [Historical Web screenshots and keyboard checks](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/ui-style-review.md)
+Verify actual windows, launchers and installed apps separately. [Tests](../../tests/README.md) · [Historical Web screenshots and keyboard checks](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/ui-style-review.md)

@@ -10,10 +10,10 @@ import zipfile
 
 def package(target, name):
     windows = "-windows-" in target
-    binary = f"rpi-work{'.exe' if windows else ''}"
+    binary = f"para-pi{'.exe' if windows else ''}"
     executable = Path("target", target, "release", binary)
     help_text = subprocess.check_output([str(executable.resolve()), "--help"], text=True)
-    if "rpi-work install" not in help_text:
+    if "para-pi install" not in help_text:
         raise ValueError("The packaged executable is missing its plugin commands")
     dist = Path("target/ci-dist")
     dist.mkdir(parents=True, exist_ok=True)

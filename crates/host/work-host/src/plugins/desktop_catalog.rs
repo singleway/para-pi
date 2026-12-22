@@ -14,7 +14,7 @@ use super::{
     source,
 };
 
-const RELEASES: &str = "RPI_WORK_PLUGIN_RELEASES_API_URL";
+const RELEASES: &str = "PARA_PI_PLUGIN_RELEASES_API_URL";
 const OFFICIAL_REPOSITORY: &str = "https://github.com/pi-rust/rpi-plugins";
 const PAGE_SIZE: usize = 24;
 
@@ -137,14 +137,14 @@ pub async fn desktop_index_with_network(
     client: &Client,
     network: &work_downloads::NetworkSettings,
 ) -> Result<(Url, Catalog), String> {
-    let github = work_downloads::bundled_url("RPI_WORK_PLUGIN_INDEX_URL")?;
+    let github = work_downloads::bundled_url("PARA_PI_PLUGIN_INDEX_URL")?;
     let publisher = network
-        .url("RPI_WORK_PLUGIN_INDEX_URL")?
+        .url("PARA_PI_PLUGIN_INDEX_URL")?
         .unwrap_or_else(|| github.clone());
     if work_downloads::tls::exclusive(Some(network))? {
         // Keep discovery and archive acquisition on one authenticated source.
         let index =
-            if publisher == github && network.url_override("RPI_WORK_PLUGIN_INDEX_URL").is_none() {
+            if publisher == github && network.url_override("PARA_PI_PLUGIN_INDEX_URL").is_none() {
                 super::cdn_index(network)?.unwrap_or(publisher)
             } else {
                 publisher
@@ -154,7 +154,7 @@ pub async fn desktop_index_with_network(
             .map(|catalog| (index, catalog));
     }
     let cdn = cdn_indexes(network)?;
-    if (publisher != github || network.url_override("RPI_WORK_PLUGIN_INDEX_URL").is_some())
+    if (publisher != github || network.url_override("PARA_PI_PLUGIN_INDEX_URL").is_some())
         && let Ok(catalog) = Catalog::fetch(client, &publisher).await
     {
         return Ok((publisher, catalog));

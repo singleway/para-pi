@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(('127.0.0.1', 0)
         'models':[{'id':'fixture','name':'fixture'}]}}}))
     (agent / 'settings.json').write_text(json.dumps({'defaultProvider':'fixture','defaultModel':'fixture'}))
     env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root), USERPROFILE=str(root),
-               RPI_WORK_CONFIG_DIR=str(root / 'config'), RPI_WORK_DATA_DIR=str(root / 'node'),
+               PARA_PI_CONFIG_DIR=str(root / 'config'), PARA_PI_DATA_DIR=str(root / 'node'),
                RPI_CODING_AGENT_DIR=str(agent), WORKER_DESKTOP=str(desktop), PROJECT_FIXTURE_RPI=str(runtime), SESSION_TOOLS_EXPECTED=tools)
     def install(path, manifest):
         args = [cli, 'install', path]

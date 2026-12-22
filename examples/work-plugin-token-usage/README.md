@@ -7,7 +7,7 @@ Import the [archive](token-usage-1.0.1.tar) in plugin settings, approve usage pe
 Install from the CLI if preferred.
 
 ```sh
-rpi-work install examples/work-plugin-token-usage/token-usage-1.0.1.tar \
+para-pi install examples/work-plugin-token-usage/token-usage-1.0.1.tar \
   --grant-panel desktop.usageNodes --grant-panel desktop.queryUsage
 ```
 

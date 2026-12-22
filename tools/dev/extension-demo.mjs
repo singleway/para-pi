@@ -11,7 +11,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const binary = process.env.RPI_WORK_SMOKE_BIN || 'rpi';
+const binary = process.env.PARA_PI_SMOKE_BIN || 'rpi';
 const tool = 'work_demo_counter';
 const packageName = 'rpi-work-extension-demo';
 const verify = process.argv.includes('--verify');
@@ -113,7 +113,7 @@ class Rpc extends EventEmitter {
 }
 
 function manifest() {
-  return { schemaVersion: 1, kind: 'rpi-work-extension-design', id: 'demo.counter-ui', name: 'Real DLL counter UI', version: '0.1.0', ui: { schemaVersion: 1, contributions: [{ id: 'counter', slot: 'session-inspector', title: 'Actual native tool progress', widgets: [
+  return { schemaVersion: 1, kind: 'para-pi-extension-design', id: 'demo.counter-ui', name: 'Real DLL counter UI', version: '0.1.0', ui: { schemaVersion: 1, contributions: [{ id: 'counter', slot: 'session-inspector', title: 'Actual native tool progress', widgets: [
     { type: 'text', text: `Actual DLL count: ${state.count}` },
     { type: 'fields', fields: [{ label: 'Source', value: `rpi RPC / ${tool}` }, { label: 'Tool call', value: activeCall || 'Not started' }] },
     { type: 'progress', label: 'Completed ticks', value: state.completed, max: state.steps },
@@ -125,7 +125,7 @@ function observe(frame) {
   if (frame.type === 'tool_execution_start' && frame.toolName === tool) activeCall = frame.toolCallId;
   if (['tool_execution_update', 'tool_execution_end'].includes(frame.type) && frame.toolName === tool && frame.toolCallId === activeCall) {
     const details = (frame.partialResult || frame.result)?.details;
-    if (details?.demo === 'rpi-work-counter-v1' && Number.isSafeInteger(details.count) && details.count >= state.count && Number.isInteger(details.completed) && details.completed >= 1 && details.completed <= 4 && details.steps === 4) {
+    if (details?.demo === 'para-pi-counter-v1' && Number.isSafeInteger(details.count) && details.count >= state.count && Number.isInteger(details.completed) && details.completed >= 1 && details.completed <= 4 && details.steps === 4) {
       state.count = details.count; state.completed = details.completed;
       state.frames.push({ type: frame.type, toolCallId: activeCall, isError: frame.isError === true, ...details }); broadcast();
     }
@@ -191,7 +191,7 @@ server.on('upgrade', (request, socket) => {
     if (url.pathname !== '/realtime' || url.searchParams.get('token') !== token || !request.headers['sec-websocket-key']) { socket.destroy(); return; }
     const origin = request.headers.origin;
     if (origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) { socket.destroy(); return; }
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: rpi-work.extension.v1\r\nSec-WebSocket-Accept: ${wsAccept(request.headers['sec-websocket-key'])}\r\n\r\n`);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: para-pi.extension.v1\r\nSec-WebSocket-Accept: ${wsAccept(request.headers['sec-websocket-key'])}\r\n\r\n`);
     const client = { socket };
     clients.add(client); wsSend(client, snapshot());
     socket.on('close', () => clients.delete(client));

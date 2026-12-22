@@ -9,8 +9,8 @@ root = Path(__file__).resolve().parents[2]
 cli = Path(sys.argv[1]).resolve(strict=True)
 with tempfile.TemporaryDirectory() as temporary:
     base = Path(temporary).resolve()
-    env = dict(os.environ, RPI_WORK_CONFIG_DIR=str(base / 'config'),
-               RPI_WORK_DATA_DIR=str(base / 'data'), RPI_CODING_AGENT_DIR=str(base / 'agent'))
+    env = dict(os.environ, PARA_PI_CONFIG_DIR=str(base / 'config'),
+               PARA_PI_DATA_DIR=str(base / 'data'), RPI_CODING_AGENT_DIR=str(base / 'agent'))
     archive = base / 'workspace.tar'
     subprocess.run([sys.executable, root / 'examples/work-plugin-workspace/build.py', archive], check=True)
     args = [cli, 'install', archive]

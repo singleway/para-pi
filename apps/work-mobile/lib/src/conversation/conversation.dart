@@ -555,7 +555,7 @@ class _ConversationScreenState extends State<ConversationScreen>
   bool _earlierScheduled = false;
   Object? _pendingExpansion;
   bool _correctingExpansion = false;
-  static const _readingChannel = MethodChannel('rpi_work/reading_mode');
+  static const _readingChannel = MethodChannel('para_pi/reading_mode');
   LocalHistoryEntry? _readingEntry;
   bool get _reading => _readingEntry != null;
   bool _showHistoryRail = false;

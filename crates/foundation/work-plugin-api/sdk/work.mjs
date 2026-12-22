@@ -1,4 +1,4 @@
-// WorkrPi panel protocol 1. The host grants actions from component.json.
+// ParaPi panel protocol 1. The host grants actions from component.json.
 // Opaque sandbox origins can omit randomUUID even when getRandomValues is available.
 export function newRequestId() {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));

@@ -38,9 +38,9 @@ mod tests {
         );
         assert_eq!(
             windows_display(
-                r"C:\Users\bigfish\AppData\Local\rpi-work/runtime\versions\0.36.1\rpi.exe"
+                r"C:\Users\bigfish\AppData\Local\para-pi/runtime\versions\0.36.1\rpi.exe"
             ),
-            r"C:\Users\bigfish\AppData\Local\rpi-work\runtime\versions\0.36.1\rpi.exe"
+            r"C:\Users\bigfish\AppData\Local\para-pi\runtime\versions\0.36.1\rpi.exe"
         );
     }
 

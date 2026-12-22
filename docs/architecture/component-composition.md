@@ -92,7 +92,7 @@ cargo test --locked -p work-node-service --test components
 
 ## 分发状态
 
-桌面归档随 WorkrPi Release 发布，签名更新入口为 `workrpi-update.json` 和 `workrpi-update.json.sig`。
+桌面归档随 ParaPi Release 发布，签名更新入口为 `workrpi-update.json` 和 `workrpi-update.json.sig`。
 rpi HTTP 扩展独立发布并验收 ABI 和平台支持。当前平台产物见
 [构建与平台产物](../guides/ci-builds.md)。
 

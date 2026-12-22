@@ -1,4 +1,4 @@
-WorkrPi 0.1.22
+ParaPi 0.1.22
 
 ## 工作台与协同界面
 
@@ -12,7 +12,7 @@ WorkrPi 0.1.22
 - 桌面端支持从 Finder/Explorer 复制文件后直接粘贴为附件；附件按类型显示图标。
 - 展开思考或工具卡片时锚定阅读位置，侧栏 logo 显示当前版本。
 
-WorkrPi 0.1.21
+ParaPi 0.1.21
 
 ## 工作协同：当前节点优先
 
@@ -22,7 +22,7 @@ WorkrPi 0.1.21
 - 节点设置弹窗显示地址、当前/未在使用状态，并可直接切换到该节点；浏览器托管且没有本机 RPC 时不再伪显示本机节点在线。
 - 发现、连接、远程协助、Web 访问与一次性授权仍各自独立；地址二维码和发现记录只包含地址，不含密码或授权票据。
 
-WorkrPi 0.1.20
+ParaPi 0.1.20
 
 ## 连接发现与离线恢复体验
 
@@ -50,7 +50,7 @@ WorkrPi 0.1.20
 - Windows、macOS、Android 安装图标及应用图标采用用户提供的品牌 logo。
 - Android versionCode 为 1019。多平台包和签名更新清单由标签流水线构建与验证。
 
-WorkrPi 0.1.18
+ParaPi 0.1.18
 
 ## 统一资源中心与工作准备
 
@@ -72,14 +72,14 @@ WorkrPi 0.1.18
 - 修正旧原型删除后遗留的 CI 路径引用，将原型内容校验基准更新为本次确认的 Clarity 原型，并保留跨平台行尾及内容变更检查。
 - 多平台安装包、SHA-256 和签名更新清单由标签 CI 构建与验证。Android versionCode 为 1018。
 
-WorkrPi 0.1.17
+ParaPi 0.1.17
 
 ## 应用更新入口与版本一致性
 
 - 在移动端连接入口提供应用更新入口；更新状态在连接前初始化，并在进入工作区后继续复用同一份状态与已准备的更新包。
 - 保持更新检查、下载、安装和用户确认流程不变，不写入凭据，也不改变节点连接权限边界。
 
-WorkrPi 0.1.16
+ParaPi 0.1.16
 
 ## Work UI 项目文件 Inspector 与 Composer 对齐
 
@@ -88,7 +88,7 @@ WorkrPi 0.1.16
 - Inspector 打开时调整桌面 Header、会话内容和 Composer 的空间分配；保留草稿提示并收紧 Footer 密度，移动端使用近全宽只读布局。
 - 增加文件预览、Markdown/HTML 安全渲染、Diff 行号与只读安全说明的浏览器回归覆盖。
 
-WorkrPi 0.1.15
+ParaPi 0.1.15
 
 ## 设置、会话与模型选择体验
 
@@ -104,26 +104,26 @@ WorkrPi 0.1.15
 - ZIP 仅作传输，解压后的 canonical Package 目录才是原生资源安装来源。[S3 下载](https://origin-assets.bigfisharc.cn/rpi-package/releases/rust-development-v1.0.0/rust-development-1.0.0-windows-x64.zip)；[SHA256](https://origin-assets.bigfisharc.cn/rpi-package/releases/rust-development-v1.0.0/rust-development-1.0.0-windows-x64.zip.sha256)。
 - 独立 CLI/RPC 冒烟不替代 Work 节点/UI 资源工作流集成验收；后者仍受可信宿主固定摘要限制。跨平台 DLL、所有扩展行为及远端服务未作全面验证。
 
-WorkrPi 0.1.14
+ParaPi 0.1.14
 
 ## 设置布局稳定性与宽屏工作区修复
 
 - 修复设置页面在“通用”和其他设置菜单之间切换时导航位置上下跳动的问题；设置导航、页面标题和内容列现在保持稳定布局。
-- 修复桌面快捷方式继承旧 `PATH` 导致误报“未找到 rpi 执行宿主”的问题；保留显式 `RPI_WORK_RPI_BIN`、应用目录旁、当前 `PATH`、WorkrPi 用户安装目录和 Cargo 用户目录的查找顺序，显式无效路径不会静默回退。
+- 修复桌面快捷方式继承旧 `PATH` 导致误报“未找到 rpi 执行宿主”的问题；保留显式 `PARA_PI_RPI_BIN`、应用目录旁、当前 `PATH`、ParaPi 用户安装目录和 Cargo 用户目录的查找顺序，显式无效路径不会静默回退。
 - 在缺少 rpi 宿主时提供用户主动触发的 GitHub Release 下载与安装引导；安装包固定来源，并校验文件大小、SHA-256 和安全解压路径，安装到用户可写目录后提示重启应用。
 - 修复宽屏右侧任务上下文抽屉因异步读取本地偏好覆盖用户点击而无法打开的问题，并恢复稳定的无障碍按钮名称。
 - 修复宽屏输入框与运行时 footer 宽度不一致的问题。
 
-WorkrPi 0.1.13
+ParaPi 0.1.13
 
 ## rpi 宿主检测与宽屏工作区修复
 
-- 修复桌面快捷方式继承旧 `PATH` 导致误报“未找到 rpi 执行宿主”的问题；保留显式 `RPI_WORK_RPI_BIN`、应用目录旁、当前 `PATH`、WorkrPi 用户安装目录和 Cargo 用户目录的查找顺序，显式无效路径不会静默回退。
+- 修复桌面快捷方式继承旧 `PATH` 导致误报“未找到 rpi 执行宿主”的问题；保留显式 `PARA_PI_RPI_BIN`、应用目录旁、当前 `PATH`、ParaPi 用户安装目录和 Cargo 用户目录的查找顺序，显式无效路径不会静默回退。
 - 在缺少 rpi 宿主时提供用户主动触发的 GitHub Release 下载与安装引导；安装包固定来源，并校验文件大小、SHA-256 和安全解压路径，安装到用户可写目录后提示重启应用。
 - 修复宽屏右侧任务上下文抽屉因异步读取本地偏好覆盖用户点击而无法打开的问题，并恢复稳定的无障碍按钮名称。
 - 修复宽屏输入框与运行时 footer 宽度不一致的问题。
 
-WorkrPi 0.1.12
+ParaPi 0.1.12
 
 ## Composer、设置与连接稳定性
 
@@ -132,7 +132,7 @@ WorkrPi 0.1.12
 - 修复 Web 端发送消息时合法的 Reserved 响应因 owner epoch 校验错误导致 WebSocket 断开的问题。
 - 调整 Composer 在桌面端和移动端的宽度、间距、输入区域和操作按钮尺寸，并保留长路径与分支的省略显示。
 
-WorkrPi 0.1.11
+ParaPi 0.1.11
 
 ## 工作协同与设置体验
 
@@ -166,4 +166,4 @@ WorkrPi 0.1.11
 
 Android ARM64 APK 沿用固定签名，versionCode 1011，可从此前固定签名版本覆盖升级。执行宿主仍由电脑节点提供；节点密码、模型密钥和本机配置不包含在安装包中。桌面包仍为便携发行，未增加 Windows MSI、Apple 签名/公证或应用商店发行支持。
 
-说明：[主题视觉规格](https://github.com/pi-rust/rpi-work/blob/v0.1.11/docs/guides/theme-design.md) · [扩展架构](https://github.com/pi-rust/rpi-work/blob/v0.1.11/docs/architecture/extensions.md) · [真实扩展 Demo](https://github.com/pi-rust/rpi-work/blob/v0.1.11/docs/guides/extension-demo.md)
+说明：[主题视觉规格](https://github.com/singleway/para-pi/blob/v0.1.11/docs/guides/theme-design.md) · [扩展架构](https://github.com/singleway/para-pi/blob/v0.1.11/docs/architecture/extensions.md) · [真实扩展 Demo](https://github.com/singleway/para-pi/blob/v0.1.11/docs/guides/extension-demo.md)

@@ -1,4 +1,4 @@
-# WorkrPi 配对桥
+# ParaPi 配对桥
 
 [English](README.md) · **简体中文**
 
@@ -8,7 +8,7 @@
 
 官方入口在 Caddy 升级 WebSocket 前验证接入凭据。配对桥的所有连接都要发送授权头。EasyTier 仅接受 URL，因此使用单独派生的路径令牌，代理在转发前移除该路径。保持配对桥仅监听回环、EasyTier 上游仅对可信代理开放，关闭请求跟踪并保护代理配置、日志和控制目录。直接对外开放后端会绕过此检查。官方 EasyTier 节点设置 `disable_relay_data = true`，只协助打洞。打洞失败时由独立配对桥转发加密连接。
 
-1. 随机生成 32 字节，编码为 64 个小写十六进制字符。将无换行的值写入 GitHub Actions Secret `RPI_WORK_RELAY_PASSWORD`，对应字符串的 SHA-256 小写十六进制摘要写入 Actions Variable `RPI_WORK_RELAY_SHA256`。保留独立受限备份。不要复用节点密码、设备私钥或发布签名密钥。
+1. 随机生成 32 字节，编码为 64 个小写十六进制字符。将无换行的值写入 GitHub Actions Secret `PARA_PI_RELAY_PASSWORD`，对应字符串的 SHA-256 小写十六进制摘要写入 Actions Variable `PARA_PI_RELAY_SHA256`。保留独立受限备份。不要复用节点密码、设备私钥或发布签名密钥。
 2. 部署时以同名环境变量提供这两个值。在仓库根目录运行 `python3 scripts/ci/relay-access.py --caddy-dir "$PRIVATE_DIR" --upstream "$EASYTIER_UPSTREAM"`，上游格式为主机名或 IPv4 加端口。把两个私有片段放进官方域名的 Caddy 路由，移除旧的无鉴权入口，验证配置后重载。验证空密码和错误密码均失败，正确凭据能建立两种连接。
 3. 标签与手动打包会校验摘要，再检查桌面、CLI 和 APK 的产物。Rust 编译时读取环境变量。Flutter 通过临时的 `--dart-define-from-file` 读取。普通 PR 构建不使用正式密钥。更换密钥后旧客户端无法通过官方入口连接，需同步更新电脑和手机。自建域名不会收到官方凭据。
 
@@ -18,8 +18,8 @@
 
 从根目录运行 `cargo build --release -p work-pair-bridge`，以非特权服务运行 `target/release/work-pair-bridge`。明文 HTTP Upgrade 监听仅向反向代理开放。
 
-- `RPI_WORK_BRIDGE_BIND` 默认为 `127.0.0.1:13034`，使用明确的套接字地址。
-- `RPI_WORK_BRIDGE_PATH` 默认为 `/workrpi/v1/bridge`，必须精确匹配并包含起始斜杠。
+- `PARA_PI_BRIDGE_BIND` 默认为 `127.0.0.1:13034`，使用明确的套接字地址。
+- `PARA_PI_BRIDGE_PATH` 默认为 `/workrpi/v1/bridge`，必须精确匹配并包含起始斜杠。
 
 使用 WebPKI 信任的证书，将同一入口所有连接路由到同一进程。票据和登记仅保存在内存中。重启后节点自动登记，客户端需重新建立数据流。在 Nginx 的 http 块中配置如下示例。
 

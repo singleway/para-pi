@@ -611,7 +611,7 @@ impl Render for Tooltip {
 
 impl Shell {
     pub(super) fn navigation_node_key(&self) -> String {
-        if self.snapshot.node.is_empty() || self.snapshot.node == "rpi-work://local" {
+        if self.snapshot.node.is_empty() || self.snapshot.node == "para-pi://local" {
             return "local".into();
         }
         if self.node.is_none() {
@@ -642,7 +642,7 @@ impl Shell {
             .get(&target.navigation_node_key())
         {
             name.clone()
-        } else if target.snapshot.node.is_empty() || target.snapshot.node == "rpi-work://local" {
+        } else if target.snapshot.node.is_empty() || target.snapshot.node == "para-pi://local" {
             self.tr("此电脑", "This Computer").into()
         } else if target.node.is_none() {
             target.snapshot.mode.clone()
@@ -2835,7 +2835,7 @@ mod tests {
                 let mut shell = Shell::new(snapshot, None, window.appearance(), cx);
                 shell.preferences.navigation = Preferences::load(&Value::Null);
                 shell.navigation.open_projects =
-                    BTreeSet::from(["rpi-work".into(), "pi-rust".into()]);
+                    BTreeSet::from(["para-pi".into(), "pi-rust".into()]);
                 shell
             });
             crate::prepare_node_view(&view, window, cx, false);

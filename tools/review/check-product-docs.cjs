@@ -128,7 +128,7 @@ function checkProductDocs(read = file => fs.readFileSync(path.join(root, file), 
   controls(rust('collaboration_pages'), [...desktopGuides, connections, mobile], '查看条件', '管理绑定', '登录与安全', '共享密码');
   controls(rust('collaboration_pages'), access, '连接另一台电脑', '局域网发现', '通过浏览器访问', 'Web 信任域名');
   controls(rust('collaboration_pages'), [...access, mobile], '外网发现', '绑定设备', '设置密码', '更改密码', '两步验证（2FA）');
-  controls(rust('collaboration'), [...access, mobile], '允许 WorkrPi 连接', '允许跨网配对和自动重连');
+  controls(rust('collaboration'), [...access, mobile], '允许 ParaPi 连接', '允许跨网配对和自动重连');
   controls(rust('node_share'), [connections], '重新生成二维码');
   controls(dart('connect'), [connections, mobile, help], '最近连接', '连接诊断');
   controls(dart('connect'), [connections, mobile, ...desktopGuides], '确认绑定并登录', '授权并打开');

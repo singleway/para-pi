@@ -297,7 +297,7 @@ impl Process {
         remote_access: &remote_access::Settings,
     ) -> Result<(Self, NodeReady, String), StartError> {
         let capability = work_http_runtime::random_secret()?;
-        let desktop = std::env::current_exe().map_err(|_| "无法定位 RpiWork 程序")?;
+        let desktop = std::env::current_exe().map_err(|_| "无法定位 ParaPi 程序")?;
         let desktop_agent = Self::temporary_agent_directory()?;
         let (endpoint, extension_path) = prepare_desktop_agent(desktop_agent.path(), extension)?;
         let mut command = if let Some(library) = library {
@@ -324,7 +324,7 @@ impl Process {
                     "0"
                 },
             )
-            .env("RPI_WORK_RPI_BIN", runtime)
+            .env("PARA_PI_RPI_BIN", runtime)
             .env(LOCAL_CONTROL_ENDPOINT_ENV, &endpoint)
             .env(crate::DESKTOP_AGENT_LIBRARY_ENV, extension_path)
             // Desktop checks the managed runtime version independently of rpi startup.
@@ -357,7 +357,7 @@ impl Process {
             .name("work-node-diagnostics".into())
             .spawn(move || {
                 if let Ok(message) = read_frame(&mut stderr, |line| {
-                    line.strip_prefix("[rpi-work-node] ").map(str::to_owned)
+                    line.strip_prefix("[para-pi-node] ").map(str::to_owned)
                 }) {
                     let _ = diagnostic.try_send(message);
                 }
@@ -393,7 +393,7 @@ impl Process {
         let _ = process.stop();
         Err(diagnostics
             .recv_timeout(Duration::from_millis(100))
-            .unwrap_or_else(|_| "本机 Work 服务未能就绪。".into())
+            .unwrap_or_else(|_| "本机 ParaPi 服务未能就绪。".into())
             .into())
     }
 
@@ -490,7 +490,7 @@ fn validate_control_binding(ready: &NodeReady, collaboration: bool) -> Result<()
                 })
             })
     {
-        return Err("所选节点扩展缺少 Work 工作区能力".into());
+        return Err("所选节点扩展缺少 ParaPi 工作区能力".into());
     }
     let bindings = ready.bindings.iter().filter(|binding| {
         binding.protocol.as_str() == WORK_NODE_PROTOCOL
@@ -505,7 +505,7 @@ fn validate_control_binding(ready: &NodeReady, collaboration: bool) -> Result<()
         if !bindings.clone().any(|binding| {
             binding.transport.kind == kind && binding.transport.path.as_deref() == Some(path)
         }) {
-            return Err("本机节点缺少 Work 私有 IPC 入口".into());
+            return Err("本机节点缺少 ParaPi 私有 IPC 入口".into());
         }
     }
     Ok(())

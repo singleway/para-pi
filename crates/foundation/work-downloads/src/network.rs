@@ -8,7 +8,7 @@ pub mod tls;
 
 pub const OFFICIAL_ASSET_CDN: &str = "https://assets.bigfisharc.cn";
 
-/// The release namespace differs between WorkrPi and the native resource mirrors.
+/// The release namespace differs between ParaPi and the native resource mirrors.
 pub fn official_cdn_asset(url: &Url) -> Option<Url> {
     cdn_asset(url, Url::parse(OFFICIAL_ASSET_CDN).ok()?)
 }
@@ -36,7 +36,9 @@ fn cdn_asset(url: &Url, base: Url) -> Option<Url> {
     }
     let path: &[&str] = match (*owner, *repo) {
         ("bigfish1913", "pi-rust") => &["rpi", "releases", tag, asset],
-        ("pi-rust", "rpi-work" | "rpi-plugins") => &[repo, "releases", "download", tag, asset],
+        ("singleway", "para-pi") | ("pi-rust", "rpi-plugins") => {
+            &[repo, "releases", "download", tag, asset]
+        }
         ("pi-rust", "rpi-extension" | "rpi-package" | "rpi-skills") => {
             &[repo, "releases", tag, asset]
         }
@@ -52,7 +54,7 @@ pub const GITHUB_PREFIX_PRESETS: &[(&str, &str)] = &[
 ];
 /// Passed by the desktop supervisor so the node reads the same saved preferences
 /// for each acquisition, even while the node is already running.
-pub const DESKTOP_SETTINGS_ENV: &str = "RPI_WORK_DESKTOP_SETTINGS_FILE";
+pub const DESKTOP_SETTINGS_ENV: &str = "PARA_PI_DESKTOP_SETTINGS_FILE";
 
 impl Default for NetworkSettings {
     fn default() -> Self {
@@ -198,10 +200,7 @@ impl NetworkSettings {
             cdn: if cdn.is_empty() {
                 None
             } else {
-                Some(
-                    parse_url("RPI_WORK_UPDATE_RELEASES_URL", cdn)
-                        .map_err(|_| NetworkField::Cdn)?,
-                )
+                Some(parse_url("PARA_PI_UPDATE_RELEASES_URL", cdn).map_err(|_| NetworkField::Cdn)?)
             },
         })
     }
@@ -433,21 +432,21 @@ mod tests {
     fn download_sources_preserve_explicit_addresses_and_restore_defaults() {
         let configured = json!({"urls": {
             "RPI_CDN_BASE_URL": "https://domestic.test/public",
-            "RPI_WORK_UPDATE_METADATA_URL": "https://custom.test/latest.json",
+            "PARA_PI_UPDATE_METADATA_URL": "https://custom.test/latest.json",
         }});
         let mut network = NetworkSettings::from_json(Some(&configured)).unwrap();
-        let metadata = "RPI_WORK_UPDATE_METADATA_URL";
+        let metadata = "PARA_PI_UPDATE_METADATA_URL";
         assert_eq!(
             network.url(metadata).unwrap().unwrap().as_str(),
             "https://custom.test/latest.json"
         );
         let asset =
-            Url::parse("https://github.com/pi-rust/rpi-work/releases/download/v1/WorkrPi.zip")
+            Url::parse("https://github.com/singleway/para-pi/releases/download/v1/ParaPi.zip")
                 .unwrap();
         let mirrors = network.release_mirrors(&asset).collect::<Vec<_>>();
         assert_eq!(
             mirrors[0].as_str(),
-            "https://domestic.test/public/rpi-work/releases/download/v1/WorkrPi.zip"
+            "https://domestic.test/public/para-pi/releases/download/v1/ParaPi.zip"
         );
         assert!(
             network
@@ -507,8 +506,8 @@ mod tests {
         for path in [
             "other/rpi-package/releases/download/demo-v1.0.0/release.json",
             "pi-rust/rpi-plugins/releases/latest/download/demo.tar",
-            "pi-rust/rpi-work/releases/download/v1/a.tar?private=1",
-            "pi-rust/rpi-work/releases/download/v1/%2Fetc",
+            "singleway/para-pi/releases/download/v1/a.tar?private=1",
+            "singleway/para-pi/releases/download/v1/%2Fetc",
         ] {
             assert!(official_cdn_asset(&source(path)).is_none(), "{path}");
         }

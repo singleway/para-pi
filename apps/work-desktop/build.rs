@@ -20,17 +20,17 @@ fn main() {
         let resource = out.join("windows.rc");
         std::fs::copy("src/windows.rc", &resource).expect("stage Windows resource script");
         std::fs::copy("../../assets/branding/rpi.ico", out.join("rpi.ico"))
-            .expect("stage WorkrPi icon");
+            .expect("stage ParaPi icon");
         std::fs::write(
             out.join("work-version.h"),
             format!(
                 "#define WORK_VERSION_NUMERIC {numeric}\n#define WORK_VERSION_STRING \"{version}\"\n"
             ),
         )
-        .expect("stage WorkrPi version");
+        .expect("stage ParaPi version");
         embed_resource::compile_for(resource, ["work-desktop"], embed_resource::NONE)
             .manifest_required()
-            .expect("embed WorkrPi Windows icon and version information");
+            .expect("embed ParaPi Windows icon and version information");
     }
     if target.as_deref() == Ok("macos") {
         let mut compiler = cc::Build::new();
@@ -123,7 +123,7 @@ fn embed_agent_extension(out: &std::path::Path, os: &str) {
     std::fs::copy(build.join(target).join("release").join(library), &embedded)
         .expect("stage the desktop agent extension for embedding");
     println!(
-        "cargo:rustc-env=RPI_WORK_DESKTOP_AGENT={}",
+        "cargo:rustc-env=PARA_PI_DESKTOP_AGENT={}",
         embedded.display()
     );
 }

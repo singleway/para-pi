@@ -104,7 +104,7 @@ fn main() {
             assert!(
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .arg("--test-worker-host")
-                    .env("RPI_WORK_CONFIG_DIR", tmp.path())
+                    .env("PARA_PI_CONFIG_DIR", tmp.path())
                     .status()
                     .unwrap()
                     .success()

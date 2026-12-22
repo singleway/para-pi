@@ -21,9 +21,9 @@ impl Integration {
 
     fn guide(self) -> &'static str {
         match self {
-            Self::Goal => "RPI_WORK_GOAL_GUIDE_URL",
-            Self::Mcp => "RPI_WORK_MCP_GUIDE_URL",
-            Self::Chat => "RPI_WORK_CHAT_GUIDE_URL",
+            Self::Goal => "PARA_PI_GOAL_GUIDE_URL",
+            Self::Mcp => "PARA_PI_MCP_GUIDE_URL",
+            Self::Chat => "PARA_PI_CHAT_GUIDE_URL",
         }
     }
 

@@ -1,4 +1,4 @@
-package com.pirust.rpiwork
+package org.wscif.ai.agent.parapi
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -74,14 +74,14 @@ class FollowUpService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 getSystemService(NotificationManager::class.java).createNotificationChannel(
-                    NotificationChannel(CHANNEL, "WorkrPi · 后续消息", NotificationManager.IMPORTANCE_LOW),
+                    NotificationChannel(CHANNEL, "ParaPi · 后续消息", NotificationManager.IMPORTANCE_LOW),
                 )
             }
             val open = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val notification = NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_task_notification)
-                .setContentTitle("WorkrPi")
+                .setContentTitle("ParaPi")
                 .setContentText(if (getSharedPreferences("work_language", MODE_PRIVATE).getString("locale", null) == "en")
                     "Waiting to deliver follow-up messages" else "正在等待发送后续消息")
                 .setOngoing(true)
@@ -93,7 +93,7 @@ class FollowUpService : Service() {
                 stopSelf(startId)
             } else if (wakeLock == null) {
                 wakeLock = getSystemService(PowerManager::class.java)
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WorkrPi:FollowUp")
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ParaPi:FollowUp")
                 wakeLock?.acquire(MAX_WAIT_MS)
                 timer.postDelayed(expire, MAX_WAIT_MS)
             }

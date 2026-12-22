@@ -567,8 +567,8 @@ impl Shell {
             && !self.local_collaboration_enabled()
         {
             return Err(self.tr(
-                "需要启用本机协同并重启 WorkrPi。",
-                "Enable Local Collaboration and restart WorkrPi first.",
+                "需要启用本机协同并重启 ParaPi。",
+                "Enable Local Collaboration and restart ParaPi first.",
             ));
         }
         let sharing = sharing?;
@@ -592,8 +592,8 @@ impl Shell {
             Err(&sharing.web.status)
         } else {
             Err(self.tr(
-                "Work 网页入口未就绪。",
-                "The Work web endpoint is unavailable.",
+                "ParaPi 网页入口未就绪。",
+                "The ParaPi web endpoint is unavailable.",
             ))
         }
     }
@@ -607,8 +607,8 @@ impl Shell {
         }
         if !self.sharing_access()? {
             return Err(self.tr(
-                "请先开启「允许 WorkrPi 连接」。",
-                "Turn on Allow WorkrPi Connections first.",
+                "请先开启「允许 ParaPi 连接」。",
+                "Turn on Allow ParaPi Connections first.",
             ));
         }
         self.local_access()?.discovery_enabled.ok_or_else(|| {
@@ -708,8 +708,8 @@ impl Shell {
             )
         } else {
             self.tr(
-                "启用本机协同并重启 WorkrPi 后，可设置哪些设备能连接本机。",
-                "Enable local collaboration and restart WorkrPi to manage incoming connections.",
+                "启用本机协同并重启 ParaPi 后，可设置哪些设备能连接本机。",
+                "Enable local collaboration and restart ParaPi to manage incoming connections.",
             )
         };
         div()
@@ -725,7 +725,7 @@ impl Shell {
             })
             .when(!pending, |body| {
                 let label = if ready {
-                    self.tr("重启 WorkrPi", "Restart WorkrPi")
+                    self.tr("重启 ParaPi", "Restart ParaPi")
                 } else {
                     self.tr("启用本机协同", "Enable Local Collaboration")
                 };
@@ -797,7 +797,7 @@ impl Shell {
                                     .truncate(),
                             )
                             .child(self.text(
-                                self.tr("允许 WorkrPi 连接", "Allow WorkrPi Connections"),
+                                self.tr("允许 ParaPi 连接", "Allow ParaPi Connections"),
                                 12.,
                                 palette.muted,
                             )),
@@ -818,7 +818,7 @@ impl Shell {
                     div().flex().child(
                         self.collaboration_button(
                             "restart-after-stop",
-                            self.tr("重启 WorkrPi", "Restart WorkrPi"),
+                            self.tr("重启 ParaPi", "Restart ParaPi"),
                         )
                         .on_click(cx.listener(|_, _, _, cx| super::exit_guard::restart(cx))),
                     ),
@@ -893,12 +893,12 @@ impl Shell {
             .when(restart_required && saved, |group| {
                 group
                     .child(self.text(
-                        self.tr("重启 WorkrPi 后生效。", "Restart WorkrPi to apply the change."),
+                        self.tr("重启 ParaPi 后生效。", "Restart ParaPi to apply the change."),
                         12.0,
                         palette.muted,
                     ))
                     .child(div().flex().child(
-                        self.collaboration_button("restart-remote-access", self.tr("重启 WorkrPi", "Restart WorkrPi"))
+                        self.collaboration_button("restart-remote-access", self.tr("重启 ParaPi", "Restart ParaPi"))
                             .tab_stop(true)
                             .on_click(cx.listener(|shell, _, _, cx| {
                                 if !shell.device_preferences_save_failed() {
@@ -913,7 +913,7 @@ impl Shell {
                 } else if self.sharing_status_pending() {
                     None
                 } else if self.sharing_access() == Ok(false) {
-                    Some(self.tr("请先开启「允许 WorkrPi 连接」。", "Turn on Allow WorkrPi Connections first."))
+                    Some(self.tr("请先开启「允许 ParaPi 连接」。", "Turn on Allow ParaPi Connections first."))
                 } else if !self.relay_available() {
                     Some(self.tr(
                         "漫游连接暂未就绪，手机仍可在同一网络下扫码连接。",
@@ -2259,7 +2259,7 @@ impl Shell {
             .gap_3()
             .when(modal==Some(Modal::SharingPassword),|body|body.child(self.text(
                 self.tr(
-                    "共享密码用于 WorkrPi、手机 App 和浏览器登录。保存后，已有登录会话和未使用的授权码会失效。",
+                    "共享密码用于 ParaPi、手机 App 和浏览器登录。保存后，已有登录会话和未使用的授权码会失效。",
                     "Desktop, mobile and browser sign-ins use this password. Saving it invalidates existing sessions and unused codes.",
                 ),
                 13.0,
@@ -2369,7 +2369,7 @@ impl Shell {
                 )
             }
             Modal::Pause => (
-                self.tr("暂停 WorkrPi 连接？", "Pause WorkrPi Connections?"),
+                self.tr("暂停 ParaPi 连接？", "Pause ParaPi Connections?"),
                 self.tr(
                     "其他客户端需要重新登录。本机任务和 Web 访问不受影响。",
                     "Clients must sign in again. Local tasks and Web access are unaffected.",
@@ -2379,7 +2379,7 @@ impl Shell {
             ),
             Modal::StopLocal => (
                 self.tr("关闭本机协同？", "Turn Off Local Collaboration?"),
-                self.tr("立即停止 WorkrPi 连接并关闭协同自启动。本机任务继续运行，Web 设置保持不变。已绑定设备的异地访问将全部撤销，重新启用后需要重新扫码。",
+                self.tr("立即停止 ParaPi 连接并关闭协同自启动。本机任务继续运行，Web 设置保持不变。已绑定设备的异地访问将全部撤销，重新启用后需要重新扫码。",
                     "Stop incoming connections and disable startup. All remote bindings will be revoked. Pair again after re-enabling. Local tasks continue and Web settings are unchanged.").to_owned(),
                 self.tr("确认关闭", "Turn Off"),
             ),
@@ -2646,7 +2646,7 @@ impl Shell {
             .border_1()
             .border_color(palette.line);
         let description = div().flex().flex_col().gap_2().child(
-            self.collaboration_heading(self.tr("下载 WorkrPi App", "Download the WorkrPi App")),
+            self.collaboration_heading(self.tr("下载 ParaPi App", "Download the ParaPi App")),
         );
         let Ok(url) = work_update::desktop_app_download_url(self.download_network()) else {
             return card.child(description.child(self.text(
@@ -2940,7 +2940,7 @@ impl Shell {
                 "This version lacks nearby discovery or outgoing connections.",
             )
         } else {
-            self.tr("连接其他节点和允许其他 WorkrPi 设备访问本机，都需要在这台电脑上安装扩展。", "Install the extension on this computer to connect to other nodes or allow other WorkrPi devices to connect here.")
+            self.tr("连接其他节点和允许其他 ParaPi 设备访问本机，都需要在这台电脑上安装扩展。", "Install the extension on this computer to connect to other nodes or allow other ParaPi devices to connect here.")
         };
 
         let header = div()
@@ -3004,7 +3004,7 @@ impl Shell {
             .child(capability("nearby-radar", self.tr("连接其他节点", "Connect to Another Node"),
                 self.tr("查找附近节点，也可通过地址或二维码连接。", "Find nearby nodes or connect using an address or QR image.")))
             .when(!installed, |card| card.child(capability("laptop", self.tr("其他设备访问本机", "Access from Other Devices"),
-                self.tr("安装后可启用本机协同。重启 WorkrPi，再打开「允许 WorkrPi 连接」。", "After installation, enable local collaboration, restart WorkrPi, then turn on Allow WorkrPi Connections."))))
+                self.tr("安装后可启用本机协同。重启 ParaPi，再打开「允许 ParaPi 连接」。", "After installation, enable local collaboration, restart ParaPi, then turn on Allow ParaPi Connections."))))
     }
 
     pub(super) fn outgoing_connections(&self, narrow: bool, cx: &Context<Self>) -> Div {
@@ -3367,8 +3367,8 @@ impl Shell {
         match self.sharing_access() {
             Err(reason) => Some(reason),
             Ok(false) => Some(self.tr(
-                "请先开启「允许 WorkrPi 连接」。",
-                "Turn on Allow WorkrPi Connections first.",
+                "请先开启「允许 ParaPi 连接」。",
+                "Turn on Allow ParaPi Connections first.",
             )),
             Ok(true) if self.collaboration.local_pending.is_some() => {
                 Some(self.tr("正在更新本机访问状态…", "Updating local access…"))
@@ -3529,13 +3529,13 @@ mod tests {
         let key = "A".repeat(32);
         for params in ["", "&algorithm=SHA1&digits=6&period=30"] {
             let uri = format!(
-                "otpauth://totp/WorkrPi:Device%20login?secret={key}&issuer=WorkrPi{params}"
+                "otpauth://totp/ParaPi:Device%20login?secret={key}&issuer=ParaPi{params}"
             );
             let setup = AuthenticatorSetup::new(uri.clone()).unwrap();
             assert_eq!(setup.value(AuthenticatorField::Key), key);
             assert_eq!(setup.value(AuthenticatorField::Uri), uri);
         }
-        assert!(AuthenticatorSetup::new("otpauth://totp/WorkrPi?issuer=WorkrPi".into()).is_err());
+        assert!(AuthenticatorSetup::new("otpauth://totp/ParaPi?issuer=ParaPi".into()).is_err());
     }
 
     #[test]

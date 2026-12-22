@@ -8,7 +8,7 @@ void main() {
   testWidgets('only active, hit-tested drops reach the draft parser', (
     tester,
   ) async {
-    const channel = MethodChannel('rpi_work/external_drop');
+    const channel = MethodChannel('para_pi/external_drop');
     final messenger = tester.binding.defaultBinaryMessenger;
     int? target;
     messenger.setMockMethodCallHandler(channel, (call) async {

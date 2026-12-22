@@ -72,7 +72,7 @@ HTML 原型使用单个可携带文件，便于验证下载和导入，不解析
 ```json
 {
   "schemaVersion": 1,
-  "kind": "rpi-work-design-package",
+  "kind": "para-pi-design-package",
   "id": "team.mobile-review",
   "name": "Mobile Review",
   "version": "0.3.0",

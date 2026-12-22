@@ -8,7 +8,7 @@ use std::{
 };
 use work_node_service::DeviceStatus;
 
-const PROTOCOL: &str = "workrpi-easytier-credentials-v1";
+const PROTOCOL: &str = "parapi-easytier-credentials-v1";
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -220,7 +220,7 @@ impl Tunnel {
         let routes = read_routes(
             &directory,
             std::env::var("RPI_NODE_EASYTIER_PEERS").ok().as_deref(),
-            std::env::var("RPI_WORK_ROAMING_MODES").ok().as_deref(),
+            std::env::var("PARA_PI_ROAMING_MODES").ok().as_deref(),
         )?;
         let storage = active_storage(data)?;
         let mut builder = std::fs::DirBuilder::new();
@@ -340,7 +340,7 @@ impl Tunnel {
     }
 
     pub(crate) fn start(&self) -> Result<(), String> {
-        let path = self.directory.join("workrpi-secure.json");
+        let path = self.directory.join("parapi-secure.json");
         if path.is_file() {
             return Ok(());
         }
@@ -358,7 +358,7 @@ impl Tunnel {
 
     pub(crate) fn request(&self, request: &Value) -> Result<Value, String> {
         const FAILED: &str = "EasyTier 设备凭据操作未完成";
-        if !self.directory.join("workrpi-secure.json").is_file() {
+        if !self.directory.join("parapi-secure.json").is_file() {
             return Err("请先开启工作协同".into());
         }
         let directory = tempfile::Builder::new()
@@ -394,7 +394,7 @@ impl Tunnel {
     }
 
     pub(crate) fn stop(&self) {
-        let _ = std::fs::remove_file(self.directory.join("workrpi-secure.json"));
+        let _ = std::fs::remove_file(self.directory.join("parapi-secure.json"));
     }
 }
 

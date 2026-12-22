@@ -9,7 +9,7 @@
 
 ## Legacy curated catalog
 
-[Historical Web instructions](https://github.com/pi-rust/rpi-work/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/curated-packages.md) cover an earlier embedded catalog. Version 1.0.0 shipped `rpi-work-base`, `rpi-work-developer` from `assets/packages/{base,developer}` and standalone `work-basics` from the base skill. Content was fixed Markdown without network refresh, arbitrary sources, dynamic libraries, scripts or automatic upgrades.
+[Historical Web instructions](https://github.com/singleway/para-pi/blob/2246984681e9185f04d7ac342f195f4b878b78c2/docs/guides/curated-packages.md) cover an earlier embedded catalog. Version 1.0.0 shipped `rpi-work-base`, `rpi-work-developer` from `assets/packages/{base,developer}` and standalone `work-basics` from the base skill. Content was fixed Markdown without network refresh, arbitrary sources, dynamic libraries, scripts or automatic upgrades.
 
 `PackageBundle` JSON transports metadata, ordered sources and digest for review. Install from the canonical source directory. Browser download requests do not prove local persistence. Historical Chromium checks exclude WebView2 and Android.
 

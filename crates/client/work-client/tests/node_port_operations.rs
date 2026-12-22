@@ -46,10 +46,10 @@ fn acp_typed_operations_share_owner_and_isolate_sessions() {
             .env("XDG_CONFIG_HOME", &root_path)
             .env("XDG_DATA_HOME", &root_path)
             .env(
-                "RPI_WORK_CODEX_ACP_BIN",
+                "PARA_PI_CODEX_ACP_BIN",
                 env!("CARGO_BIN_EXE_acp-workspace-fixture"),
             )
-            .env("RPI_WORK_CODEX_ACP_ARGS", "[]")
+            .env("PARA_PI_CODEX_ACP_ARGS", "[]")
             .spawn()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(65);

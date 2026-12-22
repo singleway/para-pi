@@ -395,7 +395,7 @@ fn message_byte_and_event_count_budgets() {
 fn discovery_and_hello_advertise_json_only() {
     assert_eq!(VERSION, 1);
     assert_eq!(PATH, "/api/v1/realtime");
-    assert_eq!(SUBPROTOCOL, "rpi-work.realtime.v1");
+    assert_eq!(SUBPROTOCOL, "para-pi.realtime.v1");
     assert_eq!(MAX_MESSAGE_BYTES, 2 * 1024 * 1024);
     let discovery = Discovery::new("node-1".into(), "epoch-1".into());
     assert_eq!(

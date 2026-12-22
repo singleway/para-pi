@@ -393,7 +393,7 @@ fn require_project_file_access(prefix: &[&str], access: ProjectFileAccess) -> Re
     }
 }
 
-// Older WorkrPi clients reject unknown fields inside each model and expect
+// Older ParaPi clients reject unknown fields inside each model and expect
 // the historical boolean even when reasoning is unspecified in models.json.
 fn project_catalog(catalog: &mut ProviderCatalog, extended: bool) {
     if !extended {
@@ -428,7 +428,7 @@ async fn perform(
         let version = query
             .get("workVersion")
             .filter(|version| version.len() <= 64)
-            .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "missing Work version".into()))?
+            .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "missing ParaPi version".into()))?
             .clone();
         let changes = query
             .get("extensionChanges")
@@ -692,7 +692,7 @@ async fn perform(
         }
         ("GET", ["health"]) => {
             let enabled = state.sharing.enabled();
-            let mut health = json!({"ok":true,"service":"rpi-work-desktop","version":env!("CARGO_PKG_VERSION"),"protocol":"rpi","nodeId":state.node_id,"sharingEnabled":enabled});
+            let mut health = json!({"ok":true,"service":"para-pi-desktop","version":env!("CARGO_PKG_VERSION"),"protocol":"rpi","nodeId":state.node_id,"sharingEnabled":enabled});
             if enabled && let Some(name) = state.discovery_name.get() {
                 health["deviceName"] = name.into();
             }
@@ -728,7 +728,7 @@ async fn perform(
                 )
                     .into_response()),
                 Ok(Err(error)) => {
-                    eprintln!("rpi-work: TTS synthesis failed: {error}");
+                    eprintln!("para-pi: TTS synthesis failed: {error}");
                     Err(ApiError(
                         StatusCode::BAD_GATEWAY,
                         "TTS synthesis failed".into(),

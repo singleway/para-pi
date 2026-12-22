@@ -33,7 +33,7 @@ extension WorkNodeRecovery on WorkNode {
 }
 
 class NodeRecovery {
-  static final Stream<dynamic> _paths = const EventChannel('rpi_work/network')
+  static final Stream<dynamic> _paths = const EventChannel('para_pi/network')
       .receiveBroadcastStream();
   final _verificationListeners = <void Function(NodeVerificationStep)>{};
 

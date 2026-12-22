@@ -25,7 +25,7 @@ Future<WorkNode> _connect(_Handler handler) async {
       .convert(utf8.encode('mobile-tls:$_id'))
       .toString()
       .substring(0, 16);
-  final cookie = 'rpi_work_desktop_$hash=${'ab' * 32}';
+  final cookie = 'para_pi_desktop_$hash=${'ab' * 32}';
   tls.server.listen((request) async {
     final path = request.uri.path;
     final text = await utf8.decoder.bind(request).join();

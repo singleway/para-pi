@@ -25,7 +25,7 @@ class ExternalAttachmentDrop extends StatefulWidget {
 }
 
 class _ExternalAttachmentDropState extends State<ExternalAttachmentDrop> {
-  static const _channel = MethodChannel('rpi_work/external_drop');
+  static const _channel = MethodChannel('para_pi/external_drop');
   static int _generation = 0;
   int? _token;
   bool _loading = false;

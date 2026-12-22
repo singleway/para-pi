@@ -110,7 +110,7 @@ impl CopiedFile {
     fn read(cx: &App, scope: &Scope) -> Option<Self> {
         let item = cx.read_from_clipboard()?;
         let file: Self = serde_json::from_str(item.metadata()?).ok()?;
-        (file.kind == "workrpi-project-file" && &file.scope == scope).then_some(file)
+        (file.kind == "parapi-project-file" && &file.scope == scope).then_some(file)
     }
 
     fn write(&self, cx: &mut App) {
@@ -270,7 +270,7 @@ impl Shell {
             }
         } else {
             let copied = CopiedFile {
-                kind: "workrpi-project-file".into(),
+                kind: "parapi-project-file".into(),
                 scope: scope.clone(),
                 path: path.to_owned(),
                 cut_revision: None,
@@ -392,7 +392,7 @@ impl Shell {
                     Ok(revision) => {
                         match action {
                             ObservedAction::Cut => {
-                                CopiedFile { kind: "workrpi-project-file".into(), scope, path, cut_revision: Some(revision) }.write(cx);
+                                CopiedFile { kind: "parapi-project-file".into(), scope, path, cut_revision: Some(revision) }.write(cx);
                                 shell.files.tree.operations.status = Some((shell.tr("文件已剪切，可粘贴到同一项目的其他目录。", "File cut. Paste it into another folder in this project.").into(), false));
                             }
                             ObservedAction::Delete => shell.open_tree_form(scope, Operation::Delete { path, revision }, window, cx),

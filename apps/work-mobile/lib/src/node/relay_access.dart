@@ -13,7 +13,7 @@ String _relayToken(String key, String scope) =>
 final class RelayAccess {
   const RelayAccess(this._password);
   static const packaged = RelayAccess(
-    String.fromEnvironment('RPI_WORK_RELAY_PASSWORD'),
+    String.fromEnvironment('PARA_PI_RELAY_PASSWORD'),
   );
   final String _password;
 

@@ -47,19 +47,19 @@ fn production_acp_access_dialogs_and_unified_websocket() {
                 ])
                 .env("WORK_ACCESS_HTTP_WORKER", "1")
                 .env(
-                    "RPI_WORK_PI_ACP_BIN",
+                    "PARA_PI_PI_ACP_BIN",
                     fixture.with_file_name("nonexistent-pi-acp-fixture")
                 )
-                .env("RPI_WORK_PI_ACP_ARGS", "[]")
-                .env("RPI_WORK_CLAUDE_ACP_BIN", &fixture)
-                .env("RPI_WORK_CLAUDE_ACP_ARGS", r#"["--require-login"]"#)
-                .env("RPI_WORK_DESKTOP_SETTINGS_FILE", settings)
+                .env("PARA_PI_PI_ACP_ARGS", "[]")
+                .env("PARA_PI_CLAUDE_ACP_BIN", &fixture)
+                .env("PARA_PI_CLAUDE_ACP_ARGS", r#"["--require-login"]"#)
+                .env("PARA_PI_DESKTOP_SETTINGS_FILE", settings)
                 .env(
-                    "RPI_WORK_CODEX_ACP_BIN",
+                    "PARA_PI_CODEX_ACP_BIN",
                     fixture.with_file_name("nonexistent-codex-acp-fixture")
                 )
                 .env(
-                    "RPI_WORK_CODEX_ACP_ARGS",
+                    "PARA_PI_CODEX_ACP_ARGS",
                     r#"["--wait-permission","--load-session"]"#
                 )
                 .status()

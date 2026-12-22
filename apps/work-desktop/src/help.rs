@@ -322,11 +322,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a desktop-enabled RPI_WORK_SMOKE_BIN and an isolated RPI_WORK_CONFIG_DIR"]
+    #[ignore = "requires a desktop-enabled PARA_PI_SMOKE_BIN and an isolated PARA_PI_CONFIG_DIR"]
     fn scratch_sessions_share_one_project_and_can_be_reopened() {
         use work_client::WorkspaceClient;
-        let executable = std::path::PathBuf::from(std::env::var_os("RPI_WORK_SMOKE_BIN").unwrap());
-        let root = tempfile::tempdir_in(std::env::var_os("RPI_WORK_CONFIG_DIR").unwrap()).unwrap();
+        let executable = std::path::PathBuf::from(std::env::var_os("PARA_PI_SMOKE_BIN").unwrap());
+        let root = tempfile::tempdir_in(std::env::var_os("PARA_PI_CONFIG_DIR").unwrap()).unwrap();
         let data = root.path().join("node");
         let path = root.path().join("custom scratch");
         tokio::runtime::Builder::new_current_thread()

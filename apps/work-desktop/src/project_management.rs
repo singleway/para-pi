@@ -11,7 +11,7 @@ use super::{
     Overlay, Shell, collaboration::other_nodes, editor::Buffer, rejected, workbench::Workbench,
 };
 
-const PROJECT_FORM_CONTEXT: &str = "WorkrPiProjectForm";
+const PROJECT_FORM_CONTEXT: &str = "ParaPiProjectForm";
 gpui::actions!(workbench, [NextProjectControl, PreviousProjectControl]);
 
 pub(crate) fn bind_keys(cx: &mut App) {

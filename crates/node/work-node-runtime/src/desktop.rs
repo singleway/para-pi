@@ -38,7 +38,7 @@ impl fmt::Display for RuntimeLookup {
             Self::NoRuntime { searched } => {
                 write!(
                     formatter,
-                    "未找到 rpi 执行宿主。请安装 rpi 或将其放在 RPI Work 可执行文件旁，然后重新启动。"
+                    "未找到 rpi 执行宿主。请安装 rpi 或将其放在 ParaPi 可执行文件旁，然后重新启动。"
                 )?;
                 if !searched.is_empty() {
                     write!(formatter, "已检查：{}。", format_paths(searched))?;
@@ -47,7 +47,7 @@ impl fmt::Display for RuntimeLookup {
             }
             Self::InvalidOverride { path } => write!(
                 formatter,
-                "RPI_WORK_RPI_BIN 指向的 rpi 程序不存在或不是文件：{}。请修正或清除该变量。",
+                "PARA_PI_RPI_BIN 指向的 rpi 程序不存在或不是文件：{}。请修正或清除该变量。",
                 path.display()
             ),
         }

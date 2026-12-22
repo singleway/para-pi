@@ -164,7 +164,7 @@ impl AcpClient {
                 "initialize",
                 json!({
                     "protocolVersion": 1,
-                    "clientInfo": {"name": "rpi-work", "version": env!("CARGO_PKG_VERSION")},
+                    "clientInfo": {"name": "para-pi", "version": env!("CARGO_PKG_VERSION")},
                     "clientCapabilities": {}
                 }),
             )

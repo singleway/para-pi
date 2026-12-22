@@ -14,15 +14,15 @@ try {
     $root = Join-Path ([IO.Path]::GetTempPath()) ('work-local-owner-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path (Join-Path $root 'agent') -Force | Out-Null
     $variables = @{
-        RPI_TEST_ISOLATED='1'; RPI_WORK_DATA_DIR=(Join-Path $root 'node');
+        RPI_TEST_ISOLATED='1'; PARA_PI_DATA_DIR=(Join-Path $root 'node');
         RPI_CODING_AGENT_DIR=(Join-Path $root 'agent');
-        RPI_WORK_RPI_BIN=(Resolve-Path -LiteralPath $RpcFixture).Path;
-        RPI_WORK_NODE_EXTENSION=(Join-Path $root 'must-not-load.dll');
-        RPI_WORK_NODE_RPI_BIN=(Join-Path $root 'must-not-run.exe');
-        RPI_WORK_HTTP_BIND='127.0.0.1'; RPI_WORK_HTTP_PORT='0';
-        RPI_WORK_HTTP_PASSWORD='isolated-owner-test'; RPI_HTTP_PASSWORD=$null;
-        RPI_WORK_HTTP_PUBLIC_URL=$null; RPI_WORK_HTTP_ALLOWED_HOSTS=$null;
-        RPI_WORK_HTTP_ASSETS=$null; RPI_WORK_HTTP_WEB_PORT=$null;
+        PARA_PI_RPI_BIN=(Resolve-Path -LiteralPath $RpcFixture).Path;
+        PARA_PI_NODE_EXTENSION=(Join-Path $root 'must-not-load.dll');
+        PARA_PI_NODE_RPI_BIN=(Join-Path $root 'must-not-run.exe');
+        PARA_PI_HTTP_BIND='127.0.0.1'; PARA_PI_HTTP_PORT='0';
+        PARA_PI_HTTP_PASSWORD='isolated-owner-test'; RPI_HTTP_PASSWORD=$null;
+        PARA_PI_HTTP_PUBLIC_URL=$null; PARA_PI_HTTP_ALLOWED_HOSTS=$null;
+        PARA_PI_HTTP_ASSETS=$null; PARA_PI_HTTP_WEB_PORT=$null;
         RPI_NODE_CONTROL_TOKEN=$null; RPI_NODE_CONTROL_STDIN=$null;
     }
     foreach ($name in $variables.Keys) {
