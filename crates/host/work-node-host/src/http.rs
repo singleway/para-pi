@@ -24,8 +24,8 @@ mod mdns;
 use mdns::MdnsState;
 #[path = "sharing_preference.rs"]
 mod preference;
+pub use work_http_component::{CollaborationScope, WebAccess, WebPort, WebPublicUrl};
 use work_http_component::{Configuration, Configure};
-pub use work_http_component::{WebAccess, WebPort, WebPublicUrl};
 
 /// Extension startup overrides; never serialize or log the password.
 #[derive(Default)]
@@ -427,6 +427,56 @@ fn update_discovery(state: &mut OwnedSharing) {
         }
     }
 }
+pub fn collaboration_scope() -> CollaborationScope {
+    SHARING
+        .get()
+        .and_then(|state| state.lock().ok())
+        .and_then(|state| {
+            state
+                .control
+                .as_ref()
+                .map(work_node_service::SharingControl::scope)
+        })
+        .map(|scope| CollaborationScope {
+            projects: scope.projects,
+            sessions: scope.sessions,
+            read_only: scope.read_only,
+        })
+        .unwrap_or_default()
+}
+
+pub fn set_collaboration_scope(scope: CollaborationScope) -> Result<(), String> {
+    let scope = work_node_service::CollaborationScope {
+        projects: scope.projects,
+        sessions: scope.sessions,
+        read_only: scope.read_only,
+    };
+    scope.validate()?;
+    let state = SHARING
+        .get()
+        .ok_or("节点尚未准备好")?
+        .lock()
+        .map_err(|_| "共享状态不可用")?;
+    let path = state.configuration_file.clone();
+    state
+        .control
+        .as_ref()
+        .ok_or("本机协同入口不可用")?
+        .set_scope(scope.clone())?;
+    let saved = configuration::save_scope(
+        &path,
+        CollaborationScope {
+            projects: scope.projects,
+            sessions: scope.sessions,
+            read_only: scope.read_only,
+        },
+    )?;
+    if saved.collaboration_scope.is_none() {
+        return Err("协同范围保存失败。".into());
+    }
+    Ok(())
+}
+
 pub fn set_discovery_enabled(enabled: bool) -> Result<(), String> {
     let mut state = SHARING
         .get()
@@ -942,6 +992,16 @@ fn prepare(
     let totp_secret = saved.as_ref().and_then(|saved| saved.totp_secret);
     let login_code_required = totp_secret.is_some();
     let sharing = SharingControl::new(enabled);
+    if let Some(scope) = saved
+        .as_ref()
+        .and_then(|saved| saved.collaboration_scope.clone())
+    {
+        sharing.set_scope(work_node_service::CollaborationScope {
+            projects: scope.projects,
+            sessions: scope.sessions,
+            read_only: scope.read_only,
+        })?;
+    }
     sharing.set_totp(totp_secret.map(Totp::new));
     let remote = (collaboration && !options.strict_security_mode).then(|| {
         HttpServer::start_collaboration(

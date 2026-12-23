@@ -12,6 +12,7 @@ fn bundle(id: &str) -> Bundle {
     Bundle::new(
         Manifest {
             schema_version: 1,
+            rpidive_providers: vec![],
             runtime: None,
             id: id.into(),
             version: "1.0.0".into(),

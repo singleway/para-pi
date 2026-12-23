@@ -37,6 +37,8 @@ Under **Settings → Collaboration → Browser Access**, save a shared password,
 
 Binaries inherit process variables. Task also loads `.env.local`. Saved collaboration settings can override listener defaults. Match public URLs to actual access. Host, Origin and password checks apply.
 
+Under **Settings → Collaboration**, Remote Access includes a collaboration scope. Leave project and session IDs empty to share everything, or enter comma-separated IDs to share only those allowlists. **Read-only collaboration** still permits approved history, events and metadata, while rejecting prompts, file writes, tool calls and session changes. The node enforces this policy at request admission. Local desktop and local plugins are unaffected.
+
 Configure **Web Trusted Domains** and the shared password in Browser Access. Enter comma-separated browser hostnames with optional ports for an existing HTTPS reverse proxy. Domains affect only Web. Desktop opens the local listener. A shared password is required for external Web access.
 
 ### Remote files

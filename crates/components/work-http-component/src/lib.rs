@@ -6,6 +6,7 @@ pub fn bundle() -> Result<Bundle, String> {
     Bundle::new(
         Manifest {
             schema_version: 1,
+            rpidive_providers: vec![],
             runtime: None,
             id: "rpi-http".into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -65,6 +66,13 @@ pub fn bundle() -> Result<Bundle, String> {
                     "set-enabled".into(),
                     Action {
                         capability: "node.sharing.write".into(),
+                        local_only: true,
+                    },
+                ),
+                (
+                    "set-scope".into(),
+                    Action {
+                        capability: "node.sharing.scope".into(),
                         local_only: true,
                     },
                 ),
@@ -233,6 +241,15 @@ pub struct PairingBridge {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationScope {
+    pub projects: Option<Vec<String>>,
+    pub sessions: Option<Vec<String>>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
 pub trait RemoteAccessOwner: Send + Sync {
     fn snapshot(&self) -> Snapshot;
     fn set_enabled(&self, enabled: bool) -> Result<(), String>;
@@ -250,6 +267,12 @@ pub trait RemoteAccessOwner: Send + Sync {
     }
     fn configure(&self, _request: Configure) -> Result<(), String> {
         Err("Configuration is unavailable".into())
+    }
+    fn collaboration_scope(&self) -> CollaborationScope {
+        CollaborationScope::default()
+    }
+    fn set_scope(&self, _scope: CollaborationScope) -> Result<(), String> {
+        Err("协同范围设置不可用，请升级节点。".into())
     }
     fn begin_two_factor_setup(&self, _replace: bool) -> Result<String, String> {
         Err("节点不支持连接验证码".into())
@@ -403,6 +426,21 @@ pub fn register(
             snapshot.can_configure = local;
             serde_json::to_value(snapshot)
                 .map_err(|_| "Cannot encode listener configuration".into())
+        }),
+    )?;
+    let scope = owner.clone();
+    host.register_capability(
+        "node.sharing.scope",
+        true,
+        std::sync::Arc::new(move |args, _| {
+            if args.as_object().is_some_and(serde_json::Map::is_empty) {
+                return serde_json::to_value(scope.collaboration_scope())
+                    .map_err(|e| e.to_string());
+            }
+            let value: CollaborationScope =
+                serde_json::from_value(args).map_err(|_| "Expected collaboration scope")?;
+            scope.set_scope(value)?;
+            serde_json::to_value(scope.collaboration_scope()).map_err(|e| e.to_string())
         }),
     )?;
     host.register_capability(

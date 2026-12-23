@@ -132,6 +132,19 @@ pub(crate) async fn request(
     action: RealtimeAction,
 ) -> Result<RealtimeReply, RealtimeError> {
     let possibly_mutating = matches!(&action, RealtimeAction::Execute { .. });
+    let blocked = state.sharing.scope().read_only && possibly_mutating
+        || match &action {
+            RealtimeAction::Reserve { session_id, .. }
+            | RealtimeAction::Query { session_id, .. }
+            | RealtimeAction::Subscribe { session_id, .. }
+            | RealtimeAction::Observe { session_id, .. } => {
+                !state.sharing.scope().allows_session(session_id)
+            }
+            RealtimeAction::Execute { .. } | RealtimeAction::Status { .. } => false,
+        };
+    if blocked {
+        return Err(error(RealtimeErrorCode::AccessDenied));
+    }
     let permit = state
         .admission
         .try_admit()

@@ -16,8 +16,8 @@ pub(crate) use work_http_runtime::security;
 pub use work_http_runtime::security::PasswordVerifier;
 pub use work_http_runtime::totp::Totp;
 pub use work_http_runtime::{
-    DeviceRegistry, InvitationBridge, InvitationEndpoint, InvitationRequest, QrAuthorization,
-    SharingControl, public_address, random_secret,
+    CollaborationScope, DeviceRegistry, InvitationBridge, InvitationEndpoint, InvitationRequest,
+    QrAuthorization, SharingControl, public_address, random_secret,
 };
 
 #[derive(Clone)]

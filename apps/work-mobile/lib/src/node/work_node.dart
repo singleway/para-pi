@@ -988,13 +988,35 @@ class WorkNode {
     },
   );
 
-  Future<bool> hasGoalCommand(String id) => _request(
+  Future<bool> hasGoalCommand(String id) => _hasExtensionCommand(id, 'goal');
+
+  Future<bool> hasBtwCommand(String id) => _hasExtensionCommand(id, 'btw');
+
+  Future<bool> _hasExtensionCommand(String id, String name) => _request(
     'GET',
     _session(id, 'slash-commands'),
     decode: (value) => _array(
       _object(value)['commands'],
       _object,
-    ).any((item) => item['kind'] == 'extension' && item['name'] == 'goal'),
+    ).any((item) => item['kind'] == 'extension' && item['name'] == name),
+  );
+
+  Future<String> btw(
+    String id,
+    String args, {
+    required bool Function() isCurrent,
+  }) => _runtimeCommand(
+    id,
+    'execute_command',
+    {'command': 'btw', 'args': args},
+    mutation: args != 'status' && args != 'help',
+    isCurrent: isCurrent,
+    decode: (data) {
+      final text = _string(data['text']);
+      if (text.trim().isEmpty) throw const FormatException();
+      if (text.startsWith('Unable to run /btw:')) throw NodeException(text);
+      return text;
+    },
   );
 
   Future<SessionGoal?> sessionGoal(String id) =>

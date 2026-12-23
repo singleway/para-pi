@@ -2795,6 +2795,31 @@ async fn coalesce_text_deltas(
     }
 }
 
+#[cfg(all(test, feature = "ui-tests"))]
+impl Node {
+    pub(crate) fn project_worker_fixture() -> (Snapshot, Self) {
+        let mut node = Self::column_test_node();
+        let root = std::env::current_dir().unwrap();
+        let path = root.join("worker-project");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("README.md"), "fixture").unwrap();
+        std::fs::write(path.join("private.txt"), "private").unwrap();
+        node.client = WorkspaceClient::local_rpc(
+            std::env::var_os("PROJECT_FIXTURE_RPI").unwrap().into(),
+            root.join("isolated-node"),
+        )
+        .unwrap();
+        let project = node
+            .runtime
+            .block_on(node.client.create_project("test", path.to_str(), false))
+            .unwrap();
+        (
+            Snapshot::connected("para-pi://local".into(), None, None, vec![project], vec![]),
+            node,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3150,30 +3175,5 @@ mod tests {
         };
         text.push_str(&"流".repeat(12 * 1024));
         assert_eq!(frame.stream_frame_interval(), Duration::from_millis(100));
-    }
-}
-
-#[cfg(all(test, feature = "ui-tests"))]
-impl Node {
-    pub(crate) fn project_worker_fixture() -> (Snapshot, Self) {
-        let mut node = Self::column_test_node();
-        let root = std::env::current_dir().unwrap();
-        let path = root.join("worker-project");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("README.md"), "fixture").unwrap();
-        std::fs::write(path.join("private.txt"), "private").unwrap();
-        node.client = WorkspaceClient::local_rpc(
-            std::env::var_os("PROJECT_FIXTURE_RPI").unwrap().into(),
-            root.join("isolated-node"),
-        )
-        .unwrap();
-        let project = node
-            .runtime
-            .block_on(node.client.create_project("test", path.to_str(), false))
-            .unwrap();
-        (
-            Snapshot::connected("para-pi://local".into(), None, None, vec![project], vec![]),
-            node,
-        )
     }
 }

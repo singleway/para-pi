@@ -1,31 +1,41 @@
 //! Remote and native-facing Tool Program queries.
 use crate::{ClientError, WorkClient};
 use work_core::api::{
-    ToolProgramBodyQuery, ToolProgramBodyResponse, ToolProgramChildPage, ToolProgramChildrenQuery,
-    ToolProgramPhasePage, ToolProgramPhasesQuery, ToolProgramSnapshot, ToolProgramSnapshotRequest,
+    TOOL_PROGRAM_DEFAULT_BODY_BYTES, TOOL_PROGRAM_DEFAULT_BODY_LIMIT,
+    TOOL_PROGRAM_DEFAULT_CHILD_LIMIT, TOOL_PROGRAM_DEFAULT_DIRECTION,
+    TOOL_PROGRAM_DEFAULT_PAGE_BYTES, TOOL_PROGRAM_SNAPSHOT_PAGE_BYTES, ToolProgramBodyQuery,
+    ToolProgramBodyResponse, ToolProgramChildPage, ToolProgramChildrenQuery, ToolProgramPhasePage,
+    ToolProgramPhasesQuery, ToolProgramSnapshot, ToolProgramSnapshotRequest,
 };
-
-const DEFAULT_CHILD_LIMIT: u64 = 8;
-const DEFAULT_PAGE_BYTES: u64 = 32 * 1024;
 
 fn children_query(query: ToolProgramChildrenQuery) -> ToolProgramChildrenQuery {
     ToolProgramChildrenQuery {
         direction: if query.direction.is_empty() {
-            "newestFirst".into()
+            TOOL_PROGRAM_DEFAULT_DIRECTION.into()
         } else {
             query.direction
         },
         limit: if query.limit == 0 {
-            DEFAULT_CHILD_LIMIT
+            TOOL_PROGRAM_DEFAULT_CHILD_LIMIT
         } else {
             query.limit
         },
         max_bytes: if query.max_bytes == 0 {
-            DEFAULT_PAGE_BYTES
+            TOOL_PROGRAM_DEFAULT_PAGE_BYTES
         } else {
             query.max_bytes
         },
         ..query
+    }
+}
+
+pub(crate) fn default_snapshot_request() -> ToolProgramSnapshotRequest {
+    ToolProgramSnapshotRequest {
+        children: children_query(ToolProgramChildrenQuery {
+            max_bytes: TOOL_PROGRAM_SNAPSHOT_PAGE_BYTES,
+            ..Default::default()
+        }),
+        phase_limit: TOOL_PROGRAM_DEFAULT_CHILD_LIMIT,
     }
 }
 
@@ -63,9 +73,13 @@ impl WorkClient {
         query: ToolProgramBodyQuery,
     ) -> Result<ToolProgramBodyResponse, ClientError> {
         let query = ToolProgramBodyQuery {
-            limit: if query.limit == 0 { 8 } else { query.limit },
+            limit: if query.limit == 0 {
+                TOOL_PROGRAM_DEFAULT_BODY_LIMIT
+            } else {
+                query.limit
+            },
             max_bytes: if query.max_bytes == 0 {
-                64 * 1024
+                TOOL_PROGRAM_DEFAULT_BODY_BYTES
             } else {
                 query.max_bytes
             },
@@ -82,15 +96,7 @@ impl WorkClient {
         &self,
         session_id: &str,
     ) -> Result<ToolProgramSnapshot, ClientError> {
-        let request = ToolProgramSnapshotRequest {
-            children: children_query(ToolProgramChildrenQuery {
-                direction: "newestFirst".into(),
-                limit: DEFAULT_CHILD_LIMIT,
-                max_bytes: 128 * 1024,
-                ..Default::default()
-            }),
-            phase_limit: DEFAULT_CHILD_LIMIT,
-        };
+        let request = default_snapshot_request();
         self.post_url(
             self.session_url(session_id, &["tool-program", "snapshot"])?,
             serde_json::to_value(request)?,
@@ -106,8 +112,17 @@ mod tests {
     #[test]
     fn query_defaults_match_web_bounded_windows() {
         let query = children_query(ToolProgramChildrenQuery::default());
-        assert_eq!(query.direction, "newestFirst");
-        assert_eq!(query.limit, DEFAULT_CHILD_LIMIT);
-        assert_eq!(query.max_bytes, DEFAULT_PAGE_BYTES);
+        assert_eq!(query.direction, TOOL_PROGRAM_DEFAULT_DIRECTION);
+        assert_eq!(query.limit, TOOL_PROGRAM_DEFAULT_CHILD_LIMIT);
+        assert_eq!(query.max_bytes, TOOL_PROGRAM_DEFAULT_PAGE_BYTES);
+    }
+
+    #[test]
+    fn snapshot_defaults_use_the_shared_bounded_policy() {
+        let request = default_snapshot_request();
+        assert_eq!(request.children.direction, TOOL_PROGRAM_DEFAULT_DIRECTION);
+        assert_eq!(request.children.limit, TOOL_PROGRAM_DEFAULT_CHILD_LIMIT);
+        assert_eq!(request.children.max_bytes, TOOL_PROGRAM_SNAPSHOT_PAGE_BYTES);
+        assert_eq!(request.phase_limit, TOOL_PROGRAM_DEFAULT_CHILD_LIMIT);
     }
 }

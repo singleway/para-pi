@@ -999,6 +999,60 @@ impl Shell {
             }))
     }
 
+    fn conversation_directory(&self, index: usize, deleting: bool) -> Option<Div> {
+        let session = self.snapshot.sessions.get(index)?;
+        let project = self.snapshot.projects.iter().find(|project| {
+            !project.removed && project.id == session.project_id && !project.path.is_empty()
+        })?;
+        if deleting && !super::help::is_scratch_child(&project.path) {
+            return None;
+        }
+        let path = std::path::PathBuf::from(&project.path);
+        let local = self.node.as_ref().is_some_and(crate::data::Node::is_local);
+        let heading = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .justify_between()
+            .child(self.text(
+                self.tr("会话工作目录", "Conversation folder"),
+                13.,
+                self.palette.text,
+            ))
+            .when(local && path.is_absolute(), |line| {
+                line.child(
+                    self.button(
+                        "show-conversation-folder",
+                        self.tr("在文件管理器中显示", "Reveal in File Manager"),
+                    )
+                    .tab_index(0)
+                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                )
+            });
+        let cleanup = self.tr(
+            "此目录和文件会保留。清理前请确认其他会话和分支已不再使用该目录。",
+            "The folder and its files will be kept. Before cleaning it up, check that no other conversations or forks use it.",
+        );
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap_1()
+                .w_full()
+                .debug_selector(|| "session-directory".into())
+                .child(heading)
+                .child(
+                    self.text(project.path.clone(), 12., self.palette.muted)
+                        .w_full()
+                        .whitespace_normal(),
+                )
+                .when(deleting, |section| {
+                    section.child(self.text(cleanup, 12., self.palette.muted).w_full())
+                }),
+        )
+    }
+
     pub(super) fn session_management_dialog(
         &self,
         cx: &mut Context<Self>,
@@ -1098,14 +1152,16 @@ impl Shell {
                 None if panel.status_poll.is_some() => ("正在读取…", palette.muted),
                 None => ("状态未知", palette.muted),
             };
-            content = content.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(self.text("运行状态", 13.0, palette.text))
-                    .child(self.text(label, 13.0, color)),
-            );
+            content = content
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(self.text("运行状态", 13.0, palette.text))
+                        .child(self.text(label, 13.0, color)),
+                )
+                .children(self.conversation_directory(index, false));
         }
         if matches!(dialog, Dialog::Actions(_)) {
             content = content.child(
@@ -1303,6 +1359,7 @@ impl Shell {
                                 .debug_selector(|| "delete-session-title".into())
                                 .min_w_0().flex_1().whitespace_normal()),
                     ))
+                    .children(self.conversation_directory(index, true))
                     .child(self.text(
                         self.tr(
                             "如果会话仍打开，节点会先关闭会话，再永久删除记录。所有设备都将无法访问此会话。此操作无法撤销。",
@@ -1638,6 +1695,8 @@ mod tests {
                     cx,
                 );
                 shell.node = Some(crate::data::Node::column_test_node());
+                shell.snapshot.projects[0].path =
+                    r"E:\work\scratch\scratch-20261221-123456abcdef".into();
                 shell.snapshot.sessions[1].title =
                     "看下当前是 host 模式 但是为什么 rpi 进程这么多，work-desktop 是否仍在运行？"
                         .repeat(2);
@@ -1680,6 +1739,8 @@ mod tests {
             let dialog = cx.debug_bounds("session-management-dialog").unwrap();
             let body = cx.debug_bounds("delete-session-details").unwrap();
             let title = cx.debug_bounds("delete-session-title").unwrap();
+            let directory = cx.debug_bounds("session-directory").unwrap();
+            assert!(directory.top() >= title.bottom());
             let footer = cx.debug_bounds("delete-session-footer").unwrap();
             assert!(
                 dialog.top() >= px(0.) && dialog.bottom() <= px(height),

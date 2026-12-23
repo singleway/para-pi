@@ -47,7 +47,7 @@ impl Shell {
         self.navigation_tooltip(slot, label)
     }
 
-    fn activity_progress_dot(&self, label: &'static str) -> gpui::Stateful<Div> {
+    pub(super) fn activity_progress_dot(&self, label: &'static str) -> gpui::Stateful<Div> {
         let color = self.palette.success;
         let dot = if self.overlay_tool_marks() {
             self.transcript
@@ -101,6 +101,12 @@ impl Shell {
             .tab_stop(self.navigation_keyboard_enabled() && self.layout.overlay.is_none())
             .focus(|button| button.bg(palette.hover))
             .on_click(cx.listener(move |shell, _, _, cx| {
+                if !open && matches!(id, "live-process" | "process-summary" | "turn-changes") {
+                    shell
+                        .transcript
+                        .reading
+                        .preserve_offset(&shell.transcript.scroll);
+                }
                 shell
                     .transcript
                     .reading

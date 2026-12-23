@@ -200,6 +200,7 @@ pub(super) fn validate(value: &Value) -> io::Result<()> {
         "wrapCode",
         "showContext",
         "openSessionsInNewTabs",
+        "isolateScratchConversations",
         "closeToTray",
         "automaticUpdates",
         "showUpdateNotices",
@@ -881,6 +882,8 @@ mod tests {
         let scratch = root.path().join("another drive").join("Scratch");
         let (mut file, mut preferences) = SettingsFile::load(Some(settings.clone()));
         assert!(preferences.scratch_project_directory.is_none());
+        assert!(preferences.isolate_scratch_conversations);
+        preferences.isolate_scratch_conversations = false;
         preferences.scratch_project_directory = Some(scratch.to_str().unwrap().into());
         file.save(&mut preferences).unwrap();
         let (mut file, mut preferences) = SettingsFile::load(Some(settings.clone()));
@@ -888,6 +891,8 @@ mod tests {
             preferences.scratch_project_directory.as_deref(),
             scratch.to_str()
         );
+        assert!(!preferences.isolate_scratch_conversations);
+        assert!(validate(&json!({"isolateScratchConversations": "false"})).is_err());
         preferences.scratch_project_directory = None;
         file.save(&mut preferences).unwrap();
         assert!(

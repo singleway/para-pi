@@ -2,7 +2,9 @@
 
 use std::{fs, io, path::Path, sync::LazyLock};
 
-use gpui::{Context, Div, FocusHandle, FontWeight, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, FocusHandle, FontWeight, PromptButton, PromptLevel, Window, div, prelude::*, px,
+};
 use work_viewmodel::{connection, conversation::markdown};
 
 use super::{Shell, project_management::trap_dialog_focus, rich_text::ReadingScroll};
@@ -56,12 +58,45 @@ impl Shell {
             .as_deref()
             .and_then(Path::parent)
             .map_or(Ok(true), |config| claim_version(config, VERSION));
-        if first_display.unwrap_or_else(|error| {
+        let first_display = first_display.unwrap_or_else(|error| {
             eprintln!("could not record the changelog display for {VERSION}: {error}");
             true
-        }) {
+        });
+        if let Some(report) = crate::crash_report::pending() {
+            self.show_crash_report(report, window, cx);
+        } else if first_display {
             self.open_changelog(window, cx);
         }
+    }
+
+    fn show_crash_report(&mut self, report: String, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = format!(
+            "{}\n\n{}",
+            self.tr(
+                "ParaPi 上次启动时发生了崩溃。以下信息只保存在本机，点击反馈后会打开 GitHub Issue 页面，你可以在提交前检查并删除敏感内容。",
+                "ParaPi crashed during the previous launch. The report is stored locally. Feedback opens a GitHub Issue page where you can review and remove sensitive information before submitting.",
+            ),
+            report,
+        );
+        let url = crate::crash_report::feedback_url(&report);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            self.tr("发现上次崩溃日志", "Previous crash report found"),
+            Some(&detail),
+            &[
+                PromptButton::ok(self.tr("反馈到 GitHub", "Report on GitHub")),
+                PromptButton::cancel(self.tr("忽略", "Ignore")),
+            ],
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            let feedback = answer.await == Ok(0);
+            crate::crash_report::clear_pending();
+            if feedback {
+                let _ = cx.update(|cx| cx.open_url(&url));
+            }
+        })
+        .detach();
     }
 
     pub(super) fn open_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {

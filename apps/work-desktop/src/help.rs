@@ -14,6 +14,13 @@ use super::{
     workbench::Workbench,
 };
 
+// Scratch child names use YYYYMMDD plus the first 12 UUID hex characters.
+const SCRATCH_CHILD_DATE_LEN: usize = 8;
+const SCRATCH_CHILD_ID_LEN: usize = 12;
+#[cfg(windows)]
+// Win32 FILE_ATTRIBUTE_REPARSE_POINT, required for the directory safety check.
+const WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
 pub(super) fn default_scratch_directory() -> Option<PathBuf> {
     work_client::native_config_directory().map(|root| root.join("scratch"))
 }
@@ -28,10 +35,44 @@ pub(super) fn scratch_directory(path: &Path) -> std::io::Result<String> {
         .filter(|path| valid_directory_path(path))
         .ok_or_else(|| std::io::Error::other("Invalid scratch project path"))?;
     std::fs::create_dir_all(path)?;
-    if !path.symlink_metadata()?.is_dir() {
+    let metadata = path.symlink_metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::other(
+                "Scratch directory is a reparse point",
+            ));
+        }
+    }
+    if !metadata.is_dir() {
         return Err(std::io::Error::other("Invalid scratch project directory"));
     }
     Ok(text.to_owned())
+}
+
+// Generate the folder before the first session ID exists. The node creates the
+// child exclusively and persists its canonical path as an ordinary project.
+pub(super) fn scratch_child() -> String {
+    let date = chrono::Local::now().format("%Y%m%d");
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    format!("{date}-{}", &id[..SCRATCH_CHILD_ID_LEN])
+}
+
+// This name is only a hint for the cleanup notice, never permission to remove files.
+pub(super) fn is_scratch_child(path: &str) -> bool {
+    let Some((date, id)) = path
+        .rsplit(['/', '\\'])
+        .next()
+        .and_then(|leaf| leaf.strip_prefix("scratch-"))
+        .and_then(|name| name.split_once('-'))
+    else {
+        return false;
+    };
+    date.len() == SCRATCH_CHILD_DATE_LEN
+        && date.bytes().all(|b| b.is_ascii_digit())
+        && id.len() == SCRATCH_CHILD_ID_LEN
+        && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Shell {
@@ -109,6 +150,7 @@ impl Shell {
         self.dismiss_drawer(window);
         let revision = self.navigation_revision;
         let scratch = self.scratch_project_path();
+        let isolated = self.preferences.isolate_scratch_conversations;
         let project = self
             .project
             .and_then(|index| self.snapshot.projects.get(index))
@@ -119,12 +161,21 @@ impl Shell {
         let scratch_choice = scratch.as_ref().map(|path| {
             detail = format!(
                 "{}\n{}",
-                self.tr("临时目录", "Scratch directory"),
+                if isolated {
+                    self.tr(
+                        "每次在此目录下新建独立子目录",
+                        "Create a separate scratch folder under",
+                    )
+                } else {
+                    self.tr("共用临时目录", "Shared scratch directory")
+                },
                 path.display()
             );
-            choices.push(PromptButton::ok(
-                self.tr("使用临时目录", "Use Scratch Directory"),
-            ));
+            choices.push(PromptButton::ok(if isolated {
+                self.tr("新建临时目录", "New Scratch Folder")
+            } else {
+                self.tr("使用临时目录", "Use Scratch Directory")
+            }));
             choices.len() - 1
         });
         let other_choice = choices.len();
@@ -206,6 +257,7 @@ impl Shell {
                     Registration::Scratch {
                         name: shell.tr("临时项目", "Scratch Project").into(),
                         path: scratch?,
+                        isolated,
                     }
                 } else if let Some(folder) = folder {
                     let Some(path) = folder.to_str().filter(|path| valid_directory_path(path))
@@ -308,6 +360,145 @@ impl Shell {
 mod tests {
     use super::*;
 
+    async fn register_scratch(
+        client: &work_client::WorkspaceClient,
+        root: &Path,
+        isolated: bool,
+    ) -> work_client::Project {
+        let request = Registration::Scratch {
+            name: "Scratch Project".into(),
+            path: root.to_owned(),
+            isolated,
+        };
+        match request.run(client).await {
+            ResultState::Registered(project) => project,
+            ResultState::Rejected(error) => panic!("{error}"),
+            _ => panic!("scratch project registration failed"),
+        }
+    }
+
+    #[tokio::test]
+    async fn scratch_projects_isolate_files_and_reuse_the_root_only_when_requested() {
+        use work_client::WorkspaceClient;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let scratch = root.join("custom scratch");
+        let data = root.join("node");
+        let client =
+            WorkspaceClient::local_rpc(std::env::current_exe().unwrap(), data.clone()).unwrap();
+        let original = register_scratch(&client, &scratch, false).await;
+        std::fs::write(scratch.join("old.txt"), "old").unwrap();
+        let first = register_scratch(&client, &scratch, true).await;
+        let second = register_scratch(&client, &scratch, true).await;
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.id, original.id);
+        assert_ne!(first.name, second.name);
+        for project in [&first, &second] {
+            let path = Path::new(&project.path);
+            assert!(is_scratch_child(&project.path));
+            assert_eq!(path.parent().unwrap().canonicalize().unwrap(), scratch);
+            assert!(!path.join("old.txt").exists());
+        }
+        std::fs::write(Path::new(&first.path).join("output.txt"), "one").unwrap();
+        assert!(!Path::new(&second.path).join("output.txt").exists());
+        assert_eq!(
+            register_scratch(&client, &scratch, false).await.id,
+            original.id
+        );
+        assert_eq!(std::fs::read(scratch.join("old.txt")).unwrap(), b"old");
+        client.shutdown().await;
+        drop(client);
+        let reopened = WorkspaceClient::local_rpc(std::env::current_exe().unwrap(), data).unwrap();
+        let projects = reopened.projects().await.unwrap();
+        for expected in [original, first, second] {
+            assert!(
+                projects
+                    .iter()
+                    .any(|p| p.id == expected.id && p.path == expected.path)
+            );
+        }
+        reopened.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn remote_scratch_request_cannot_create_a_local_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("remote");
+        let client = work_client::WorkspaceClient::new("http://127.0.0.1:1").unwrap();
+        let request = Registration::Scratch {
+            name: "Scratch".into(),
+            path: path.clone(),
+            isolated: true,
+        };
+        assert!(matches!(
+            request.run(&client).await,
+            ResultState::Rejected(_)
+        ));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn scratch_cleanup_hint_identifies_only_generated_folder_names() {
+        let child = format!("scratch-{}", scratch_child());
+        assert!(is_scratch_child(&format!(r"E:\work\scratch\{child}")));
+        assert!(is_scratch_child(&format!("/projects/{child}")));
+        assert!(!is_scratch_child("/projects/scratch"));
+        assert!(!is_scratch_child(&format!("/projects/{child}/another")));
+        assert!(!is_scratch_child(
+            "/projects/scratch-20261201-not-a-project"
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an offline test runtime and isolated RPI_CODING_AGENT_DIR"]
+    async fn isolated_scratch_sessions_and_forks_reopen_in_their_own_projects() {
+        use work_client::WorkspaceClient;
+        let executable = PathBuf::from(std::env::var_os("PARA_PI_SMOKE_BIN").unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("node");
+        let scratch = root.path().join("custom scratch");
+        let client = WorkspaceClient::local_rpc(executable.clone(), data.clone()).unwrap();
+        let mut expected = Vec::new();
+        for _ in 0..2 {
+            let project = register_scratch(&client, &scratch, true).await;
+            let id = client
+                .create_session_with_backend(Some(&project.id), "rpi")
+                .await
+                .unwrap();
+            let fork = client
+                .fork_session(&id, None, Some("scratch fork"))
+                .await
+                .unwrap();
+            assert_eq!(fork.source_session_id.as_ref(), Some(&id));
+            assert!(Path::new(&project.path).join(".rpi/sessions").is_dir());
+            expected.push((project, id, fork.session_id));
+        }
+        assert_ne!(expected[0].0.id, expected[1].0.id);
+        client.shutdown().await;
+        drop(client);
+        let reopened = WorkspaceClient::local_rpc(executable, data).unwrap();
+        for (project, id, fork) in expected {
+            for session in [&id, &fork] {
+                let summary = reopened.open_session(session).await.unwrap();
+                assert_eq!(summary.project_id.as_deref(), Some(project.id.as_str()));
+            }
+            let marker = Path::new(&project.path).join("keep.txt");
+            std::fs::write(&marker, "keep").unwrap();
+            reopened.delete_session(&id).await.unwrap();
+            assert_eq!(std::fs::read(marker).unwrap(), b"keep");
+            assert_eq!(
+                reopened
+                    .open_session(&fork)
+                    .await
+                    .unwrap()
+                    .project_id
+                    .as_ref(),
+                Some(&project.id)
+            );
+        }
+        reopened.shutdown().await;
+    }
+
     #[test]
     fn scratch_reuses_the_configured_directory_without_clearing_files() {
         let root = tempfile::tempdir().unwrap();
@@ -340,6 +531,7 @@ mod tests {
                     let request = Registration::Scratch {
                         name: "Scratch Project".into(),
                         path: path.clone(),
+                        isolated: false,
                     };
                     let ResultState::Registered(project) = request.run(&client).await else {
                         panic!("scratch registration failed");

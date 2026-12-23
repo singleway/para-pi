@@ -1569,6 +1569,88 @@ mod tests {
 
     #[cfg(feature = "ui-tests")]
     #[gpui::test]
+    fn streaming_clock_keeps_transcript_and_composer_still(cx: &mut gpui::TestAppContext) {
+        let (left, cx) = live_window(cx);
+        let frame = streaming_frames();
+        let check = |views: &[gpui::Entity<Shell>], width, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_resize(gpui::size(px(width), px(810.)));
+            let mut baseline = None;
+            // Alternate short and long labels without adding a line of text.
+            for (step, ms) in [8_800, 11_100, 61_000, 118_800].into_iter().enumerate() {
+                cx.update(|_, cx| {
+                    for (i, view) in views.iter().enumerate() {
+                        view.update(cx, |shell, cx| {
+                            let session = shell.session.unwrap();
+                            let mut next = frame(&"x".repeat(step + 1));
+                            next.session_id
+                                .clone_from(&shell.snapshot.sessions[session].id);
+                            next.observed_at -= Duration::from_millis(ms + i as u64 * 300);
+                            shell.runtime.turn_timings.forget(session);
+                            shell.apply_frame(session, next, cx);
+                            cx.notify();
+                        });
+                    }
+                });
+                cx.run_until_parked();
+                let positions = cx.update(|_, cx| {
+                    views
+                        .iter()
+                        .map(|view| {
+                            let shell = view.read(cx);
+                            assert!(shell.running_turn_duration().is_some());
+                            let scroll = &shell.transcript.scroll;
+                            assert!(scroll.max_offset().height > px(0.));
+                            assert_eq!(scroll.offset().y, -scroll.max_offset().height);
+                            (
+                                scroll.bounds(),
+                                scroll.offset().y,
+                                shell.test_composer_bounds().top(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                });
+                assert_eq!(
+                    &positions,
+                    baseline.get_or_insert_with(|| positions.clone()),
+                    "width {width}, {ms} ms"
+                );
+            }
+        };
+        cx.update(|_, cx| {
+            left.update(cx, |shell, _| {
+                shell.preferences.minimal_activity = false;
+                shell.preferences.show_context = true;
+            })
+        });
+        // The test font used to move the footer between rows at both widths.
+        for width in [383., 492.] {
+            check(std::slice::from_ref(&left), width, cx);
+        }
+        cx.update(|window, cx| {
+            left.update(cx, |shell, _| {
+                shell.node = Some(crate::data::Node::column_test_node())
+            });
+            crate::Workbench::split(left.clone(), "architecture".into(), window, cx);
+        });
+        cx.run_until_parked();
+        let right = cx.update(|window, cx| {
+            crate::Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active()
+        });
+        assert_ne!(left, right);
+        cx.update(|_, cx| {
+            right.update(cx, |shell, _| {
+                shell.runtime = Default::default();
+                shell.preferences.minimal_activity = true;
+            })
+        });
+        check(&[left, right], 1065., cx);
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
     fn scrolling_up_during_reflow_does_not_resume_live_follow(cx: &mut gpui::TestAppContext) {
         let (shell, cx) = live_window(cx);
         let frame = streaming_frames();

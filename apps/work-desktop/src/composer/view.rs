@@ -34,16 +34,32 @@ impl Render for TurnClock {
         };
         let shell = owner.read(cx);
         let running = shell.running_turn_duration();
-        let (elapsed, detail) = shell.turn_duration_metric().unwrap_or_else(|| {
-            (
-                "—".into(),
-                shell.tr("暂无本轮计时记录", "No timing for this turn"),
-            )
-        });
-        let tooltip = format!("{detail} · {elapsed}");
-        let metric = shell
-            .composer_metric("footer-turn-time", "timer", elapsed, tooltip)
-            .into_any_element();
+        let metric = if shell.minimal_run_active() {
+            let text = running
+                .map(super::tool_timing::format_elapsed)
+                .unwrap_or_default();
+            shell
+                .text(text, 12., shell.palette.muted)
+                .whitespace_nowrap()
+                .font_family(super::rich_text::CODE_FONT)
+                .into_any_element()
+        } else {
+            let (elapsed, detail) = shell.turn_duration_metric().unwrap_or_else(|| {
+                (
+                    "—".into(),
+                    shell.tr("暂无本轮计时记录", "No timing for this turn"),
+                )
+            });
+            let tooltip = format!("{detail} · {elapsed}");
+            shell
+                .composer_metric("footer-turn-time", "timer", elapsed, tooltip)
+                // The footer wraps. Reserve the clock's widest common label
+                // (59.9 s or 999:59) so a tick never moves the transcript.
+                .min_w(px(60.))
+                .whitespace_nowrap()
+                .font_family(super::rich_text::CODE_FONT)
+                .into_any_element()
+        };
         if let Some(running) = running.filter(|_| crate::background::can_animate(window)) {
             if self
                 .tick
@@ -569,7 +585,6 @@ impl Shell {
                     .children(self.btw_panel(cx))
                     .child(self.approvals(&controls, cx))
                     .children(self.composer_wait_indicator(cx))
-                    .children(self.minimal_progress(cx))
                     .children(self.composer_activity(&controls, reading_width, cx))
                     .children(self.file_reference_menu(cx))
                     .children(self.composer_command_menu(cx))

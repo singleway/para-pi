@@ -17,6 +17,8 @@ all = "warn"
 pedantic = "warn"
 
 [dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+croner = "~2.2"
 work-downloads = { path = "../../foundation/work-downloads" }
 work-component-api = { path = "../../components/work-component-api", version = "0.1.0" }
 thiserror = "2"

@@ -202,6 +202,7 @@ pub(super) struct Preferences {
     pub(super) paste_text_attachment_kib: usize,
     pub(super) show_context: bool,
     pub(super) open_sessions_in_new_tabs: bool,
+    pub(super) isolate_scratch_conversations: bool,
     pub(super) scratch_project_directory: Option<String>,
     pub(super) close_to_tray: bool,
     pub(super) follow_source_in_tree: bool,
@@ -244,6 +245,7 @@ impl Default for Preferences {
             show_context: true,
             open_sessions_in_new_tabs: false,
             scratch_project_directory: None,
+            isolate_scratch_conversations: true,
             close_to_tray: !cfg!(target_os = "linux"),
             follow_source_in_tree: true,
             git_panel: GitPanelPreferences {
@@ -354,6 +356,9 @@ impl Preferences {
                     .map(str::to_owned),
             },
             open_sessions_in_new_tabs: value["openSessionsInNewTabs"].as_bool().unwrap_or_default(),
+            isolate_scratch_conversations: value["isolateScratchConversations"]
+                .as_bool()
+                .unwrap_or(default.isolate_scratch_conversations),
             scratch_project_directory: value["scratchProjectDirectory"].as_str().map(str::to_owned),
             close_to_tray: value["closeToTray"]
                 .as_bool()
@@ -408,6 +413,7 @@ impl Preferences {
             "showContext": self.show_context,
             "openSessionsInNewTabs": self.open_sessions_in_new_tabs,
             "scratchProjectDirectory": self.scratch_project_directory,
+            "isolateScratchConversations": self.isolate_scratch_conversations,
             "closeToTray": self.close_to_tray,
             "followSourceInTree": self.follow_source_in_tree,
             "gitPanel": {
@@ -774,6 +780,16 @@ settings_fields! {
         ),
         terms: "临时目录 临时项目 会话存储 scratch temporary folder storage directory",
         control: "settings-scratch-directory",
+    },
+    IsolateScratch {
+        section: General,
+        labels: ("每个临时对话使用独立目录", "Separate folder for each scratch conversation"),
+        description: (
+            "新对话和使用帮助选择临时目录时，在上面的目录中新建子目录。关闭后共用根目录。已有会话和分支保留原目录。",
+            "New Conversation and Help create a subfolder when you choose scratch. Turn off to share the root folder. Existing conversations and forks keep their folders.",
+        ),
+        terms: "独立 临时项目 临时对话 隔离 共享 scratch temporary separate shared folder",
+        control: "settings-isolate-scratch",
     },
     ProjectGrouping {
         section: General,
@@ -3584,6 +3600,23 @@ impl Shell {
             self.settings_heading(self.tr("工作区", "Workspace"), true),
             self.settings_row(Field::ScratchDirectory, self.scratch_directory_controls(cx)),
             self.settings_row(
+                Field::IsolateScratch,
+                self.setting_switch(
+                    "settings-isolate-scratch",
+                    self.preferences.isolate_scratch_conversations,
+                )
+                .debug_selector(|| "settings-isolate-scratch".into())
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    let previous = shell.preferences.isolate_scratch_conversations;
+                    shell.preferences.isolate_scratch_conversations = !previous;
+                    shell.save_device_preferences();
+                    if shell.device_preferences_save_failed() {
+                        shell.preferences.isolate_scratch_conversations = previous;
+                    }
+                    cx.notify();
+                })),
+            ),
+            self.settings_row(
                 Field::ProjectGrouping,
                 div()
                     .flex()
@@ -5336,7 +5369,7 @@ mod tests {
 
     #[cfg(feature = "ui-tests")]
     #[gpui::test]
-    fn chat_settings_saves_a_text_attachment_threshold_preset(cx: &mut gpui::TestAppContext) {
+    fn general_settings_save_text_threshold_and_scratch_isolation(cx: &mut gpui::TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("settings.json");
         std::fs::write(&path, br#"{"pasteTextAttachmentKiB":12}"#).unwrap();
@@ -5379,8 +5412,14 @@ mod tests {
             .unwrap();
         cx.simulate_click(preset.center(), Default::default());
         cx.run_until_parked();
-        let (_, prefs) = SettingsFile::load(Some(path));
-        assert_eq!(prefs.paste_text_attachment_kib, 16);
+        for expected in [false, true] {
+            let toggle = cx.debug_bounds("settings-isolate-scratch").unwrap();
+            cx.simulate_click(toggle.center(), Default::default());
+            cx.run_until_parked();
+            let (_, prefs) = SettingsFile::load(Some(path.clone()));
+            assert_eq!(prefs.isolate_scratch_conversations, expected);
+            assert_eq!(prefs.paste_text_attachment_kib, 16);
+        }
     }
 
     #[test]

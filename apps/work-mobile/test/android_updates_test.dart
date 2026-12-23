@@ -57,6 +57,46 @@ void main() {
   );
 
   testWidgets(
+    'interrupted downloads retain disk progress across retries and checks',
+    (tester) async {
+      final bridge = _UpdateBridge()..failDownload = true;
+      await _openPanel(tester, bridge);
+      await tester.tap(find.text('检查更新'));
+      await tester.pumpAndSettle();
+      bridge.saved = {'received': 2000000, 'total': 4000000};
+      await tester.tap(find.text('下载更新'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('50%'), findsOneWidget);
+      expect(find.text('继续下载'), findsOneWidget);
+      expect(find.text('安装更新'), findsNothing);
+      await tester.tap(find.text('检查更新'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2.0 / 4.0 MB'), findsOneWidget);
+      bridge
+        ..failDownload = false
+        ..pending = Completer<void>();
+      await tester.tap(find.text('继续下载'));
+      await tester.pump();
+      expect(find.textContaining('50%'), findsOneWidget);
+      await bridge.progress(tester, 'retrying', 2);
+      expect(find.textContaining('50%'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+      );
+      await bridge.progress(tester, 'downloading', 3);
+      expect(find.textContaining('75%'), findsOneWidget);
+      bridge.pending!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('安装更新'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'automatic progress clears on failure and ignores stale events on retry',
     (tester) async {
       final bridge = _UpdateBridge()
@@ -70,7 +110,7 @@ void main() {
       final first = bridge.request;
       bridge.pending!.complete();
       await tester.pumpAndSettle();
-      expect(find.text('签名不匹配。'), findsOneWidget);
+      expect(find.textContaining('更新包签名与当前安装不一致'), findsOneWidget);
       expect(find.textContaining('75%'), findsNothing);
       bridge
         ..pending = Completer<void>()
@@ -133,7 +173,7 @@ void main() {
       bridge.failDownload = true;
       await tester.tap(find.text('下载更新'));
       await tester.pumpAndSettle();
-      expect(find.text('签名不匹配。'), findsOneWidget);
+      expect(find.textContaining('更新包签名与当前安装不一致'), findsOneWidget);
       expect(find.text('安装更新'), findsNothing);
 
       bridge.failDownload = false;
@@ -223,6 +263,7 @@ class _UpdateBridge {
   bool needsPermission = true;
   String status = 'available';
   String? notes;
+  Map<String, int>? saved;
   int notifications = 0;
   Completer<void>? pending;
   late int request;
@@ -261,12 +302,17 @@ class _UpdateBridge {
           'status': status,
           if (status == 'available') 'version': '0.1.27',
           if (status == 'available') 'notes': ?notes,
+          if (status == 'available') 'progress': ?saved,
         };
       case 'download':
         request = call.arguments as int;
         await pending?.future;
         if (failDownload) {
-          throw PlatformException(code: 'update', message: '签名不匹配。');
+          throw PlatformException(
+            code: 'update',
+            message: saved == null ? 'signature_mismatch' : 'update_failed',
+            details: saved,
+          );
         }
         return null;
       case 'install':

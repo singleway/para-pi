@@ -12,11 +12,25 @@ Cargo.toml 和 Cargo.lock 固定 `rpi-extcore` 版本。Work 读取 `--resource-
 
 在宿主 CLI 运行发布包的安装和更新。指定路径可选用本地快照。
 
+Agent Package 的 manifest 可以设置 `agent.isolate_global_resources`。默认值为 `true`，Package 会话只加载选中的 Package 和显式资源，不发现用户全局 Skills、扩展和 Prompt Templates。需要复用全局资源时设置为 `false`。宿主管理的 `IndependentRun` 子会话继承父会话最终解析出的资源边界，因此不会重新混入另一套全局 Skills。
+
 ```sh
 rpi package install demo
 rpi package install demo --path ../bundle --scope project
 rpi package update demo --scope global
 rpi package remove demo --scope global
+```
+
+manifest 示例
+
+```json
+{
+  "agent": {
+    "instructions": ["instructions/SYSTEM.md"],
+    "tools": ["read", "bash"],
+    "isolate_global_resources": true
+  }
+}
 ```
 
 ## 桌面操作和节点 API

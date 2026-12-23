@@ -80,14 +80,44 @@ class WorkCodeContent {
   int get added => _added;
   int get removed => _removed;
 
-  /// Paths of changed rows in a complete patch supplied by a tool result.
-  Set<String> get changedFiles {
+  Set<String> get changedFiles => filePatches.keys.toSet();
+
+  /// Split only at validated headers, never at removed text resembling a header.
+  late final Map<String, WorkCodeContent> filePatches = _filePatches();
+
+  Map<String, WorkCodeContent> _filePatches() {
     if (completePatch == null) return const {};
+    final sections = <String, List<String>>{};
+    var start = 0;
+    String? path;
+    void finish(int end) {
+      final file = path;
+      if (file != null) {
+        (sections[file] ??= []).addAll(lines.getRange(start, end));
+      }
+      path = null;
+      start = end;
+    }
+
+    for (final (index, line) in lines.indexed) {
+      final row = _row(index);
+      if (row == null &&
+          (line.startsWith('diff --git ') ||
+              line.startsWith('--- ') &&
+                  index + 1 < lines.length &&
+                  lines[index + 1].startsWith('+++ '))) {
+        finish(index);
+      } else if (row != null &&
+          (row.kind == _LineKind.added || row.kind == _LineKind.removed)) {
+        path = row.path ?? row.oldPath;
+        if (path == null) return const {};
+      }
+    }
+    finish(lines.length);
+    if (sections.length == 1) return {sections.keys.single: this};
     return {
-      for (final row in _diff)
-        if (row != null &&
-            (row.kind == _LineKind.added || row.kind == _LineKind.removed))
-          ?(row.path ?? row.oldPath),
+      for (final entry in sections.entries)
+        entry.key: WorkCodeContent(entry.value.join('\n'), isDiff: true),
     };
   }
 

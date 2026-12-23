@@ -71,6 +71,10 @@ impl InspectorBundle {
         &self.0.manifest.actions
     }
 
+    pub fn rpidive_providers(&self) -> &[work_component_api::RpiDiveProvider] {
+        &self.0.manifest.rpidive_providers
+    }
+
     pub fn html(&self, contribution: &str) -> Option<&str> {
         let panel = self
             .0

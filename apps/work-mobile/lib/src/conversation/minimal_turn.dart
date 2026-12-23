@@ -24,22 +24,22 @@ class MinimalTurn {
           final diff = message._completeToolPatch == null
               ? null
               : message._diff?.code;
-          final paths = diff?.changedFiles ?? const <String>{};
-          if (paths.isEmpty && path != null) {
-            files.add(path);
-          } else {
-            files.addAll(paths);
+          final patches =
+              diff?.filePatches ?? const <String, WorkCodeContent>{};
+          if (patches.isEmpty && path != null) {
+            final change = files.putIfAbsent(path, TurnFileChange.new);
+            if (diff?.completePatch != null) {
+              change.add(diff!);
+            } else {
+              change.complete = false;
+            }
           }
-          if (diff?.completePatch != null) {
-            added += diff!.added;
-            removed += diff.removed;
-          } else {
-            completeCounts = false;
+          for (final entry in patches.entries) {
+            files.putIfAbsent(entry.key, TurnFileChange.new).add(entry.value);
           }
         }
         answer = null;
-      } else if (!live &&
-          message.role == 'assistant' &&
+      } else if (message.role == 'assistant' &&
           message.text.trim().isNotEmpty) {
         answer = message;
       }
@@ -61,11 +61,11 @@ class MinimalTurn {
 
   final List<TranscriptRow> rows;
   final bool live;
-  final files = <String>{};
+  final files = SplayTreeMap<String, TurnFileChange>();
   int calls = 0;
-  int added = 0;
-  int removed = 0;
-  bool completeCounts = true;
+  int get added => files.values.fold(0, (sum, file) => sum + file.added);
+  int get removed => files.values.fold(0, (sum, file) => sum + file.removed);
+  bool get completeCounts => files.values.every((file) => file.complete);
   bool failed = false;
   ChatMessage? answer;
   ChatMessage? activeTool;
@@ -90,5 +90,18 @@ class MinimalTurn {
     final end = answer?._timestamp;
     if (start is! int || end is! int || end <= start) return null;
     return Duration(milliseconds: end - start);
+  }
+}
+
+class TurnFileChange {
+  final patches = <WorkCodeContent>[];
+  int added = 0;
+  int removed = 0;
+  bool complete = true;
+
+  void add(WorkCodeContent patch) {
+    patches.add(patch);
+    added += patch.added;
+    removed += patch.removed;
   }
 }

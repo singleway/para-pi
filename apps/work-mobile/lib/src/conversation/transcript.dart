@@ -1237,6 +1237,7 @@ class ChatMessageTile extends StatelessWidget {
     this.readImage,
     this.durationLabel,
     this.compactDurationLabel,
+    this.replyFooter,
     this.hideThinking = false,
     this.expandActivity = false,
     this.earlierTodoUpdates = const [],
@@ -1261,6 +1262,7 @@ class ChatMessageTile extends StatelessWidget {
   final Uint8List? Function(String)? readImage;
   final String? durationLabel;
   final String? compactDurationLabel;
+  final Widget? replyFooter;
   final bool hideThinking;
   final bool expandActivity;
   final List<ChatMessage> earlierTodoUpdates;
@@ -1632,6 +1634,7 @@ class ChatMessageTile extends StatelessWidget {
                   ),
                 ),
                 ?error,
+                ?replyFooter,
                 if (message._complete) shortcuts,
               ],
             ),

@@ -286,6 +286,25 @@ async fn dispatch_plugin(
     .await
 }
 
+async fn scope_allows_path(state: &Arc<ServerState>, path: &str) -> bool {
+    let scope = state.sharing.scope();
+    let parts = path.split('/').collect::<Vec<_>>();
+    match parts.as_slice() {
+        ["projects", project, ..] => scope.allows_project(project),
+        ["sessions", session, ..] => match state.workspace.get_session(session).await {
+            Ok(row) => {
+                scope.allows_session(session)
+                    && row
+                        .project_id
+                        .as_deref()
+                        .is_none_or(|project| scope.allows_project(project))
+            }
+            Err(_) => true,
+        },
+        _ => true,
+    }
+}
+
 async fn submit(
     state: &Arc<ServerState>,
     path: String,
@@ -297,6 +316,9 @@ async fn submit(
     let auth = auth.map(|Extension(lease)| lease);
     if path != "health" && auth.is_none() {
         return security::authentication_required();
+    }
+    if auth.is_some() && !scope_allows_path(state, &path).await {
+        return StatusCode::FORBIDDEN.into_response();
     }
     let Ok(permit) = state.admission.try_admit().await else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
@@ -347,6 +369,10 @@ pub(crate) async fn execute(state: Arc<ServerState>, request: ApiRequest) {
             let _ = reply.send(security::authentication_required());
             return;
         };
+        if state.sharing.scope().read_only && !matches!(method, Method::GET | Method::HEAD) {
+            let _ = reply.send(StatusCode::FORBIDDEN.into_response());
+            return;
+        }
         // Grant execution before creating the owner future. Revocation after
         // this point does not roll back or cancel already-started work.
         if state
@@ -833,7 +859,10 @@ async fn perform(
             }
             json!(w.provider_release_hosts().await?)
         }
-        ("GET", ["projects"]) => json!({"projects":w.projects().await?}),
+        ("GET", ["projects"]) => {
+            let scope = state.sharing.scope();
+            json!({"projects":w.projects().await?.into_iter().filter(|project| scope.allows_project(&project.id)).collect::<Vec<_>>()})
+        }
         ("POST", ["projects"]) => {
             json!({"project":w.create_project(text(&body,"name")?,optional(&body,"path"),body["initGit"].as_bool().unwrap_or(false)).await?})
         }
@@ -1074,7 +1103,13 @@ async fn perform(
         }
         ("POST", ["usage", "query"]) => json!(w.usage_batch(typed_body(&body)?).await?),
         ("POST", ["usage", "entries"]) => json!(w.usage_entries(typed_body(&body)?).await?),
-        ("GET", ["sessions"]) => json!({"sessions":w.sessions().await?}),
+        ("GET", ["sessions"]) => {
+            let scope = state.sharing.scope();
+            json!({"sessions":w.sessions().await?.into_iter().filter(|session| {
+                scope.allows_session(&session.session_id)
+                    && session.project_id.as_deref().is_none_or(|project| scope.allows_project(project))
+            }).collect::<Vec<_>>()})
+        }
         ("POST", ["sessions"]) => {
             let backend = optional(&body, "backend").unwrap_or("rpi");
             let id = w

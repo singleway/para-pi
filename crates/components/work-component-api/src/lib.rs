@@ -168,11 +168,29 @@ pub struct Manifest {
     pub description: String,
     pub panels: Vec<Panel>,
     pub actions: BTreeMap<String, Action>,
+    #[serde(
+        default,
+        rename = "rpidiveProviders",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub rpidive_providers: Vec<RpiDiveProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<NativeRuntime>,
 }
 /// A native node provider travels with its custom UI. Installing UI alone never
 /// executes this code; native clients require a separate, explicit trust action.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpiDiveProvider {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub tools: BTreeMap<String, String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeRuntime {
@@ -365,6 +383,27 @@ impl Bundle {
             .any(|(id, a)| !valid_id(id) || !valid_id(&a.capability))
         {
             return Err("Invalid component action".into());
+        }
+        if m.rpidive_providers.len() > 16
+            || m.rpidive_providers.iter().any(|provider| {
+                !valid_id(&provider.id)
+                    || provider.name.trim().is_empty()
+                    || provider.name.len() > 160
+                    || provider.command.trim().is_empty()
+                    || provider.command.chars().any(char::is_control)
+                    || provider.tools.len() > 16
+                    || provider
+                        .tools
+                        .iter()
+                        .any(|(kind, tool)| kind.trim().is_empty() || tool.trim().is_empty())
+                    || provider.capabilities.len() > 32
+                    || provider
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability.trim().is_empty())
+            })
+        {
+            return Err("Invalid rpidive Provider descriptor".into());
         }
         if self.sha256 != digest(m, &self.files)? {
             return Err("Component digest mismatch".into());

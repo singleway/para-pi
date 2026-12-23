@@ -349,6 +349,48 @@ void main() {
     },
   );
 
+  testWidgets('wrapped phone code keeps a compact toolbar above the first line', (
+    t,
+  ) async {
+    const source =
+        '请先下载并完整阅读 RPI 收录 Skill https://rpi.bigfisharc.cn/skills/rpi-catalog-submission.md，然后提交。';
+    final copies = captureCopies(t);
+    await showContent(
+      t,
+      SizedBox(
+        width: 300,
+        child: SingleChildScrollView(
+          child: ChatMessageTile(
+            message: message({
+              'role': 'assistant',
+              'content': '```text\n$source\n```',
+            }),
+          ),
+        ),
+      ),
+      preferences: const WorkPreferences(wrapCode: true),
+    );
+    final copy = find.byTooltip('Copy code');
+    final fullscreen = find.byTooltip('Fullscreen code');
+    final code = find.text(source);
+    final block = find
+        .ancestor(of: copy, matching: find.byType(Container))
+        .first;
+    expect(t.getCenter(copy).dy, t.getCenter(fullscreen).dy);
+    expect(
+      t.getTopLeft(code).dy - t.getTopLeft(block).dy,
+      lessThanOrEqualTo(34),
+    );
+    expect(t.getBottomRight(copy).dy, lessThanOrEqualTo(t.getTopLeft(code).dy));
+    expect(t.getSize(code).height, greaterThan(42));
+    expect(find.text('1  '), findsOneWidget);
+    expect(find.text('2  '), findsNothing);
+    await t.tap(copy);
+    await t.pumpAndSettle();
+    expect(copies, ['$source\n']);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets(
     'wrapped fenced code opens fullscreen and copies without gutter',
     (t) async {

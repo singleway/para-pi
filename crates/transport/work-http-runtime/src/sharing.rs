@@ -1,7 +1,48 @@
 //! Desktop-owned access policy, independent from listener and agent lifetimes.
 use crate::totp::Totp;
-use std::sync::{Arc, Mutex};
+use serde::{Deserialize, Serialize};
+use std::{
+    sync::{Arc, Mutex, RwLock},
+    vec::Vec,
+};
 use tokio::sync::watch;
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationScope {
+    /// None means every project. An empty list means no project is shared.
+    pub projects: Option<Vec<String>>,
+    /// None means every session. An empty list means no session is shared.
+    pub sessions: Option<Vec<String>>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+impl CollaborationScope {
+    pub fn validate(&self) -> Result<(), String> {
+        for ids in [&self.projects, &self.sessions].into_iter().flatten() {
+            if ids.len() > 4096
+                || ids
+                    .iter()
+                    .any(|id| id.is_empty() || id.len() > 128 || id.chars().any(char::is_control))
+            {
+                return Err("协同范围标识无效或过多。".into());
+            }
+        }
+        Ok(())
+    }
+    #[must_use]
+    pub fn allows_project(&self, project: &str) -> bool {
+        self.projects
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == project))
+    }
+    #[must_use]
+    pub fn allows_session(&self, session: &str) -> bool {
+        self.sessions
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == session))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Access {
@@ -10,7 +51,11 @@ pub struct Access {
 }
 
 #[derive(Clone)]
-pub struct SharingControl(watch::Sender<Access>, Arc<Mutex<Option<Totp>>>);
+pub struct SharingControl(
+    watch::Sender<Access>,
+    Arc<Mutex<Option<Totp>>>,
+    Arc<RwLock<CollaborationScope>>,
+);
 impl SharingControl {
     pub fn new(enabled: bool) -> Self {
         Self(
@@ -20,7 +65,19 @@ impl SharingControl {
             })
             .0,
             Arc::default(),
+            Arc::new(RwLock::new(CollaborationScope::default())),
         )
+    }
+
+    pub fn scope(&self) -> CollaborationScope {
+        self.2
+            .read()
+            .map_or_else(|_| CollaborationScope::default(), |scope| scope.clone())
+    }
+    pub fn set_scope(&self, scope: CollaborationScope) -> Result<(), String> {
+        scope.validate()?;
+        *self.2.write().map_err(|_| "协同范围不可用。")? = scope;
+        Ok(())
     }
 
     pub fn set_totp(&self, totp: Option<Totp>) {
@@ -90,5 +147,43 @@ impl SharingControl {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_scope_shares_everything_and_explicit_lists_narrow_access() {
+        let all = CollaborationScope::default();
+        assert!(all.allows_project("project"));
+        assert!(all.allows_session("session"));
+        let selected = CollaborationScope {
+            projects: Some(vec!["project".into()]),
+            sessions: Some(vec!["session".into()]),
+            read_only: true,
+        };
+        assert!(selected.allows_project("project"));
+        assert!(!selected.allows_project("other"));
+        assert!(selected.allows_session("session"));
+        assert!(!selected.allows_session("other"));
+        assert!(selected.read_only);
+    }
+
+    #[test]
+    fn scope_rejects_unbounded_or_control_character_ids() {
+        assert!(CollaborationScope {
+            projects: Some(vec!["bad\nproject".into()]),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(CollaborationScope {
+            sessions: Some((0..4097).map(|i| i.to_string()).collect()),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
     }
 }

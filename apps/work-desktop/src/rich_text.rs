@@ -615,6 +615,7 @@ impl Markdown<'_> {
                 .child(
                     self.blocks(children, self.spacing * 0.6)
                         .flex_1()
+                        .min_w_0()
                         .py(px(2.0)),
                 ),
             Tag::Ul | Tag::Ol => self.list(children, start),
@@ -636,6 +637,8 @@ impl Markdown<'_> {
         div()
             .flex()
             .flex_col()
+            .w_full()
+            .min_w_0()
             .gap(px(self.spacing / 3.0))
             .children(items.iter().enumerate().filter_map(|(index, item)| {
                 let Node::Element {
@@ -660,7 +663,10 @@ impl Markdown<'_> {
                 Some(
                     div()
                         .id(("item", index))
+                        .debug_selector(|| format!("markdown-list-item-{index}"))
                         .flex()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(8.0))
                         .when(!task, |row| {
                             row.child(
@@ -672,7 +678,7 @@ impl Markdown<'_> {
                                     .child(marker),
                             )
                         })
-                        .child(self.blocks(children, 4.0).flex_1()),
+                        .child(self.blocks(children, 4.0).flex_1().min_w_0()),
                 )
             }))
     }
@@ -1766,6 +1772,48 @@ mod tests {
                 "second table overflow at {width}"
             );
             assert!(note.top() > second.bottom());
+        }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn narrow_blockquote_lists_keep_rows_wide_and_do_not_overlap_following_blocks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let mut snapshot = crate::data::Snapshot::fixture();
+        snapshot.blocks = vec![work_core::MessageBlock::Text {
+            id: "narrow-quote-list".into(),
+            text: "# 建议直接提供给作者的表述\n\n> 需求：新增一种行内过程展示，按事件顺序逐项渲染。\n>\n> 1. 每组工具调用都应保持自己的宽度和顺序，长文本可以正常换行。\n> 2. 阶段性回复和工具结果不应覆盖后续正文。\n>\n> 与现有模式的边界需要保持清晰。\n\n## 需要作者确认的决定项\n\n1. 新增模式还是扩展现有模式。".into(),
+        }];
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(snapshot, None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            crate::Workbench::root(view, window, cx)
+        });
+        for width in [360., 430., 680.] {
+            cx.simulate_resize(gpui::size(px(width), px(820.)));
+            cx.run_until_parked();
+            let quote = cx.debug_bounds("markdown-block-1").unwrap();
+            let first = cx.debug_bounds("markdown-list-item-0").unwrap();
+            let second = cx.debug_bounds("markdown-list-item-1").unwrap();
+            let following = cx.debug_bounds("markdown-block-2").unwrap();
+            assert!(
+                first.size.width > px(120.),
+                "first row collapsed at {width}: {first:?}"
+            );
+            assert!(
+                second.size.width > px(120.),
+                "second row collapsed at {width}: {second:?}"
+            );
+            assert!(first.right() <= quote.right() && second.right() <= quote.right());
+            assert!(
+                following.top() > quote.bottom(),
+                "following block overlaps at {width}"
+            );
         }
     }
 

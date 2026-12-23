@@ -14,6 +14,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons_300.dart';
 import 'package:work_mobile/src/work_controls.dart';
+import 'package:work_mobile/src/work_code_view.dart';
 import 'package:work_mobile/src/work_theme.dart';
 import 'package:work_mobile/src/work_preferences.dart';
 import 'package:work_mobile/src/conversation/agent_model_picker.dart';
@@ -73,6 +74,153 @@ class _CountedMarks extends UnmodifiableListView<HistoryMark> {
 }
 
 void main() {
+  testWidgets(
+    'BTW bypasses the running prompt queue, polls and cancels only the side task',
+    (t) async {
+      final node = _BtwNode()
+        ..frame = _snapshot(status: 'running', messages: [_saved]);
+      final submission = await _open(t, node);
+      await t.pumpAndSettle();
+      await t.enterText(_input, '/bt');
+      await t.pump();
+      expect(_icon('加入消息队列'), findsOneWidget);
+      await t.enterText(_input, ' /btw 问题\n第二行 ');
+      await t.pump();
+      expect(_icon('加入消息队列'), findsNothing);
+      await t.tap(_icon('发送旁问'));
+      await t.pumpAndSettle();
+      expect(node.btwCalls, ['问题\n第二行']);
+      expect(submission.draft, isEmpty);
+      await t.pump(const Duration(seconds: 1));
+      await t.pump();
+      expect(node.btwCalls.last, 'status');
+      expect(find.text('部分回答', findRichText: true), findsOneWidget);
+      await t.enterText(_input, '还有呢');
+      await t.tap(_icon('提交旁问'));
+      await t.pumpAndSettle();
+      expect(node.btwCalls, contains('还有呢'));
+      await t.tap(_icon('停止旁问'));
+      await t.pumpAndSettle();
+      expect(node.btwCalls.last, 'cancel');
+      expect(node.aborts, 0);
+      expect(node.prompts, isEmpty);
+      expect(node.queuedTexts, isEmpty);
+      await t.tap(_icon('关闭旁问'));
+      await t.pumpAndSettle();
+      expect(_stop, findsOneWidget);
+      expect(find.text('部分回答', findRichText: true), findsNothing);
+      await t.pump(const Duration(seconds: 3));
+      expect(node.btwCalls.last, 'cancel');
+    },
+  );
+
+  testWidgets(
+    'BTW menu preserves the main draft and stops polling when the answer is done',
+    (t) async {
+      final node = _BtwNode()
+        ..status = 'BTW · done · queued 0\n\n问题\n\n**running**';
+      final submission = await _open(t, node, draft: '原草稿');
+      await t.pumpAndSettle();
+      await t.tap(_icon('会话操作'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('旁问'));
+      await t.pumpAndSettle();
+      expect(find.text('running', findRichText: true), findsOneWidget);
+      expect(_icon('停止旁问'), findsNothing);
+      await t.pump(const Duration(seconds: 3));
+      expect(node.btwCalls, ['status']);
+      await t.tap(_icon('关闭旁问'));
+      await t.pumpAndSettle();
+      expect(submission.draft, '原草稿');
+      await t.enterText(_input, '/btw-other 普通消息');
+      await t.pump();
+      await t.tap(_send);
+      await t.pumpAndSettle();
+      expect(node.prompts, ['/btw-other 普通消息']);
+    },
+  );
+
+  testWidgets(
+    'BTW with no arguments reopens status and hides without cancelling',
+    (t) async {
+      final node = _BtwNode()
+        ..status = 'BTW · done · queued 1 · recent history only\n\n第一条';
+      final submission = await _open(t, node, draft: '/btw');
+      await t.pumpAndSettle();
+      await t.tap(_icon('发送旁问'));
+      await t.pumpAndSettle();
+      expect(node.btwCalls, ['', 'status']);
+      expect(find.textContaining('1 条排队'), findsOneWidget);
+      expect(submission.draft, isEmpty);
+      node.status = 'BTW · running · queued 0\n\n下一条';
+      await t.pump(const Duration(seconds: 1));
+      await t.pump();
+      expect(find.text('下一条', findRichText: true), findsOneWidget);
+      await t.tap(_icon('关闭旁问'));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 3));
+      expect(node.btwCalls, ['', 'status', 'status']);
+      expect(node.aborts, 0);
+      expect(node.prompts, isEmpty);
+    },
+  );
+
+  testWidgets('BTW keeps attachments and does not submit to the main session', (
+    t,
+  ) async {
+    final node = _BtwNode();
+    final submission = await _open(t, node, draft: '/btw 解释一下');
+    await t.pumpAndSettle();
+    _picker('note.txt', 'hello');
+    await t.tap(_icon('添加附件'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('选择文件'));
+    await t.pumpAndSettle();
+    await t.tap(_icon('发送旁问'));
+    await t.pump();
+    expect(find.textContaining('旁问只支持文字'), findsOneWidget);
+    expect(find.text('note.txt'), findsOneWidget);
+    expect(submission.draft, '/btw 解释一下');
+    expect(node.btwCalls, isEmpty);
+    expect(node.prompts, isEmpty);
+  });
+
+  testWidgets('BTW unavailable never sends the question as a prompt', (
+    t,
+  ) async {
+    final node = _BtwNode()..supported = false;
+    final submission = await _open(t, node, draft: '/btw 私下询问');
+    await t.pumpAndSettle();
+    await t.tap(_icon('发送旁问'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('rpi-btw'), findsOneWidget);
+    expect(submission.draft, '/btw 私下询问');
+    expect(node.btwCalls, isEmpty);
+    expect(node.prompts, isEmpty);
+    await t.tap(_icon('关闭旁问'));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets(
+    'BTW late acknowledgement cannot erase a newer draft or resume polling after close',
+    (t) async {
+      final gate = Completer<String>();
+      final node = _BtwNode()..pending = gate;
+      final submission = await _open(t, node, draft: '/btw 示例');
+      await t.pumpAndSettle();
+      await t.tap(_icon('发送旁问'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      submission.changeDraft('编辑后的正文');
+      await t.tap(_icon('关闭旁问'));
+      await t.pumpAndSettle();
+      gate.complete('BTW started');
+      await t.pump(const Duration(seconds: 2));
+      expect(node.btwCalls, ['示例']);
+      expect(submission.draft, '编辑后的正文');
+    },
+  );
+
   testWidgets(
     'Goal ignores stale dialog confirmations and follows remote replacements',
     (t) async {
@@ -512,6 +660,22 @@ void main() {
     await t.pumpAndSettle();
   });
 
+  test('per-file change counts respect hunk lines resembling headers', () {
+    const patch =
+        '--- a/x.dart\n+++ b/x.dart\n@@ -1 +1 @@\n--- a/fake\n+++ b/fake\n'
+        '--- a/y.dart\n+++ b/y.dart\n@@ -1 +1,2 @@\n-old\n+first\n+second\n';
+    final code = WorkCodeContent(
+      patch,
+      isDiff: true,
+      completePatchSource: true,
+    );
+    expect(code.changedFiles, {'x.dart', 'y.dart'});
+    expect(code.filePatches['x.dart']!.added, 1);
+    expect(code.filePatches['y.dart']!.added, 2);
+    expect(code.filePatches['y.dart']!.removed, 1);
+    expect(code.filePatches['x.dart']!.lines, isNot(contains('+second')));
+  });
+
   testWidgets(
     'minimal mode keeps answers and file changes and toggles each turn',
     (t) async {
@@ -557,11 +721,26 @@ void main() {
           .toList();
       expect(visible(), containsAll(['修改文件', '修改完成', '下一步', '第二条回答']));
       expect(visible(), isNot(contains('开始修改')));
-      expect(find.text('执行过程'), findsNWidgets(2));
-      expect(find.text('6 s'), findsOneWidget);
-      expect(find.text('已修改 1 个文件'), findsOneWidget);
-      expect(find.text('+1 −1'), findsOneWidget);
-      expect(find.byTooltip('有未成功的工具'), findsOneWidget);
+      expect(find.text('执行过程'), findsOneWidget);
+      expect(find.text('已用时 6 s'), findsOneWidget);
+      final changes = find.text('已更改 1 个文件');
+      expect(changes, findsOneWidget);
+      expect(find.text('+1 −1', findRichText: true), findsNWidgets(2));
+      expect(find.byTooltip('执行过程 · 1 次工具调用 · 有工具失败'), findsOneWidget);
+      expect(find.text('1 次调用'), findsNothing);
+      await t.tap(changes);
+      await t.pumpAndSettle();
+      expect(find.text('demo.dart'), findsNothing);
+      await t.tap(changes);
+      await t.pumpAndSettle();
+      await t.tap(find.text('demo.dart'));
+      await t.pumpAndSettle();
+      expect(
+        t.widget<WorkCodeView>(find.byType(WorkCodeView)).code.completePatch,
+        contains('-old\n+new'),
+      );
+      await t.tap(find.byTooltip('关闭'));
+      await t.pumpAndSettle();
       expect(find.text('思考过程'), findsNothing);
       final first = find.byKey(
         const ValueKey<(String, Object)>(('process-summary', 'q')),
@@ -586,7 +765,7 @@ void main() {
   );
 
   testWidgets(
-    'minimal live bar opens the current turn and folds it on settlement',
+    'minimal inline activity opens the current turn and folds it on settlement',
     (t) async {
       _display(t, const Size(360, 740), scale: 1);
       final prefs = ValueNotifier(const WorkPreferences(minimalActivity: true));
@@ -602,7 +781,14 @@ void main() {
       await t.pump();
       await t.pump();
       expect(find.text('正在运行命令'), findsOneWidget);
-      expect(find.text('1 次调用'), findsOneWidget);
+      expect(find.text('1 次调用'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(ListView),
+          matching: find.text('正在运行命令'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('bash'), findsNothing);
       await t.tap(find.text('正在运行命令'));
       await t.pump();
@@ -618,7 +804,7 @@ void main() {
       node.emit('agent_settled', 12, {'outcome': 'completed'});
       await t.pumpAndSettle();
       expect(find.text('bash'), findsNothing);
-      expect(find.text('执行过程'), findsOneWidget);
+      expect(find.byTooltip('执行过程 · 1 次工具调用'), findsOneWidget);
       expect(
         t
             .widgetList<ChatMessageTile>(find.byType(ChatMessageTile))
@@ -626,6 +812,68 @@ void main() {
         isTrue,
       );
       expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'minimal mode shows streaming text after thinking and folds previous steps',
+    (t) async {
+      final prefs = ValueNotifier(const WorkPreferences(minimalActivity: true));
+      addTearDown(prefs.dispose);
+      final node = _Node()..frame = _snapshot(messages: [_saved]);
+      await _open(t, node, preferences: prefs);
+      await t.pumpAndSettle();
+      node.emit('agent_start', 8);
+      node.emit('message_update', 9, {
+        'messageId': 'a',
+        'eventType': 'thinking_delta',
+        'contentIndex': 0,
+        'delta': '推理内容',
+      });
+      await t.pump();
+      await t.pump();
+      expect(find.text('正在思考'), findsOneWidget);
+      expect(find.text('推理内容', findRichText: true), findsNothing);
+      node.emit('message_update', 10, {
+        'messageId': 'a',
+        'eventType': 'text_delta',
+        'contentIndex': 1,
+        'delta': '我先检查',
+      });
+      await t.pump();
+      await t.pump();
+      expect(find.text('我先检查', findRichText: true), findsOneWidget);
+      node.emit('message_end', 11, {
+        'message': {'role': 'assistant', 'id': 'a', 'content': '我先检查'},
+      });
+      node.emit('tool_execution_start', 12, {
+        'toolCallId': 'tool',
+        'toolName': 'read',
+      });
+      await t.pump();
+      await t.pump();
+      expect(find.text('我先检查', findRichText: true), findsNothing);
+      node.emit('tool_execution_end', 13, {
+        'toolCallId': 'tool',
+        'isError': true,
+      });
+      node.emit('message_update', 14, {
+        'messageId': 'b',
+        'eventType': 'text_delta',
+        'delta': '已找到',
+      });
+      await t.pump();
+      await t.pump();
+      expect(find.text('已找到', findRichText: true), findsOneWidget);
+      expect(find.text('正在回复'), findsOneWidget);
+      node.emit('message_end', 15, {
+        'message': {'role': 'assistant', 'id': 'b', 'content': '已找到原因'},
+      });
+      node.emit('agent_settled', 16, {'outcome': 'completed'});
+      await t.pumpAndSettle();
+      expect(find.text('已找到原因', findRichText: true), findsOneWidget);
+      expect(find.text('正在回复'), findsNothing);
+      expect(find.byTooltip('执行过程 · 1 次工具调用 · 有工具失败'), findsOneWidget);
     },
   );
 
@@ -5578,6 +5826,34 @@ class _RuntimeConfiguration extends Fake implements RuntimeConfiguration {
   final Set<String> commands;
   @override
   String get protocol => 'rpi';
+}
+
+class _BtwNode extends _Node {
+  _BtwNode() {
+    commands.addAll({'execute_command', 'queue_message'});
+  }
+  bool supported = true;
+  final btwCalls = <String>[];
+  String status = 'BTW · running · queued 0\n\n问题\n\n部分回答';
+  Completer<String>? pending;
+  @override
+  Future<bool> hasBtwCommand(String id) async => supported;
+  @override
+  Future<String> btw(
+    String id,
+    String args, {
+    required bool Function() isCurrent,
+  }) async {
+    expect(id, 'conversation');
+    expect(isCurrent(), isTrue);
+    btwCalls.add(args);
+    if (pending != null) return pending!.future;
+    return switch (args) {
+      'status' => status,
+      'cancel' => 'BTW · cancelled · queued 0\n\n已取消',
+      _ => 'BTW started',
+    };
+  }
 }
 
 class _Node extends Fake implements WorkNode {

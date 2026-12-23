@@ -171,9 +171,13 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
         'available' => _UpdatePhase.available,
         'unpublished' => _UpdatePhase.unpublished,
         'current' => _UpdatePhase.current,
-        _ => throw PlatformException(code: 'update', message: '无法识别更新状态。'),
+        _ => throw PlatformException(
+          code: 'update',
+          message: _unknownUpdateStatus,
+        ),
       };
       _phase = phase;
+      _restoreProgress(update?['progress']);
       _version = update?['version'] as String?;
       _releaseNotes = update?['notes'] as String?;
     } on PlatformException catch (error) {
@@ -230,19 +234,42 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  double? get _fraction =>
-      _phase == _UpdatePhase.downloading &&
-          _stage == 'downloading' &&
-          _total > 0
-      ? _received / _total
-      : null;
+  void _restoreProgress(Object? value) {
+    _received = _total = 0;
+    if (value case {'received': final int received, 'total': final int total}
+        when received > 0 && received <= total) {
+      _received = received;
+      _total = total;
+    }
+  }
+
+  bool get _resumable => _phase == _UpdatePhase.available && _received > 0;
+
+  double? get _fraction {
+    if (_total <= 0) return null;
+    if (_resumable) return _received / _total;
+    if (_phase != _UpdatePhase.downloading || _stage == 'verifying') {
+      return null;
+    }
+    if (_stage != 'downloading' && _received == 0) return null;
+    return _received / _total;
+  }
+
+  String get _amount {
+    String size(int bytes) => (bytes / 1000000).toStringAsFixed(1);
+    return '${_received * 100 ~/ _total}%\n${size(_received)} / ${size(_total)} MB';
+  }
 
   String _downloadLabel(BuildContext context) {
     if (_stage == 'verifying') {
       return context.tr('正在校验安装包…', 'Verifying update…');
     }
     if (_stage == 'retrying') {
-      return context.tr('正在尝试其他下载地址…', 'Trying another download source…');
+      final label = context.tr(
+        '正在尝试其他下载地址…',
+        'Trying another download source…',
+      );
+      return _received > 0 ? '$label\n$_amount' : label;
     }
     final fraction = _fraction;
     if (fraction == null) {
@@ -251,12 +278,9 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
         'Preparing to download $_version…',
       );
     }
-    final percent = _received * 100 ~/ _total;
-    String size(int bytes) => (bytes / 1000000).toStringAsFixed(1);
-    final amount = '${size(_received)} / ${size(_total)} MB';
     return context.tr(
-      '正在下载 $_version · $percent%\n$amount',
-      'Downloading $_version · $percent%\n$amount',
+      '正在下载 $_version · $_amount',
+      'Downloading $_version · $_amount',
     );
   }
 
@@ -264,7 +288,6 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
     if (_busy || _disposed || _phase != _UpdatePhase.available) return;
     _phase = _UpdatePhase.downloading;
     _stage = 'preparing';
-    _received = _total = 0;
     _request = ++_nextRequest;
     _channel.setMethodCallHandler(_onProgress);
     _feedback = null;
@@ -274,6 +297,7 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
       _phase = _UpdatePhase.ready;
     } on PlatformException catch (error) {
       _phase = _UpdatePhase.available;
+      _restoreProgress(error.details);
       _feedback = _updateFeedback(error, (
         '下载更新失败，请重试。',
         'Could not download the update. Try again.',
@@ -417,7 +441,7 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
           trailing: const Icon(Icons.chevron_right),
           onTap: _busy ? null : () => _editSources(context),
         ),
-      if (_busy) LinearProgressIndicator(value: _fraction),
+      if (_busy || _resumable) LinearProgressIndicator(value: _fraction),
       Padding(
         padding: const EdgeInsets.all(10),
         child: Semantics(
@@ -444,6 +468,10 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
               _UpdatePhase.unpublished => context.tr(
                 '最新发布尚未提供正式 Android 更新包。',
                 'The latest release has no official Android update package yet.',
+              ),
+              _UpdatePhase.available when _resumable => context.tr(
+                '已下载 $_version · $_amount',
+                'Downloaded $_version · $_amount',
               ),
               _UpdatePhase.available => context.tr(
                 '发现新版本 $_version。',
@@ -501,7 +529,11 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
             if (_phase == _UpdatePhase.available)
               FilledButton(
                 onPressed: _busy ? null : _download,
-                child: Text(context.tr('下载更新', 'Download update')),
+                child: Text(
+                  _resumable
+                      ? context.tr('继续下载', 'Resume download')
+                      : context.tr('下载更新', 'Download update'),
+                ),
               ),
             if (_phase == _UpdatePhase.ready)
               FilledButton(
@@ -514,36 +546,71 @@ class AndroidUpdates extends ChangeNotifier with WidgetsBindingObserver {
   );
 }
 
+const _unknownUpdateStatus = 'unknown_status';
+
+const _updateErrorMessages = <String, (String, String)>{
+  _unknownUpdateStatus: ('无法识别更新状态。', 'Unrecognized update status.'),
+  'invalid_automatic_settings': (
+    '无效的自动更新设置。',
+    'Invalid automatic update setting.',
+  ),
+  'check_required': ('请先检查更新。', 'Check for updates first.'),
+  'download_required': ('请先下载更新。', 'Download the update first.'),
+  'operation_busy': (
+    '已有更新操作正在进行。',
+    'An update operation is already in progress.',
+  ),
+  'update_failed': (
+    '更新失败，请检查网络或设备存储后重试。',
+    'Update failed. Check your connection or device storage and try again.',
+  ),
+  'arm64_required': (
+    '正式更新包仅支持 ARM64 设备。',
+    'Official update packages support ARM64 devices only.',
+  ),
+  'invalid_release': (
+    '无法识别更新源上的正式版本。',
+    'Could not identify the official release from the update source.',
+  ),
+  'checksum_missing': (
+    '发布文件缺少有效的 SHA-256 校验值。',
+    'The release file has no valid SHA-256 checksum.',
+  ),
+  'checksum_failed': (
+    '更新包的大小或 SHA-256 校验失败。',
+    'The update failed its size or SHA-256 check.',
+  ),
+  'package_unreadable': (
+    '无法读取更新包，需重新下载。',
+    'Could not read the update package. Download it again.',
+  ),
+  'package_mismatch': (
+    '更新包与当前应用不匹配，或版本号偏低。',
+    'The update package does not match this app or its version is too old.',
+  ),
+  'signature_mismatch': (
+    '更新包签名与当前安装不一致。请使用同一签名的正式版本。',
+    'The update signature does not match the installed app. Use an official release with the same signature.',
+  ),
+  'return_to_app': (
+    '请返回 ParaPi 后重试安装。',
+    'Return to ParaPi and try installing again.',
+  ),
+  'size_exceeded': (
+    '下载超出发布文件大小。',
+    'The download exceeded the published file size.',
+  ),
+  'invalid_source': (
+    '更新来源配置无效。',
+    'The configured update source is invalid.',
+  ),
+  'unofficial_source': (
+    '已拒绝非官方更新地址。',
+    'An unofficial update address was rejected.',
+  ),
+};
+
 (String, String) _updateFeedback(
   PlatformException error,
   (String, String) fallback,
-) {
-  final message = error.message;
-  if (message == null) return fallback;
-  // The Android updater currently reports its own errors as Chinese text.
-  final english = switch (message) {
-    '无法识别更新状态。' => 'Unrecognized update status.',
-    '无效的自动更新设置。' => 'Invalid automatic update setting.',
-    '请先检查更新。' => 'Check for updates first.',
-    '请先下载更新。' => 'Download the update first.',
-    '已有更新操作正在进行。' => 'An update operation is already in progress.',
-    '更新失败，请检查网络或设备存储后重试。' =>
-      'Update failed. Check your connection or device storage and try again.',
-    '正式更新包仅支持 ARM64 设备。' =>
-      'Official update packages support ARM64 devices only.',
-    '无法识别 GitHub 上的正式版本。' => 'Could not identify the official GitHub release.',
-    '发布文件缺少有效的 SHA-256 校验值。' =>
-      'The release file has no valid SHA-256 checksum.',
-    '更新包的大小或 SHA-256 校验失败。' => 'The update failed its size or SHA-256 check.',
-    '无法读取更新包，需重新下载。' => 'Could not read the update package. Download it again.',
-    '更新包与当前应用不匹配，或版本号偏低。' =>
-      'The update package does not match this app or its version is too old.',
-    '更新包签名与当前安装不一致。请使用同一签名的正式版本。' => 'The update signature does not match the installed app. Use an official release with the same signature.',
-    '请返回 ParaPi 后重试安装。' => 'Return to ParaPi and try installing again.',
-    '下载超出发布文件大小。' => 'The download exceeded the published file size.',
-    '更新来源配置无效。' => 'The configured update source is invalid.',
-    '已拒绝非官方更新地址。' => 'An unofficial update address was rejected.',
-    _ => message,
-  };
-  return (message, english);
-}
+) => _updateErrorMessages[error.message] ?? fallback;

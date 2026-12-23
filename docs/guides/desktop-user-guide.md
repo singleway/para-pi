@@ -52,11 +52,15 @@ The title shows the project and session, prefixed by the node for remote or mult
 - Press **⌘K** (Ctrl+K on Windows/Linux) to search projects and sessions across connected nodes. Type `>` for actions. Use **⌘F** or **Ctrl+F** for loaded messages, then **Search all history** for older messages or **Include tool output** for tool results. Enter and Shift+Enter move between matches.
 - Use the session menu to rename, pin, archive or restore. Archives sync across devices. Recover hidden projects and archives at the bottom of the sidebar. Hiding affects only this device. Removing a project from the node hides it everywhere but keeps files and history. Add the same directory to regain access.
 - Open **Context** below the composer for the current node and model. Open Settings via the gear or **⌘,** / **Ctrl+,**.
-- Click **Help** beside **New Conversation**, then choose **Scratch Project**, another folder, or the current project to start a regular local rpi session. **Settings → General → Scratch Conversation Directory** sets the default folder for Help and new conversations. The folder and history persist. Attach screenshots, copy replies, stop a run or use enabled desktop tools. Reopen, archive or delete the conversation from the sidebar.
+- Click **Help** beside **New Conversation** to start a regular local rpi session. Choose a scratch folder, another folder or the current project. Attach screenshots, copy replies, stop a run or use enabled desktop tools. Reopen, archive or delete the conversation from the sidebar.
+
+Choose **New Scratch Folder** from **New Conversation** or **Help** on the local node. Each choice creates a dated subfolder with a short ID under **Settings → General → Scratch Conversation Directory** and a separate **Scratch Project** in the sidebar. Messages and forks keep that folder. Other devices use the project path recorded by the node. Turn off **Separate folder for each scratch conversation** to share the root folder again. Existing conversations keep their original folders.
+
+Click **⋯** beside the conversation title to see the working folder. On the local node, choose **Reveal in File Manager**. Deleting a conversation keeps the folder and its files. Check for other conversations and forks before cleaning it up. Drafts and attachment copies still use project and session storage in the application data folder.
 
 ## Drafts, follow-ups and approvals
 
-Choose **Minimal** under **Settings → Appearance → Execution display** or use **⋯** beside the conversation title. Click the progress line above the composer to inspect reasoning, tools and progress replies. After the turn ends, click **Activity** to expand that turn. Final replies, changed files, approvals and errors remain visible. This preference applies to the current device.
+Choose **Minimal** under **Settings → Appearance → Execution display** or use **⋯** beside the conversation title. The current reply streams below the question. Click the progress line or the elapsed time after completion to inspect reasoning, tools and earlier steps. Final replies, changed files, approvals and errors remain visible. This preference applies to the current device.
 
 Enter sends and Shift+Enter inserts a line break. Let the input method finish composing first. Use `@` to reference project files or **+** to attach. Supported sessions also accept files pasted from the system file manager, dragged files and pasted screenshots. Copy images and files from messages using their copy buttons. Link-only attachments copy as URLs.
 
@@ -75,6 +79,8 @@ Desktop restores drafts by node, project and session, including attachment copie
 | Switch sessions or restart | Local items wait for the original session even after switching. Disconnecting or exiting stops delivery. After restart, **Local · Review** items are paused. Check history, queue and model before acting on each one. |
 
 Answer questions above the composer. Choose an option or enter a custom response when allowed, then submit. Review recorded answers in the transcript. Handle approvals separately. For unknown outcomes, use **Verify Delivery** to check the receipt or reload the session without resending. Expand or copy errors for details. Compact context if full or switch an unavailable model. The draft and attachments survive compaction.
+
+Native rpi sessions check for automatic compaction before a run and after tool results. Change `compaction.enabled`, `compaction.reserveTokens` or `compaction.keepRecentTokens` in the rpi runtime's `settings.json`, then reopen the native session. The trigger uses the model window minus `reserveTokens`. ParaPi shows compaction progress and lets you inspect the latest summary from the context indicator. The original entries remain in the session history. An individual request rejected by a provider, including an HTTP 413 response, can still need manual recovery. [rpi compaction behavior and settings](https://github.com/bigfish1913/pi-rust/blob/v1.4.0/docs/agent/context-compaction.md)
 
 With `rpi-btw` loaded, use `/btw question` for a separate answer while work continues. Open with `/btw` and stop with `/btw cancel`.
 

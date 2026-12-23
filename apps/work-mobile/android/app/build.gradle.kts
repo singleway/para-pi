@@ -59,6 +59,7 @@ kotlin {
 
 dependencies {
     implementation("com.google.mlkit:common:18.11.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

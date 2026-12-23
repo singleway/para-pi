@@ -51,6 +51,12 @@ impl work_http_component::RemoteAccessOwner for RemoteAccess {
     fn configure(&self, request: work_http_component::Configure) -> Result<(), String> {
         crate::http::configure(request)
     }
+    fn collaboration_scope(&self) -> work_http_component::CollaborationScope {
+        crate::http::collaboration_scope()
+    }
+    fn set_scope(&self, scope: work_http_component::CollaborationScope) -> Result<(), String> {
+        crate::http::set_collaboration_scope(scope)
+    }
     fn begin_two_factor_setup(&self, replace: bool) -> Result<String, String> {
         crate::http::begin_two_factor_setup(replace)
     }

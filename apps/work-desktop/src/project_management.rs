@@ -165,6 +165,7 @@ pub(crate) enum Registration {
     Scratch {
         name: String,
         path: std::path::PathBuf,
+        isolated: bool,
     },
     Verify(Lookup),
 }
@@ -185,14 +186,37 @@ impl Registration {
     pub(crate) async fn run(self, client: &WorkspaceClient) -> ResultState {
         let (name, path) = match self {
             Self::Register { name, path } => (name, path),
-            Self::Scratch { name, path } => {
+            Self::Scratch {
+                name,
+                path,
+                isolated,
+            } => {
                 if !client.is_local() {
                     return ResultState::Rejected("Local workbench directory unavailable".into());
                 }
-                match super::help::scratch_directory(&path) {
-                    Ok(path) => (name, path),
+                let root = match super::help::scratch_directory(&path) {
+                    Ok(root) => root,
                     Err(error) => return ResultState::Rejected(error.to_string()),
+                };
+                if isolated {
+                    let child = super::help::scratch_child();
+                    let path = path.join(format!("scratch-{child}"));
+                    let name = format!("{name} · {child}");
+                    // Never register an existing folder or silently fall back to the shared root.
+                    return match bounded(
+                        "新建临时目录",
+                        client.create_project_directory(&name, &path, false),
+                    )
+                    .await
+                    {
+                        Ok(project) if !project.id.is_empty() && !project.path.is_empty() => {
+                            ResultState::Registered(project)
+                        }
+                        Err(error) => ResultState::Rejected(error.to_string()),
+                        Ok(_) => ResultState::InvalidDirectory,
+                    };
                 }
+                (name, root)
             }
             Self::Verify(lookup) => return lookup.verify(client).await,
         };

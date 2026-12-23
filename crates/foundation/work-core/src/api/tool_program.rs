@@ -5,6 +5,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Shared pagination policy for tool-program queries.
+///
+/// Keep these values in the wire contract crate so native and remote clients
+/// construct equivalent bounded requests.
+pub const TOOL_PROGRAM_DEFAULT_DIRECTION: &str = "newestFirst";
+pub const TOOL_PROGRAM_DEFAULT_CHILD_LIMIT: u64 = 8;
+pub const TOOL_PROGRAM_DEFAULT_PAGE_BYTES: u64 = 32 * 1024;
+pub const TOOL_PROGRAM_DEFAULT_BODY_LIMIT: u64 = 8;
+pub const TOOL_PROGRAM_DEFAULT_BODY_BYTES: u64 = 64 * 1024;
+pub const TOOL_PROGRAM_SNAPSHOT_PAGE_BYTES: u64 = 128 * 1024;
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolProgramCursor {

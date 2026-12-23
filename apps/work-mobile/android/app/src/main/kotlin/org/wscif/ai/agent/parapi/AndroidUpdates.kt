@@ -16,7 +16,6 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /** The install source is independent of the connected Work node. */
@@ -57,17 +56,17 @@ internal class AndroidUpdates(private val activity: MainActivity) {
             "setAutomatic" -> {
                 val enabled = call.arguments as? Boolean
                 if (enabled == null) {
-                    result.error("update", "无效的自动更新设置。", null)
+                    result.error("update", UpdateErrorCode.INVALID_AUTOMATIC_SETTINGS, null)
                 } else {
                     preferences.edit().putBoolean("automatic", enabled).apply()
                     result.success(null)
                 }
             }
             "setSources" -> run(result) {
-                val values = call.arguments as? Map<*, *> ?: throw UpdateError("更新来源配置无效。")
+                val values = call.arguments as? Map<*, *> ?: throw UpdateError(UpdateErrorCode.INVALID_SOURCE)
                 val editor = preferences.edit()
                 for (key in defaults.keys) {
-                    val text = (values[key] as? String)?.trim() ?: throw UpdateError("更新来源配置无效。")
+                    val text = (values[key] as? String)?.trim() ?: throw UpdateError(UpdateErrorCode.INVALID_SOURCE)
                     if (text.isEmpty()) editor.remove("source.$key")
                     else editor.putString("source.$key", configuredUrl(text).toASCIIString())
                 }
@@ -77,7 +76,7 @@ internal class AndroidUpdates(private val activity: MainActivity) {
                 null
             }
             "check" -> run(result) { check() }
-            "download" -> run(result) {
+            "download" -> run(result, download = true) {
                 val request = call.arguments as? Number
                 download { stage, received, total ->
                     if (request != null) activity.runOnUiThread {
@@ -92,8 +91,8 @@ internal class AndroidUpdates(private val activity: MainActivity) {
                 null
             }
             "install" -> run(result, complete = ::openInstaller) {
-                val selected = release ?: throw UpdateError("请先检查更新。")
-                val file = prepared ?: throw UpdateError("请先下载更新。")
+                val selected = release ?: throw UpdateError(UpdateErrorCode.CHECK_REQUIRED)
+                val file = prepared ?: throw UpdateError(UpdateErrorCode.DOWNLOAD_REQUIRED)
                 validatePackage(file, selected)
                 file
             }
@@ -101,20 +100,21 @@ internal class AndroidUpdates(private val activity: MainActivity) {
         }
     }
 
-    private fun <T> run(result: MethodChannel.Result, complete: (T) -> Any? = { it }, work: () -> T) {
+    private fun <T> run(result: MethodChannel.Result, download: Boolean = false, complete: (T) -> Any? = { it }, work: () -> T) {
         if (busy) {
-            result.error("update", "已有更新操作正在进行。", null)
+            result.error("update", UpdateErrorCode.OPERATION_BUSY, null)
             return
         }
         busy = true
         worker.execute {
             val outcome = runCatching(work)
+            val saved = if (download && outcome.isFailure) release?.let(::savedProgress) else null
             activity.runOnUiThread {
                 busy = false
                 outcome.mapCatching(complete).fold(
                     onSuccess = result::success,
                     onFailure = { error ->
-                        result.error("update", (error as? UpdateError)?.message ?: "更新失败，请检查网络或设备存储后重试。", null)
+                        result.error("update", (error as? UpdateError)?.code ?: UpdateErrorCode.UPDATE_FAILED, saved)
                     },
                 )
             }
@@ -123,7 +123,7 @@ internal class AndroidUpdates(private val activity: MainActivity) {
 
     private fun check(): Map<String, Any> {
         if (!Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
-            throw UpdateError("正式更新包仅支持 ARM64 设备。")
+            throw UpdateError(UpdateErrorCode.ARM64_REQUIRED)
         }
         val publisher = configuredUrl(defaults.getValue("metadata"))
         val cdn = configuredUrl(source("cdn"))
@@ -137,7 +137,7 @@ internal class AndroidUpdates(private val activity: MainActivity) {
                 val version = tag.removePrefix("v")
                 val rank = versionRank(version)
                 if (tag == version || rank == null || metadata.optBoolean("draft") || metadata.optBoolean("prerelease")) {
-                    throw UpdateError("无法识别更新源上的正式版本。")
+                    throw UpdateError(UpdateErrorCode.INVALID_RELEASE)
                 }
                 val assets = metadata.getJSONArray("assets")
                 val published = (0 until assets.length()).map { assets.getJSONObject(it) }
@@ -148,7 +148,7 @@ internal class AndroidUpdates(private val activity: MainActivity) {
                 val candidate = if (size in 1..MAX_APK && published.count { it.optString("name") == "$name.sha256" } == 1) {
                     Release(version, size, name).takeIf { current == null || rank > current }
                 } else {
-                    if (endpoint != sources.last()) throw UpdateError("更新来源配置无效。")
+                    if (endpoint != sources.last()) throw UpdateError(UpdateErrorCode.INVALID_SOURCE)
                     null
                 }
                 val notes = (metadata.opt("body") as? String).orEmpty()
@@ -163,97 +163,74 @@ internal class AndroidUpdates(private val activity: MainActivity) {
             candidate != null -> mapOf(
                 "status" to "available", "version" to version,
                 "ready" to (prepared?.isFile == true), "notes" to notes,
+                "progress" to savedProgress(candidate),
             )
             current != null && rank <= current -> mapOf("status" to "current")
             else -> mapOf("status" to "unpublished")
         }
     }
 
+    private fun target(selected: Release) = File(directory, "v${selected.version}-${selected.name}")
+
+    private fun savedProgress(selected: Release): Map<String, Long> {
+        val saved = AndroidUpdateDownload.savedBytes(target(selected), selected.bytes)
+        return mapOf("received" to saved, "total" to selected.bytes)
+    }
+
     private fun download(progress: (String, Long, Long) -> Unit) {
-        val selected = release ?: throw UpdateError("请先检查更新。")
+        val selected = release ?: throw UpdateError(UpdateErrorCode.CHECK_REQUIRED)
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException()
-        val target = File(directory, "v${selected.version}-${selected.name}")
+        val target = target(selected)
         val expiry = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
         directory.listFiles()?.filter { it != target && it.lastModified() < expiry }?.forEach { it.delete() }
         prepared = null
-        val partial = File.createTempFile("download-", ".apk", directory)
-        try {
-            val cdn = configuredUrl(source("cdn"))
-            val accelerator = source("accelerator").takeIf { it.isNotBlank() }?.let(::configuredUrl)
-            fun asset(base: URI) = URI("${base.toASCIIString().trimEnd('/')}/download/v${selected.version}/${selected.name}")
-            val primary = configuredUrl(source("releases"))
-            val fallback = androidUpdateSources(asset(defaultAndroidReleaseBase), cdn, accelerator)
-            val candidates = (listOfNotNull(asset(primary).takeIf { sourceOverride("releases").isNotEmpty() || primary != defaultAndroidReleaseBase }) + fallback).distinct()
-            var retry = false
-            val verified = tryAndroidUpdateSources(candidates) { source ->
-                // Each source writes a new file from byte zero.
-                progress(if (retry) "retrying" else "preparing", 0L, selected.bytes)
-                retry = true
-                verifiedPackage(source, selected, target, partial) { stage, received ->
-                    progress(stage, received, selected.bytes)
-                }
+        val cdn = configuredUrl(source("cdn"))
+        val accelerator = source("accelerator").takeIf { it.isNotBlank() }?.let(::configuredUrl)
+        fun asset(base: URI) = URI("${base.toASCIIString().trimEnd('/')}/download/v${selected.version}/${selected.name}")
+        val primary = configuredUrl(source("releases"))
+        val fallback = androidUpdateSources(asset(defaultAndroidReleaseBase), cdn, accelerator)
+        val candidates = (listOfNotNull(asset(primary).takeIf { sourceOverride("releases").isNotEmpty() || primary != defaultAndroidReleaseBase }) + fallback).distinct()
+        var retry = false
+        val verified = tryAndroidUpdateSources(candidates) { source ->
+            progress(if (retry) "retrying" else "preparing", AndroidUpdateDownload.savedBytes(target, selected.bytes), selected.bytes)
+            retry = true
+            val line = readText(URI("$source.sha256"), 1024).trim()
+            val expected = Regex("([a-fA-F0-9]{64})[ \t]+\\*?${Regex.escape(selected.name)}").matchEntire(line)?.groupValues?.get(1)?.lowercase()
+                ?: throw UpdateError(UpdateErrorCode.CHECKSUM_MISSING)
+            val file = AndroidUpdateDownload(target, selected.bytes, expected).download(
+                connect = { offset -> openConnection(source, offset = offset) },
+                progress = { stage, received -> progress(stage, received, selected.bytes) },
+            )
+            try {
+                validatePackage(file, selected)
+            } catch (error: UpdateError) {
+                if (file != target) file.delete()
+                throw error
             }
-            if (verified != target && !verified.renameTo(target)) throw IOException()
-            prepared = target
-        } finally {
-            partial.delete()
+            file
         }
-    }
-
-    private fun verifiedPackage(
-        source: URI, selected: Release, cached: File, partial: File,
-        progress: (String, Long) -> Unit,
-    ): File {
-        val line = readText(URI("$source.sha256"), 1024).trim()
-        val expected = Regex("([a-fA-F0-9]{64})[ \\t]+\\*?${Regex.escape(selected.name)}").matchEntire(line)?.groupValues?.get(1)?.lowercase()
-            ?: throw UpdateError("发布文件缺少有效的 SHA-256 校验值。")
-        if (cached.isFile && cached.length() == selected.bytes) {
-            progress("verifying", selected.bytes)
-            if (cached.inputStream().use { digest(it, selected.bytes) } == expected) {
-                validatePackage(cached, selected)
-                return cached
-            }
-        }
-        progress("downloading", 0L)
-        val checksum = fetch(source) { input ->
-            partial.outputStream().use { output ->
-                var lastReport = SystemClock.elapsedRealtime()
-                digest(input, selected.bytes) { bytes, count, received ->
-                    output.write(bytes, 0, count)
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastReport >= 200 || received == selected.bytes) {
-                        lastReport = now
-                        progress("downloading", received)
-                    }
-                }
-            }
-        }
-        progress("verifying", partial.length())
-        if (partial.length() != selected.bytes || checksum != expected) {
-            throw UpdateError("更新包的大小或 SHA-256 校验失败。")
-        }
-        validatePackage(partial, selected)
-        return partial
+        if (verified != target && !verified.renameTo(target)) throw IOException()
+        prepared = target
     }
 
     private fun validatePackage(file: File, selected: Release) {
         @Suppress("DEPRECATION")
         val archive = manager.getPackageArchiveInfo(file.path, signingFlags)
-            ?: throw UpdateError("无法读取更新包，需重新下载。")
+            ?: throw UpdateError(UpdateErrorCode.PACKAGE_UNREADABLE)
         val installed = installedPackage()
         if (archive.packageName != activity.packageName || archive.versionName != selected.version ||
             versionCode(archive) <= versionCode(installed)) {
-            throw UpdateError("更新包与当前应用不匹配，或版本号偏低。")
+            throw UpdateError(UpdateErrorCode.PACKAGE_MISMATCH)
         }
         val signers = signers(installed)
         if (signers.isEmpty() || signers != signers(archive)) {
-            throw UpdateError("更新包签名与当前安装不一致。请使用同一签名的正式版本。")
+            throw UpdateError(UpdateErrorCode.SIGNATURE_MISMATCH)
         }
     }
 
     private fun openInstaller(file: File): String {
         if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) {
-            throw UpdateError("请返回 ParaPi 后重试安装。")
+            throw UpdateError(UpdateErrorCode.RETURN_TO_APP)
         }
         if (Build.VERSION.SDK_INT >= 26 && !manager.canRequestPackageInstalls()) {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
@@ -285,10 +262,16 @@ internal class AndroidUpdates(private val activity: MainActivity) {
         info.signingInfo?.apkContentsSigners
     } else info.signatures).orEmpty().map { it.toCharsString() }.toSet()
 
-    private fun readText(uri: URI, limit: Int, metadata: Boolean = false): String = fetch(uri, metadata) { input ->
-        val bytes = input.readNBytesCompat(limit + 1)
-        if (bytes.size > limit) throw IOException()
-        bytes.toString(Charsets.UTF_8)
+    private fun readText(uri: URI, limit: Int, metadata: Boolean = false): String {
+        val connection = openConnection(uri, metadata)
+        try {
+            if (connection.responseCode != 200) throw IOException()
+            val bytes = connection.inputStream.use { it.readNBytesCompat(limit + 1) }
+            if (bytes.size > limit) throw IOException()
+            return bytes.toString(Charsets.UTF_8)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun InputStream.readNBytesCompat(limit: Int): ByteArray {
@@ -304,44 +287,27 @@ internal class AndroidUpdates(private val activity: MainActivity) {
         return output.toByteArray()
     }
 
-    private fun digest(input: InputStream, limit: Long, write: (ByteArray, Int, Long) -> Unit = { _, _, _ -> }): String {
-        val sha = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(32 * 1024)
-        val deadline = SystemClock.elapsedRealtime() + 5 * 60_000
-        var total = 0L
-        while (true) {
-            if (SystemClock.elapsedRealtime() > deadline) throw IOException()
-            val count = input.read(buffer)
-            if (count < 0) break
-            total += count
-            if (total > limit) throw UpdateError("下载超出发布文件大小。")
-            sha.update(buffer, 0, count)
-            write(buffer, count, total)
-        }
-        return sha.digest().joinToString("") { "%02x".format(it) }
-    }
-
     private fun configuredUrl(value: String): URI {
         val uri = try {
             URI(value)
         } catch (_: URISyntaxException) {
-            throw UpdateError("更新来源配置无效。")
+            throw UpdateError(UpdateErrorCode.INVALID_SOURCE)
         }
         if (uri.scheme != "https" || uri.host == null || uri.userInfo != null ||
             uri.port !in listOf(-1, 443) || uri.rawQuery != null || uri.rawFragment != null) {
-            throw UpdateError("更新来源配置无效。")
+            throw UpdateError(UpdateErrorCode.INVALID_SOURCE)
         }
         return uri
     }
 
-    private fun <T> fetch(source: URI, metadata: Boolean = false, read: (InputStream) -> T): T {
+    private fun openConnection(source: URI, metadata: Boolean = false, offset: Long? = null): HttpURLConnection {
         val hosts = if (metadata) setOf(source.host.lowercase()) else assetHosts + source.host.lowercase()
         var uri = source
         repeat(5) {
             val host = uri.host?.lowercase()
             if (uri.scheme != "https" || host == null || host !in hosts ||
                 uri.userInfo != null || uri.port !in listOf(-1, 443)) {
-                throw UpdateError("已拒绝非官方更新地址。")
+                throw UpdateError(UpdateErrorCode.UNOFFICIAL_SOURCE)
             }
             val connection = (uri.toURL().openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
@@ -349,24 +315,25 @@ internal class AndroidUpdates(private val activity: MainActivity) {
                 readTimeout = 20_000
                 setRequestProperty("User-Agent", "RPI-Work-Android-Updater")
                 if (metadata) setRequestProperty("Accept", "application/vnd.github+json")
+                if (offset != null) configureApkRequest(this, offset)
             }
             try {
                 when (connection.responseCode) {
-                    200 -> return connection.inputStream.use(read)
+                    200, 206, 416 -> return connection
                     301, 302, 303, 307, 308 -> {
                         if (metadata) throw IOException()
                         uri = uri.resolve(connection.getHeaderField("Location") ?: throw IOException())
                     }
                     else -> throw IOException()
                 }
-            } finally {
+            } catch (error: Exception) {
                 connection.disconnect()
+                throw error
             }
+            connection.disconnect()
         }
         throw IOException()
     }
-
-    private class UpdateError(message: String) : IOException(message)
 
     private companion object {
         val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "para-pi-update") }

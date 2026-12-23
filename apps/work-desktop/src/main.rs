@@ -7,6 +7,7 @@
 
 mod agent;
 mod background;
+mod crash_report;
 mod data;
 mod file_lock;
 #[path = "rpi_hosts/control.rs"]
@@ -38,6 +39,7 @@ struct PluginWorkers(work_host::plugins::background::Supervisor);
 impl gpui::Global for PluginWorkers {}
 
 fn main() {
+    crash_report::install();
     #[cfg(target_os = "windows")]
     if std::env::var_os("GPUI_DISABLE_DIRECT_COMPOSITION").is_none() {
         // GPUI 0.2's topmost DirectComposition target covers native inspector

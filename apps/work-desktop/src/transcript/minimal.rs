@@ -14,6 +14,8 @@ pub(super) struct Fold {
 
 pub(super) struct Summary {
     key: String,
+    pub(super) live: bool,
+    expandable: bool,
     calls: usize,
     failed: bool,
     open: bool,
@@ -85,7 +87,7 @@ impl Shell {
             let end = offset + turn.len();
             let latest = end == rows.len() && page.show_live;
             let live = latest && self.minimal_run_active();
-            let answer = if live { turn.len() } else { final_start(turn) };
+            let answer = final_start(turn);
             let key = turn_key(turn, live);
             let open = self.transcript.reading.is_open(self.session, &key, false);
             let mut first = None;
@@ -98,8 +100,14 @@ impl Shell {
                         && page.highlight != Some(row.key());
                 }
             }
-            if !live && let Some(first) = first {
-                let elapsed = latest
+            // Leave the current answer visible as it streams. Earlier progress
+            // messages fold into the same row as soon as another tool starts.
+            let expandable = first.is_some();
+            if live && !expandable && answer < turn.len() {
+                first = Some(offset + answer);
+            }
+            if let Some(first) = first {
+                let elapsed = (latest && !live)
                     .then(|| self.turn_duration_metric())
                     .flatten()
                     .map(|v| v.0)
@@ -125,6 +133,8 @@ impl Shell {
                     });
                 folds[first].header = Some(Summary {
                     key,
+                    live,
+                    expandable,
                     open,
                     elapsed,
                     calls: tools(turn).count(),
@@ -167,26 +177,18 @@ impl Shell {
     }
 
     pub(super) fn process_header(&self, summary: &Summary, cx: &Context<Self>) -> Stateful<Div> {
-        let mut label = self.process_label(summary.calls, summary.failed);
-        if let Some(elapsed) = &summary.elapsed {
-            label.push_str(&format!(" · {elapsed}"));
+        if summary.live {
+            return self.minimal_progress(Some(summary), cx);
         }
-        let color = if summary.failed {
-            self.palette.danger
-        } else {
-            self.palette.muted
-        };
-        self.activity_disclosure("process-summary", &summary.key, summary.open, cx)
+        let label = summary.elapsed.as_ref().map_or_else(
+            || self.tr("执行过程", "Activity").to_owned(),
+            |elapsed| format!("{} {elapsed}", self.tr("已用时", "Worked for")),
+        );
+        let color = self.palette.muted;
+        let button = self
+            .activity_disclosure("process-summary", &summary.key, summary.open, cx)
             .debug_selector(|| "process-summary".into())
-            .child(icon(
-                if summary.failed {
-                    "circle-alert"
-                } else {
-                    "clock"
-                },
-                13.,
-                color,
-            ))
+            .w_full()
             .child(self.text(label, 12., color).min_w_0().truncate())
             .child(icon(
                 if summary.open {
@@ -197,16 +199,21 @@ impl Shell {
                 12.,
                 color,
             ))
+            .child(gpui::div().flex_1().h(gpui::px(1.)).bg(self.palette.line));
+        self.navigation_tooltip(button, self.process_label(summary.calls, summary.failed))
     }
 
-    pub(in crate::shell) fn minimal_progress(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if !self.minimal_run_active() {
-            return None;
-        }
+    pub(super) fn minimal_progress(
+        &self,
+        summary: Option<&Summary>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let rows = &self.transcript.rows;
         let start = rows.iter().rposition(Row::starts_turn).unwrap_or(0);
         let turn = &rows[start..];
-        let frame = self.runtime.frame.as_ref()?;
+        let Some(frame) = self.runtime.frame.as_ref() else {
+            return gpui::div().id("live-process");
+        };
         let active = tools(turn).rev().find(|tool| tool.status == "running");
         let title = if !frame.dialogs.is_empty()
             || frame.projection.phase == RunPhase::AwaitingInput
@@ -231,61 +238,49 @@ impl Shell {
         {
             self.tr("正在思考", "Thinking")
         } else {
-            self.reply_progress()
-                .unwrap_or(self.tr("执行中", "Working"))
+            match frame.projection.phase {
+                RunPhase::Text => self.tr("正在回复", "Responding"),
+                RunPhase::AwaitingSettlement => self.tr("正在收尾", "Finishing"),
+                _ => self.tr("正在处理", "Working"),
+            }
         };
-        let calls = tools(turn).count();
-        let failed = tools(turn).any(|tool| tool.status == "failed");
-        let label = if calls == 0 {
-            title.to_owned()
+        let details = summary.filter(|s| s.expandable);
+        let button = if let Some(s) = details {
+            self.activity_disclosure("live-process", &s.key, s.open, cx)
         } else {
-            format!(
-                "{title} · {calls} {}",
-                self.tr("次调用", if calls == 1 { "call" } else { "calls" })
+            gpui::div()
+                .id("live-process")
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(gpui::px(28.))
+        };
+        let button = button
+            .debug_selector(|| "live-process".into())
+            .max_w_full()
+            .child(self.activity_progress_dot(self.tr("运行中", "Running")))
+            .child(
+                self.text(title.to_owned(), 12., self.palette.muted)
+                    .min_w_0()
+                    .truncate(),
             )
-        };
-        let key = if turn.is_empty() {
-            "live-process/pending".to_owned()
-        } else {
-            turn_key(turn, true)
-        };
-        let open = self.transcript.reading.is_open(self.session, &key, false);
-        Some(
-            self.activity_disclosure("live-process", &key, open, cx)
-                .debug_selector(|| "live-process".into())
-                .mb_1()
-                .max_w_full()
-                .child(self.status_spinner(
-                    "process-spinner",
-                    Duration::from_millis(800),
-                    icon("spinner", 13., self.palette.info),
-                ))
-                .child(
-                    self.text(label, 12., self.palette.muted)
-                        .min_w_0()
-                        .truncate(),
-                )
-                .when(failed, |bar| {
-                    bar.child(self.navigation_tooltip(
-                        gpui::div().id("live-tool-failure").child(icon(
-                            "circle-alert",
-                            13.,
-                            self.palette.danger,
-                        )),
-                        self.tr("有工具失败", "Some tools failed"),
-                    ))
-                })
-                .child(self.composer.turn_clock.clone())
-                .child(icon(
-                    if open {
+            .child(self.composer.turn_clock.clone())
+            .when_some(details, |row, s| {
+                row.child(icon(
+                    if s.open {
                         "chevron-down"
                     } else {
                         "chevron-right"
                     },
                     12.,
                     self.palette.muted,
-                )),
-        )
+                ))
+            });
+        if let Some(s) = details {
+            self.navigation_tooltip(button, self.process_label(s.calls, s.failed))
+        } else {
+            button
+        }
     }
 }
 
@@ -385,7 +380,8 @@ mod tests {
             let page = shell.transcript.visible_page(true, false, !live);
             let folds = shell.process_folds(&page);
             let headers: Vec<_> = folds.iter().filter_map(|f| f.header.as_ref()).collect();
-            assert_eq!(headers.len(), if live { 1 } else { 2 });
+            assert_eq!(headers.len(), 2);
+            assert_eq!(headers[1].live, live);
             assert_eq!(headers[0].calls, 1);
             assert_eq!(headers[0].elapsed.as_deref(), Some("6 s"));
             assert!(!headers[0].open);
@@ -419,6 +415,32 @@ mod tests {
         cx.simulate_click(button, Default::default());
         cx.run_until_parked();
         assert_eq!(scroll.max_offset().height, collapsed);
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                let mut streaming = frame(true);
+                streaming.projection.phase = RunPhase::Text;
+                streaming.projection.blocks.pop();
+                streaming.event = "message_update".into();
+                shell.apply_frame(shell.session.unwrap(), streaming, cx);
+                let page = shell.transcript.visible_page(true, false, false);
+                let folds = shell.process_folds(&page);
+                let text = page
+                    .rows
+                    .iter()
+                    .position(|row| {
+                        matches!(row,
+                    Row::Assistant {source, ..} if source == "Running checks")
+                    })
+                    .unwrap();
+                assert!(!folds[text].hidden);
+                assert!(
+                    folds
+                        .iter()
+                        .any(|f| f.header.as_ref().is_some_and(|h| h.live))
+                );
+            })
+        });
+        cx.run_until_parked();
         cx.update(|_, cx| {
             view.update(cx, |shell, cx| {
                 shell.apply_frame(shell.session.unwrap(), frame(false), cx)

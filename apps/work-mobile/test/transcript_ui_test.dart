@@ -811,6 +811,97 @@ void main() {
     },
   );
 
+  testWidgets('tapping a wide Markdown screenshot magnifies the actual image', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final bytes = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(Colors.white, BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(1150, 466);
+      picture.dispose();
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    });
+    const markdown =
+        '**实际效果**\n\n![截图](assets/screen.png)\n\n[查看搜索效果](other.png)';
+    final reply = _snapshot(messages: [_assistant(markdown)]).messages.single;
+    for (final cached in [false, true]) {
+      var loads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(cached),
+          theme: workTheme(Brightness.light),
+          home: Scaffold(
+            body: ListView(
+              padding: const EdgeInsets.all(18),
+              children: [
+                ChatMessageTile(
+                  message: reply,
+                  readImage: cached ? (_) => bytes : null,
+                  loadProjectImage: (path) async {
+                    loads++;
+                    return bytes!;
+                  },
+                  openProjectLink: (_) =>
+                      fail('Image taps should stay in the viewer'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (!cached) await tester.tap(find.text('加载项目图片：截图'));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 100; i++) {
+          await tester.pump();
+          if (tester
+              .widgetList<RawImage>(find.byType(RawImage))
+              .any((w) => w.image != null)) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('Screenshot did not finish loading');
+      });
+      final preview = find.byType(RawImage);
+      final before = tester.getSize(preview).width;
+      await tester.tap(preview);
+      await tester.pumpAndSettle();
+      final viewer = find.byType(InteractiveViewer);
+      expect(viewer, findsOneWidget);
+      final full = find.descendant(of: viewer, matching: find.byType(RawImage));
+      double paintedWidth() =>
+          tester.getTopRight(full).dx - tester.getTopLeft(full).dx;
+      expect(paintedWidth(), greaterThanOrEqualTo(before * 1.8));
+      final left = tester.getTopLeft(full).dx;
+      await tester.drag(viewer, const Offset(80, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(full).dx, greaterThan(left));
+      await tester.tap(find.byTooltip('查看全图'));
+      await tester.pumpAndSettle();
+      expect(paintedWidth(), closeTo(390, 1));
+      await tester.tap(find.byTooltip('放大图片'));
+      await tester.pumpAndSettle();
+      expect(paintedWidth(), closeTo(780, 1));
+      for (final width in [390, 780]) {
+        await tester.tap(viewer);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tap(viewer);
+        await tester.pumpAndSettle();
+        expect(paintedWidth(), closeTo(width, 1));
+      }
+      await tester.tap(find.byTooltip('关闭图片'));
+      await tester.pumpAndSettle();
+      expect(viewer, findsNothing);
+      expect(loads, cached ? 0 : 1);
+    }
+  });
+
   testWidgets('077 linked assistant image alt itself is inert', (tester) async {
     final launches = _captureLaunches(tester);
     const alt = '图片（未加载）：预览';

@@ -246,7 +246,7 @@ class _FencedCodeState extends State<_FencedCode> {
 
     Widget action({
       required String tooltip,
-      required Icon icon,
+      required IconData icon,
       required VoidCallback onPressed,
     }) => Tooltip(
       message: tooltip,
@@ -254,18 +254,16 @@ class _FencedCodeState extends State<_FencedCode> {
         button: true,
         child: InkResponse(
           onTap: onPressed,
-          child: SizedBox.square(dimension: 44, child: icon),
+          radius: 16,
+          child: SizedBox(width: 40, height: 32, child: Icon(icon, size: 16)),
         ),
       ),
     );
-    Widget copy() => action(
-      tooltip: context.tr('复制代码', 'Copy code'),
-      icon: const Icon(Icons.copy_outlined, size: 18),
-      onPressed: () => copyWorkContent(
-        context,
-        source,
-        feedback: context.tr('已复制代码', 'Code copied'),
-      ),
+    final copyLabel = context.tr('复制代码', 'Copy code');
+    void copy() => copyWorkContent(
+      context,
+      source,
+      feedback: context.tr('已复制代码', 'Code copied'),
     );
     void fullscreen() {
       var wrap = preferences.wrapCode;
@@ -283,7 +281,11 @@ class _FencedCodeState extends State<_FencedCode> {
                     icon: const Icon(Icons.wrap_text),
                     onPressed: () => change(() => wrap = !wrap),
                   ),
-                  copy(),
+                  IconButton(
+                    tooltip: copyLabel,
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    onPressed: copy,
+                  ),
                 ],
               ),
               body: SafeArea(
@@ -302,7 +304,7 @@ class _FencedCodeState extends State<_FencedCode> {
     }
 
     return Padding(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -310,10 +312,14 @@ class _FencedCodeState extends State<_FencedCode> {
           Wrap(
             alignment: WrapAlignment.end,
             children: [
-              copy(),
+              action(
+                tooltip: copyLabel,
+                icon: Icons.copy_outlined,
+                onPressed: copy,
+              ),
               action(
                 tooltip: context.tr('全屏查看代码', 'Fullscreen code'),
-                icon: const Icon(Icons.fullscreen),
+                icon: Icons.fullscreen,
                 onPressed: fullscreen,
               ),
             ],
@@ -406,6 +412,7 @@ class _ChatImageBuilder extends MarkdownElementBuilder {
           bytes: bytes,
           index: 0,
           multiple: false,
+          inline: true,
           label: alt.isEmpty ? path : alt,
         );
       }
@@ -528,7 +535,8 @@ class _RasterPreviewState extends State<_RasterPreview> {
         button: true,
         label: label,
         child: GestureDetector(
-          onTap: () => MessageImage.showPreview(context, bytes),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => MessageImage.showPreview(context, bytes, inline: true),
           child: preview,
         ),
       );

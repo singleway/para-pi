@@ -15,6 +15,7 @@ ParaPi App runs on Android and iOS. The computer's node owns projects, conversat
 - Open the session sidebar at the top left. Search or use the filter button. Choose All projects or Clear filters to restore the list.
 - Use the folder-plus button beside the node to add an existing folder or create a project. For a new project, select its parent folder and confirm the full destination. Use the plus button on a project row to start a session there.
 - Tap a conversation row to open it and clear its unread marker. The grid button in the conversation opens its available actions.
+- If the node has loaded `rpi-btw`, choose Side question from the grid menu or send `/btw your question`. Ask follow-ups in the separate text field. Closing the panel leaves generation running. Use `/btw` to reopen or `/btw cancel` to stop only the side question and its queue.
 
 ## Attachments and file previews
 
@@ -45,6 +46,7 @@ const _appDocsZh = r'''# ParaPi App 使用指南
 - 从左上角打开会话侧栏。使用搜索框或漏斗按钮筛选，选「全部项目」或「清除筛选」恢复列表。
 - 点节点旁的文件夹加号，可「添加已有目录」或「新建项目」。新建时选保存位置，确认完整路径。点项目行的加号，在该项目中新建会话。
 - 点会话行打开。列表的未读信封会在点开后消失。点会话右上角的四宫格可查看该会话提供的操作。
+- 节点已加载 `rpi-btw` 时，在四宫格菜单选择「旁问」，或发送 `/btw 问题`。在独立输入框里可以继续追问。关闭面板后旁问仍会运行，发 `/btw` 可重新查看。点「停止旁问」或发 `/btw cancel` 只停止旁问及其排队问题。
 
 ## 附件与文件预览
 

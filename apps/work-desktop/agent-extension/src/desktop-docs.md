@@ -137,7 +137,8 @@ The title shows the project and session, prefixed by the node for remote or mult
 - Use the session menu to rename, pin, archive or restore. Archives sync across devices. Recover hidden projects and archives at the bottom of the sidebar. Hiding affects only this device. Removing a project from the node hides it everywhere but keeps files and history. Add the same directory to regain access.
 - Open **Context** below the composer for the current node and model. Open Settings via the gear or **⌘,** / **Ctrl+,**.
 - Enable **Settings → Notifications → Session completion and approval notifications**. Search for “completion notification” to find the switch. ParaPi shows an in-app alert in the foreground and sends a system notification in the background. Click **Send test notification** to check system delivery.
-- Click **Help** beside **New Conversation** to start a regular local rpi session in **Scratch Project**. Each click starts a new session. The folder and history persist. Attach screenshots, copy replies, stop a run or use enabled desktop tools. Reopen, archive or delete the conversation from the sidebar.
+- Choose **New Scratch Folder** from **New Conversation** or **Help** on the local node. Each choice creates a dated subfolder with a short ID under **Settings → General → Scratch Conversation Directory** and a separate **Scratch Project** in the sidebar. Messages and forks keep that folder. Other devices use the project path recorded by the node. Turn off **Separate folder for each scratch conversation** to share the root folder again. Existing conversations keep their original folders. Help opens a regular rpi session. You can also choose another folder or the current project.
+- Click **⋯** beside the conversation title to see the working folder. On the local node, choose **Reveal in File Manager**. Deleting a conversation keeps the folder and its files. Check for other conversations and forks before cleaning it up. Drafts and attachment copies still use project and session storage in the application data folder.
 
 ## Choose an agent
 
@@ -184,7 +185,7 @@ Answer questions above the composer. Choose an option or enter a custom response
 
 With `rpi-btw` loaded, use `/btw question` for a separate answer while work continues. Open with `/btw` and stop with `/btw cancel`.
 
-Type `/` in an empty draft for commands including `/new`, `/status` and `/review`. Under Appearance choose narrow, standard, wide or full message width. Use Execution display or ⋯ beside the conversation title to choose Minimal, Grouped or Expanded. In Minimal mode, open the progress line above the composer or the Activity line of a finished turn for details. About shows the local host path and updates.
+Type `/` in an empty draft for commands including `/new`, `/status` and `/review`. Under Appearance choose narrow, standard, wide or full message width. Use Execution display or ⋯ beside the conversation title to choose Minimal, Grouped or Expanded. In Minimal mode, open the progress line below the question or the elapsed time of a finished turn for details. About shows the local host path and updates.
 
 ## Files, Git and review
 

@@ -30,7 +30,8 @@ pub mod transport {
     };
 }
 
-pub use access::{AuthLease, Generation, QrAuthorization, Security, SharingControl};
+pub use access::{AuthLease, Generation, QrAuthorization, Security};
+pub use sharing::{CollaborationScope, SharingControl};
 
 pub struct AccessState {
     pub security: security::Security,

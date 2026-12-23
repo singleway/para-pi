@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::Path};
-use work_http_component::{Configuration, Configure};
+use work_http_component::{CollaborationScope, Configuration, Configure};
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Saved {
@@ -19,6 +19,8 @@ pub(super) struct Saved {
     pub totp_secret: Option<[u8; 20]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collaboration_scope: Option<CollaborationScope>,
 }
 pub(super) fn normalize(mut configuration: Configuration) -> Result<Configuration, String> {
     let bind = configuration
@@ -107,6 +109,39 @@ fn read(path: &Path) -> Result<Option<Saved>, String> {
             .map_err(|_| "HTTP 设置无效，请在本机重新保存配置")?;
     Ok(Some(saved))
 }
+pub(super) fn save_scope(path: &Path, scope: CollaborationScope) -> Result<Saved, String> {
+    for ids in [&scope.projects, &scope.sessions].into_iter().flatten() {
+        if ids.len() > 4096
+            || ids
+                .iter()
+                .any(|id| id.is_empty() || id.len() > 128 || id.chars().any(char::is_control))
+        {
+            return Err("协同范围标识无效或过多。".into());
+        }
+    }
+    let previous = read(path)?.unwrap_or(Saved {
+        configuration: None,
+        password_digest: None,
+        web_public_url: None,
+        web_trusted_hosts: None,
+        web_allow_prompts: None,
+        totp_secret: None,
+        device_name: None,
+        collaboration_scope: None,
+    });
+    let saved = Saved {
+        collaboration_scope: Some(scope),
+        ..previous
+    };
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("无法定位 HTTP 设置目录")?)
+        .map_err(|_| "无法保存 HTTP 设置")?;
+    temp.write_all(&serde_json::to_vec(&saved).map_err(|_| "无法编码 HTTP 设置")?)
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(|_| "无法保存 HTTP 设置")?;
+    temp.persist(path).map_err(|_| "无法更新 HTTP 设置")?;
+    Ok(saved)
+}
+
 pub(super) fn load(path: &Path) -> Result<Option<Saved>, String> {
     let Some(mut saved) = read(path)? else {
         return Ok(None);
@@ -190,10 +225,13 @@ pub(super) fn save_with_totp(
         }
         Some(Sha256::digest(password.as_bytes()).into())
     } else {
-        previous.and_then(|saved| saved.password_digest)
+        previous.as_ref().and_then(|saved| saved.password_digest)
     };
     let saved = Saved {
         configuration,
+        collaboration_scope: previous
+            .as_ref()
+            .and_then(|saved| saved.collaboration_scope.clone()),
         password_digest,
         web_public_url,
         web_trusted_hosts,

@@ -49,6 +49,12 @@ Goal notices show Started, Continuing, Auto-continued or Status update. Tap the 
 
 When a session supports Goal and has an unfinished objective, the Goal bar sits between the follow-up queue and the composer. Tap the title to read the objective and notes. Pause, resume, edit or clear the goal from the bar. Editing opens a separate dialog and keeps the current draft and attachments. Replacement restarts the timer, preserves the token budget and resets turn and time limits. The queue collapses independently. Goal actions never become follow-up messages.
 
+### Side questions
+
+In a native session with `rpi-btw` loaded, choose **Session actions → Side question** or send `/btw your question`. Use the separate text field for follow-ups. The main task keeps running. Side questions stay out of the main transcript and queue. Follow-ups submitted while an answer is running wait in the side queue.
+
+Close the panel and use `/btw` to reopen the latest answer. **Stop side question** or `/btw cancel` cancels side generation and its queue. `/btw new question` replaces the current side thread and `/btw clear` clears it. The node keeps the side thread in memory.
+
 ### Offline and reconnecting
 
 During reconnection, the welcome screen shows when the app is connecting to your computer or updating conversations. An open conversation shows when the app is loading messages or catching up on missed messages. The notice clears when the conversation is ready.
@@ -61,7 +67,7 @@ Startup reads cached projects and sessions and looks for nearby nodes. Switch fr
 - An established P2P connection sends a probe every 5 seconds during work and every 10 seconds while reading or idle. The live stream times out after 30 consecutive seconds without a pong or session event. A transient catalog read failure leaves a responsive tunnel open. Network loss, path changes, authorization loss and certificate errors still take effect immediately.
 - Paired Android devices try the last successful route and start an alternative after about half a second if needed. Both verify the same certificate. Stable Wi-Fi may restore direct access. Diagnostics show timings, handshakes, recoveries and failures.
 
-Eligible Android ARM64 installations can check, download and install stable releases in app updates. `org.wscif.ai.agent.parapi.mobile` can coexist with the earlier Android client.
+Eligible Android ARM64 installations can check, download and install stable releases in App updates. After an interruption, tap **Resume download** to reuse the cached portion. If you restarted the app, tap **Check for updates** first. A different mirror can resume the same APK when its size and SHA-256 match and the mirror supports byte ranges. `org.wscif.ai.agent.parapi.mobile` can coexist with the earlier Android client.
 
 ## Tablets and settings
 
@@ -83,7 +89,7 @@ Use right-click, long press or row menus. Hover over messages or files to copy o
 
 ### Reading and preferences
 
-Copy text or Markdown, quote, edit or ask again. Confirm before replacing drafts and reattach unreadable files. Drag files from the system file manager and send manually. Use **Settings → Conversation → Execution display** to choose Minimal, Grouped or Expanded. Turn Minimal mode on or off from Session actions. Tap the live progress line above the composer or **Activity** after a turn ends to see reasoning, tools and progress replies. Final replies, file changes, approvals and errors stay visible. Wrap or maximize code, compare unified or side-by-side diffs and copy complete patches. Streaming, stopping, questions and approvals depend on session capabilities.
+Copy text or Markdown, quote, edit or ask again. Confirm before replacing drafts and reattach unreadable files. Drag files from the system file manager and send manually. Use **Settings → Conversation → Execution display** to choose Minimal, Grouped or Expanded. Turn Minimal mode on or off from Session actions. The current reply streams below the question. Tap the progress line or the elapsed time after completion to inspect reasoning, tools and earlier steps. Expand the changed files card to review recorded diffs. Final replies, file changes, approvals and errors stay visible. Wrap or maximize code, compare unified or side-by-side diffs and copy complete patches. Streaming, stopping, questions and approvals depend on session capabilities.
 
 Search settings for themes, accents, avatars, timestamps, fonts, spacing, width, line numbers and context. Manage node caches under offline storage and check version and changes under About. Configure completion, failure and approval alerts separately. Grant notification access manually. OS sound, vibration and suspension rules apply. Opening or resuming checks status. Delivery during suspension is best effort.
 

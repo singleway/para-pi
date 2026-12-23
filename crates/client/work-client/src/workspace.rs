@@ -7,13 +7,11 @@ use crate::{
     ModelDescriptor, Project, ProjectFolders, QueueCancellation, QueueMutation, QueueSnapshot,
     RuntimeState, SessionBranch, SessionConnection, SessionMutation, SessionPreferences,
     SessionSummary, Snapshot, ToolCatalog, WorkClient, connection_snapshot, snapshot_dialogs,
-    unsupported,
+    tool_program, unsupported,
 };
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-use work_core::api::ToolProgramSnapshotRequest;
 use work_core::api::{
     ToolProgramBodyQuery, ToolProgramBodyResponse, ToolProgramChildPage, ToolProgramChildrenQuery,
     ToolProgramPhasePage, ToolProgramPhasesQuery, ToolProgramSnapshot,
@@ -1125,15 +1123,7 @@ impl WorkspaceClient {
             Self::Remote(client) => client.tool_program_snapshot(session_id).await,
             #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             Self::Local(client) => {
-                let request = ToolProgramSnapshotRequest {
-                    children: ToolProgramChildrenQuery {
-                        direction: "newestFirst".into(),
-                        limit: 8,
-                        max_bytes: 128 * 1024,
-                        ..Default::default()
-                    },
-                    phase_limit: 8,
-                };
+                let request = tool_program::default_snapshot_request();
                 let value = client
                     .tool_program_snapshot(session_id, serde_json::to_value(request)?)
                     .await?;

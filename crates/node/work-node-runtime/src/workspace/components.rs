@@ -3,6 +3,46 @@ use super::{LocalError, LocalWorkspace, WorkspaceError};
 use work_component_api::{Call, InstallRequest, Installed};
 
 impl LocalWorkspace {
+    pub(crate) fn register_job_capabilities(&self) -> Result<(), LocalError> {
+        for capability in [
+            "node.jobs.list",
+            "node.jobs.get",
+            "node.jobs.create",
+            "node.jobs.update",
+            "node.jobs.enable",
+            "node.jobs.run",
+            "node.jobs.cancel",
+            "node.jobs.delete",
+            "node.jobs.subscribe",
+        ] {
+            self.inner
+                .components
+                .register_capability(capability, true, self.inner.jobs.handler(capability))
+                .map_err(LocalError::Initialization)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn register_rpidive_capabilities(&self) -> Result<(), LocalError> {
+        for capability in [
+            "node.rpidive.providers.list",
+            "node.rpidive.status",
+            "node.rpidive.session.create",
+            "node.rpidive.session.get",
+            "node.rpidive.session.stop",
+            "node.rpidive.observe",
+            "node.rpidive.act",
+            "node.rpidive.events.subscribe",
+            "node.rpidive.events.poll",
+        ] {
+            self.inner
+                .components
+                .register_capability(capability, true, self.inner.rpidive.handler(capability))
+                .map_err(LocalError::Initialization)?;
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn component_host(&self) -> &work_component_api::host::Host {
         &self.inner.components
@@ -36,16 +76,37 @@ impl LocalWorkspace {
     }
     pub fn component_install(&self, request: InstallRequest) -> Result<Installed, WorkspaceError> {
         drop(self.lock()?);
-        self.inner
+        let installed = self
+            .inner
             .components
             .install(request)
-            .map_err(|e| LocalError::InvalidInput(e).into())
+            .map_err(LocalError::InvalidInput)?;
+        let descriptors = self
+            .inner
+            .components
+            .rpidive_providers()
+            .map_err(LocalError::Initialization)?;
+        self.inner
+            .rpidive
+            .reload(&descriptors)
+            .map_err(LocalError::Initialization)?;
+        Ok(installed)
     }
     pub fn component_remove(&self, id: &str) -> Result<(), WorkspaceError> {
         drop(self.lock()?);
         self.inner
             .components
             .remove(id)
-            .map_err(|e| LocalError::InvalidInput(e).into())
+            .map_err(LocalError::InvalidInput)?;
+        let descriptors = self
+            .inner
+            .components
+            .rpidive_providers()
+            .map_err(LocalError::Initialization)?;
+        self.inner
+            .rpidive
+            .reload(&descriptors)
+            .map_err(LocalError::Initialization)
+            .map_err(Into::into)
     }
 }

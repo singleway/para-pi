@@ -673,6 +673,15 @@ impl Shell {
         };
         column
             .when(
+                messages.page.show_live
+                    && self.minimal_run_active()
+                    && !messages
+                        .folds
+                        .iter()
+                        .any(|fold| fold.header.as_ref().is_some_and(|h| h.live)),
+                |column| column.child(self.minimal_progress(None, cx)),
+            )
+            .when(
                 !browsing
                     && self
                         .runtime

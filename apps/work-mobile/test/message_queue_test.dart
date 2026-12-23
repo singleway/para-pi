@@ -16,6 +16,57 @@ const _message = '  queued text\nwith formatting';
 
 void main() {
   test(
+    'BTW discovers only extensions and verifies execute_command receipts',
+    () async {
+      final calls = <Json>[];
+      var response = _reply('execute_command', {'text': 'BTW started'});
+      final node = await _node((input) {
+        calls.add(input);
+        return response;
+      }, btwKind: 'extension');
+      expect(await node.hasBtwCommand(_session), isTrue);
+      final other = await _node(
+        (_) => fail('Unexpected command'),
+        btwKind: 'package',
+      );
+      expect(await other.hasBtwCommand(_session), isFalse);
+      Future<String> send(String args, {bool current = true}) =>
+          node.btw(_session, args, isCurrent: () => current);
+      expect(await send('问题\n下一行'), 'BTW started');
+      expect(calls.single, {
+        'type': 'execute_command',
+        'command': 'btw',
+        'args': '问题\n下一行',
+      });
+      await expectLater(
+        send('cancel', current: false),
+        throwsA(isA<NodeException>()),
+      );
+      expect(calls, hasLength(1));
+      response = _reply('prompt', {'text': 'Wrong command'});
+      await expectLater(
+        send('new test'),
+        throwsA(
+          isA<NodeException>().having(
+            (error) => error.outcomeUnknown,
+            'unknown',
+            true,
+          ),
+        ),
+      );
+      response = _reply('execute_command', {
+        'text': 'Unable to run /btw: unsupported',
+      });
+      await expectLater(send('status'), throwsA(isA<NodeException>()));
+      expect(calls.map((call) => call['args']), [
+        '问题\n下一行',
+        'new test',
+        'status',
+      ]);
+    },
+  );
+
+  test(
     'Goal commands use only the selected branch and never mutate the queue',
     () async {
       final calls = <Json>[];
@@ -471,7 +522,7 @@ Json _reply(Object? command, Json? data) => {
   'data': data,
 };
 
-Future<WorkNode> _node(Json Function(Json) command) async {
+Future<WorkNode> _node(Json Function(Json) command, {String? btwKind}) async {
   const nodeId = 'queue-test-node';
   final nodeHash = sha256
       .convert(utf8.encode('mobile-tls:$nodeId'))
@@ -488,6 +539,7 @@ Future<WorkNode> _node(Json Function(Json) command) async {
       '/api/v1/sessions/$_session/slash-commands' => {
         'commands': [
           {'name': 'goal', 'kind': 'extension'},
+          if (btwKind != null) {'name': 'btw', 'kind': btwKind},
         ],
       },
       '/api/v1/sessions/$_session/commands' => command(

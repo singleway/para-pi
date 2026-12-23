@@ -107,6 +107,7 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
             let bundle = Bundle::new(
                 Manifest {
                     schema_version: 1,
+                    rpidive_providers: vec![],
                     runtime: None,
                     id: "custom-panel".into(),
                     version: "1.0.0".into(),

@@ -106,6 +106,16 @@ impl Host {
         b.insert(id);
         Ok(())
     }
+    pub fn rpidive_providers(&self) -> Result<Vec<crate::RpiDiveProvider>, String> {
+        let r = self
+            .records
+            .lock()
+            .map_err(|_| "Component host unavailable")?;
+        Ok(r.values()
+            .flat_map(|record| record.bundle.manifest.rpidive_providers.clone())
+            .collect())
+    }
+
     pub fn catalog(&self) -> Result<Vec<Installed>, String> {
         let b = self
             .builtins

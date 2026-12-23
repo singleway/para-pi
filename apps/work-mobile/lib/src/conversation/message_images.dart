@@ -14,12 +14,14 @@ class MessageImage extends StatelessWidget {
     required this.index,
     required this.multiple,
     this.label,
+    this.inline = false,
   });
 
   final Uint8List bytes;
   final int index;
   final bool multiple;
   final String? label;
+  final bool inline;
 
   static Widget _image(
     Uint8List bytes, {
@@ -50,36 +52,32 @@ class MessageImage extends StatelessWidget {
     );
   }
 
-  static void showPreview(BuildContext context, Uint8List bytes) {
+  static void showPreview(
+    BuildContext context,
+    Uint8List bytes, {
+    bool inline = false,
+  }) {
+    // A wide screenshot already fills most of the conversation width. Fitting
+    // it to a portrait display leaves the text almost the same size.
+    final preview = inline ? context.size : null;
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
         backgroundColor: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            InteractiveViewer(
-              maxScale: 6,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final size = constraints.biggest;
+            return _ImageViewer(
+              key: ValueKey(size),
+              size: size,
+              magnify:
+                  preview != null &&
+                  preview.aspectRatio > 1.3 &&
+                  preview.width >= size.width * 0.6 &&
+                  size.height > size.width,
               child: _image(bytes, fullscreen: true),
-            ),
-            SafeArea(
-              child: Align(
-                alignment: AlignmentDirectional.topEnd,
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: IconButton.filled(
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.black54,
-                      foregroundColor: Colors.white,
-                    ),
-                    tooltip: context.tr('关闭图片', 'Close image'),
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(LucideIcons300.x),
-                  ),
-                ),
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
@@ -90,7 +88,8 @@ class MessageImage extends StatelessWidget {
     button: true,
     label: label ?? context.tr('查看图片 ${index + 1}', 'View image ${index + 1}'),
     child: GestureDetector(
-      onTap: () => showPreview(context, bytes),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => showPreview(context, bytes, inline: inline),
       child: ClipRRect(
         borderRadius: workControlRadius,
         child: ConstrainedBox(
@@ -106,5 +105,103 @@ class MessageImage extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+class _ImageViewer extends StatefulWidget {
+  const _ImageViewer({
+    super.key,
+    required this.size,
+    required this.magnify,
+    required this.child,
+  });
+
+  final Size size;
+  final bool magnify;
+  final Widget child;
+
+  @override
+  State<_ImageViewer> createState() => _ImageViewerState();
+}
+
+class _ImageViewerState extends State<_ImageViewer> {
+  Offset get _center => widget.size.center(Offset.zero);
+  late final _transform = TransformationController(
+    widget.magnify ? _zoomAt(_center) : Matrix4.identity(),
+  );
+  Offset? _doubleTap;
+
+  Matrix4 _zoomAt(Offset point) =>
+      Matrix4.diagonal3Values(2, 2, 2)
+        ..setTranslationRaw(-point.dx, -point.dy, 0);
+
+  bool get _zoomed => _transform.value.getMaxScaleOnAxis() > 1.001;
+
+  void _toggle(Offset point) {
+    _transform.value = _zoomed ? Matrix4.identity() : _zoomAt(point);
+  }
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      GestureDetector(
+        onDoubleTapDown: (details) => _doubleTap = details.localPosition,
+        onDoubleTap: () => _toggle(_doubleTap ?? _center),
+        child: InteractiveViewer(
+          transformationController: _transform,
+          minScale: 1,
+          maxScale: 6,
+          child: widget.child,
+        ),
+      ),
+      SafeArea(
+        child: Align(
+          alignment: AlignmentDirectional.topEnd,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: IconButtonTheme(
+              data: IconButtonThemeData(
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  ValueListenableBuilder(
+                    valueListenable: _transform,
+                    builder: (context, _, _) => IconButton.filled(
+                      tooltip: _zoomed
+                          ? context.tr('查看全图', 'Fit image')
+                          : context.tr('放大图片', 'Zoom in'),
+                      onPressed: () => _toggle(_center),
+                      icon: Icon(
+                        _zoomed
+                            ? LucideIcons300.minimize2
+                            : LucideIcons300.zoomIn,
+                      ),
+                    ),
+                  ),
+                  IconButton.filled(
+                    tooltip: context.tr('关闭图片', 'Close image'),
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(LucideIcons300.x),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
   );
 }

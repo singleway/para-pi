@@ -75,6 +75,7 @@ struct Mount {
     _requests: Task<()>,
     _watch: Task<()>,
     _state: Task<()>,
+    rpidive_watch: Option<Task<()>>,
     subscriptions: BTreeMap<StateField, Subscription>,
     completions: completions::Registration,
     last_notice: Option<std::time::Instant>,
@@ -465,6 +466,78 @@ impl Shell {
                 } else {
                     Err("Inspector action is unavailable or undeclared".into())
                 };
+                if let (Ok(value), Some(action)) = (&result, action.as_ref())
+                    && action.capability == "node.rpidive.events.subscribe"
+                    && let Some(subscription) = value.get("subscription").and_then(Value::as_str)
+                {
+                    let Some(project) = surface.binding.project.clone() else { continue };
+                    let Some(node) = cx
+                        .update(|_, cx| this.update(cx, |shell, _| shell.node.clone()))
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                    else { continue };
+                    let token = token_for_calls.clone();
+                    let subscription = subscription.to_owned();
+                    let shell_entity = this.clone();
+                    let watch = cx.spawn(async move |cx| {
+                        loop {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(500))
+                                .await;
+                            let value = node
+                                .plugin_capability(
+                                    "node.rpidive.events.poll".into(),
+                                    json!({"__workProject": project, "subscription": subscription}),
+                                )
+                                .await
+                                .ok()
+                                .and_then(Result::ok);
+                            let Some(value) = value else { break };
+                            let Some(events) = value.get("events").and_then(Value::as_array) else { continue };
+                            for event in events {
+                                let _ = cx.update(|window, cx| {
+                                    let _ = shell_entity.update(cx, |shell, _| {
+                                    if !shell.live_inspector(&token, window)
+                                        || shell
+                                            .plugin_ui
+                                            .document_for_mut(&token)
+                                            .and_then(InspectorDocument::interactive)
+                                            .and_then(|panel| panel.mount.as_mut())
+                                            .is_none()
+                                    {
+                                        return;
+                                    }
+                                    if let Some(mount) = shell
+                                        .plugin_ui
+                                        .document_for_mut(&token)
+                                        .and_then(InspectorDocument::interactive)
+                                        .and_then(|panel| panel.mount.as_ref())
+                                    {
+                                        mount.view.event(&json!({
+                                            "type":"hostState",
+                                            "field":"rpidiveEvent",
+                                            "value":{"subscription":subscription.clone(),"event":event}
+                                        }));
+                                    }
+                                    });
+                                });
+                            }
+                        }
+                    });
+                    let _ = cx.update(|_, cx| {
+                        this.update(cx, |shell, _| {
+                            if let Some(mount) = shell
+                                .plugin_ui
+                                .document_for_mut(&token_for_calls)
+                                .and_then(InspectorDocument::interactive)
+                                .and_then(|panel| panel.mount.as_mut())
+                            {
+                                mount.rpidive_watch = Some(watch);
+                            }
+                        })
+                    });
+                }
                 let delivery = if let (Ok(_), Some(action)) = (&result, action) {
                     let owner = surface.key.plugin.clone();
                     let digest = sha256.clone();
@@ -520,6 +593,7 @@ impl Shell {
             _requests: requests,
             _watch: watch,
             _state: state,
+            rpidive_watch: None,
             subscriptions: BTreeMap::new(),
             completions: Default::default(),
             last_notice: None,
@@ -912,6 +986,23 @@ async fn invoke(
                             );
                         }
                         let node = shell.node.as_ref().ok_or("No node is connected")?;
+                        let arguments = if action.capability.starts_with("node.jobs.")
+                            || action.capability.starts_with("node.rpidive.")
+                        {
+                            let project = surface
+                                .binding
+                                .project
+                                .clone()
+                                .ok_or("Node jobs require a project panel")?;
+                            let mut object = arguments
+                                .as_object()
+                                .cloned()
+                                .ok_or("Node job arguments must be an object")?;
+                            object.insert("__workProject".into(), json!(project));
+                            Value::Object(object)
+                        } else {
+                            arguments
+                        };
                         Ok(Dispatch::Query(
                             node.plugin_capability(action.capability, arguments),
                         ))

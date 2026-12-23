@@ -14,11 +14,25 @@ The native session and resource lifecycle APIs are provided by `rpi-extcore`, pi
 
 Run published package installs and updates directly in the host CLI. A path selects a local snapshot.
 
+Agent Package manifests may set `agent.isolate_global_resources`. It defaults to `true`, so a Package session loads its selected Package and explicit resources without discovering the user's global Skills, extensions or prompt templates. Set it to `false` when the Package intentionally wants those global resources. The final resource selection is inherited by host-managed `IndependentRun` children, so child sessions keep the parent's global-resource boundary.
+
 ```sh
 rpi package install demo
 rpi package install demo --path ../bundle --scope project
 rpi package update demo --scope global
 rpi package remove demo --scope global
+```
+
+Example manifest fragment
+
+```json
+{
+  "agent": {
+    "instructions": ["instructions/SYSTEM.md"],
+    "tools": ["read", "bash"],
+    "isolate_global_resources": true
+  }
+}
 ```
 
 ## Desktop entry points and node APIs
