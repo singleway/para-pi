@@ -33,6 +33,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # Intel Mac runners need more time to build both the desktop app and CLI.
     timeout-minutes: ${{ matrix.package == 'macos-x64' && 90 || 60 }}
+    # GitHub's macOS arm64 hosted runner pool has been capacity-constrained
+    # since mid-December 2026 (confirmed ongoing incident): jobs can be
+    # cancelled after ~15 minutes of queueing with "not acquired by Runner"
+    # annotations, before any step runs. On everyday pushes that cancellation
+    # must not block the run — macos-x64 still gates the macOS code paths —
+    # while tag runs keep it blocking so the darwin-arm64 release artifact is
+    # always verified before publishing.
+    continue-on-error: ${{ github.ref_type != 'tag' && matrix.package == 'macos-arm64' }}
     strategy:
       fail-fast: false
       matrix:

@@ -48,6 +48,7 @@
 
 - `build.yml` 结构检查步骤追加：`node tools/review/check-fork-naming.cjs --strict`
 - `build.yml` 3 处 + `work-mobile-ios.yml` 1 处：relay 校验改为 **`PARA_PI_RELAY_PASSWORD` 非空才执行**（fork 无官方边缘密码；iOS 侧用条件数组包裹）
+- `build.yml` gpui 矩阵：`continue-on-error: ${{ github.ref_type != 'tag' && matrix.package == 'macos-arm64' }}` —— GitHub macOS arm64 hosted runner 容量事件（2026-12 中旬起持续，官方已确认内部调查；job 排队约 15 分钟未获 runner 即被取消，附 "not acquired by Runner" 注解）。非 tag 运行不被该腿阻塞（macos-x64 仍把关 macOS 代码路径）；tag 发版运行仍阻塞，保证 darwin-arm64 产物先验证后发布
 - workflows 全部环境变量/密钥/变量名为 `PARA_PI_*`（`PARA_PI_RELAY_PASSWORD`、`PARA_PI_RELAY_SHA256`、`PARA_PI_UPDATE_METADATA_URL`、`PARA_PI_UPDATE_RELEASES_URL`、`PARA_PI_GPUI_DISTRIBUTION`）
 
 **合并裁决**：保留 fork 的条件判断与 `PARA_PI_*` 命名；上游若新增 workflow 步骤，按 fork-naming.md 规则移植命名。
