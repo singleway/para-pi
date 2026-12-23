@@ -31,3 +31,9 @@ design/clarity-workbench/screenshots/
 # keys. The values live in GitHub repository secrets; this directory is the
 # local backup and must never be committed.
 /secrets/
+
+# Fork-internal knowledge and local agent notes: useful on the dev machine,
+# intentionally not published. The naming rules (docs/fork-naming.md) stay
+# tracked; the change log and the agent notes do not.
+/docs/fork-changes.md
+/AGENTS.md
