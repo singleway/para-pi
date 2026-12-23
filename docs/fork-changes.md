@@ -87,6 +87,7 @@
 - Daily release workflow：已在 GitHub 设置中禁用（发版 = 手动推 `v*` tag）
 - tag `v0.1.74`：fork 首个发布（指向 `2215c598`）；上游也有同名 `v0.1.74` tag（指向其 `79a6b172`）——同名不同提交属正常现象。本地同名 tag 若被 `git fetch upstream` 覆盖，用 `git tag -f v0.1.74 2215c598` 恢复
 - 本机工具链：rustup stable 1.100.1（曾损坏，已重装修复）；fvm Flutter 3.50.4 / Dart 3.14.4（旧 stable 3.44.7 已清理）
+- 本机 `secrets/GITHUB_API_TOKEN`（600 权限，gitignored）：当前为 fine-grained PAT（单仓库）。实测 repo/Actions 读 200；**workflow rerun 端点族**（`actions/jobs/{id}/rerun`、`actions/runs/{id}/rerun`、`rerun-failed-jobs`、`check-runs/{id}/rerequest`）对 fine-grained 一律 403——官方文档仅列 OAuth/classic（`repo` scope）。代理重跑被取消的 job 需 classic PAT（`repo` 或公开仓库 `public_repo`），否则 UI 手动重跑；macos-arm64 容量事件已由第 4 节 continue-on-error 加固覆盖
 
 ### 10. 智能体设置页重构（`d5119f23`）
 
