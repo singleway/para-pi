@@ -14,7 +14,7 @@ use gpui::{
     PromptLevel, Stateful, Task, Window, div, point, prelude::*, px,
 };
 use tokio::sync::watch;
-use work_core::api::newer_resource_version;
+use work_core::api::{newer_resource_version, portal_whitelist};
 use work_host::plugins::{ExportError, Preferences, Record, catalog};
 use work_plugin_api::{
     Archive, Contribution, Manifest, NativeKind, Source, UiSlot, canonical_plugin_id, kind_name,
@@ -40,6 +40,13 @@ fn matches_plugin_query(query: &str, fields: &[&str]) -> bool {
             .iter()
             .any(|field| field.to_lowercase().contains(word))
     })
+}
+
+/// Fork portal whitelist gate for plugin visibility and new installs.
+/// Accepts the raw ID and its canonical form (the legacy `pi-rust.` prefix
+/// normalization lives in `work_plugin_api::canonical_plugin_id`).
+fn plugin_whitelist_allowed(id: &str) -> bool {
+    portal_whitelist::allows_plugin(id) || portal_whitelist::allows_plugin(canonical_plugin_id(id))
 }
 
 #[derive(Default)]
@@ -409,7 +416,12 @@ impl Shell {
             let _ = this.update(cx, |shell, cx| {
                 let page = &mut shell.resource_settings.plugins;
                 page.portal_read = None;
-                page.portal = Some(result);
+                page.portal = Some(result.map(|mut fetched| {
+                    // Fork whitelist: plugins absent from the bundled plugin
+                    // list stay hidden (same strict semantics as Discover).
+                    fetched.retain(|plugin| plugin_whitelist_allowed(&plugin.name));
+                    fetched
+                }));
                 cx.notify();
             });
         }));
@@ -1367,7 +1379,12 @@ impl Shell {
                 index
                     .into_iter()
                     .flat_map(|index| index.catalog.plugins.iter().enumerate())
-                    .filter(|(_, entry)| matches_plugin_query(&query, &[&entry.id, &entry.version]))
+                    // Fork whitelist: the index fallback list follows the
+                    // same plugin-list gate as the portal list.
+                    .filter(|(_, entry)| {
+                        plugin_whitelist_allowed(&entry.id)
+                            && matches_plugin_query(&query, &[&entry.id, &entry.version])
+                    })
                     .map(|(position, entry)| self.indexed_plugin_card(position, entry, cx)),
             )
         })
@@ -3330,6 +3347,20 @@ impl Shell {
         {
             return;
         }
+        // Fork portal whitelist: a NEW plugin install must be listed in the
+        // bundled plugin whitelist. Updates of an installed plugin
+        // (`previous` set) and local TAR reinstalls stay exempt, matching
+        // the portal whitelist lifecycle rules.
+        if !reinstall
+            && previous.is_none()
+            && !plugin_whitelist_allowed(&preview.archive.manifest().id)
+        {
+            self.resource_settings.plugins.notice = Some(Err(self.tr(
+                "该插件未包含在捆绑白名单中，无法新装。",
+                "This plugin is not listed in the bundled whitelist and cannot be newly installed.",
+            ).to_owned()));
+            return;
+        }
         let Ok(client) = plugin_resource_client(&preview, "Local node unavailable") else {
             return;
         };
@@ -3498,6 +3529,22 @@ impl Shell {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn plugin_whitelist_gate_matches_the_bundled_list() {
+        // Every bundled plugin name passes its own gate …
+        for name in portal_whitelist::PORTAL_WHITELIST.plugins.iter() {
+            assert!(
+                plugin_whitelist_allowed(name),
+                "bundled plugin {name} must pass its own gate"
+            );
+        }
+        // … and while the whitelist is active, an unlisted fictional name is
+        // rejected (property-based: no reasonable whitelist edit lists it).
+        if portal_whitelist::active() {
+            assert!(!plugin_whitelist_allowed("not-listed-plugin-fixture"));
+        }
+    }
 
     #[tokio::test]
     async fn official_update_checks_the_archive_before_offering_a_legacy_id_upgrade() {

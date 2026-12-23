@@ -16,6 +16,7 @@ mod node;
 mod packages;
 mod portal;
 pub use portal::*;
+pub mod portal_whitelist;
 mod providers;
 pub mod realtime;
 pub use providers::*;

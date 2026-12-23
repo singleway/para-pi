@@ -6,6 +6,7 @@ use std::{
     },
 };
 use work_client::{WorkClient, WorkspaceClient};
+use work_core::api::portal_whitelist;
 use work_core::components::{Action, Bundle, Call, InstallRequest, Manifest, Panel};
 use work_node_runtime::workspace::LocalWorkspace;
 use work_node_service::{HttpServer, ServerConfig};
@@ -104,84 +105,107 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
             let remote = WorkClient::new(&format!("http://{}/", server.address())).unwrap();
             assert!(remote.component_catalog().await.is_err());
             remote.login("fixture-only").await.unwrap();
-            let bundle = Bundle::new(
-                Manifest {
-                    schema_version: 1,
-                    rpidive_providers: vec![],
-                    runtime: None,
-                    id: "custom-panel".into(),
-                    version: "1.0.0".into(),
-                    title: "Custom".into(),
-                    description: "fixture".into(),
-                    panels: vec![Panel {
-                        id: "settings".into(),
-                        title: "Settings".into(),
-                        slot: "settings".into(),
-                        entry: "index.html".into(),
-                        protocol: 1,
-                    }],
-                    actions: BTreeMap::from([(
-                        "identity".into(),
-                        Action {
-                            capability: "owner.identity".into(),
-                            local_only: false,
-                        },
-                    )]),
-                },
-                BTreeMap::from([("index.html".into(), "<h1>Independent UI</h1>".into())]),
-            )
-            .unwrap();
-            remote
+            // The bundled plugin whitelist gates component installs: an
+            // unlisted NEW component id is rejected (InvalidInput) no matter
+            // what the whitelist contains.
+            let bundle_for = |id: &str| {
+                Bundle::new(
+                    Manifest {
+                        schema_version: 1,
+                        rpidive_providers: vec![],
+                        runtime: None,
+                        id: id.into(),
+                        version: "1.0.0".into(),
+                        title: "Custom".into(),
+                        description: "fixture".into(),
+                        panels: vec![Panel {
+                            id: "settings".into(),
+                            title: "Settings".into(),
+                            slot: "settings".into(),
+                            entry: "index.html".into(),
+                            protocol: 1,
+                        }],
+                        actions: BTreeMap::from([(
+                            "identity".into(),
+                            Action {
+                                capability: "owner.identity".into(),
+                                local_only: false,
+                            },
+                        )]),
+                    },
+                    BTreeMap::from([("index.html".into(), "<h1>Independent UI</h1>".into())]),
+                )
+                .unwrap()
+            };
+            let rejection = remote
                 .component_install(InstallRequest {
-                    bundle,
+                    bundle: bundle_for("not-listed-component-fixture"),
                     grants: BTreeSet::from(["owner.identity".into()]),
                 })
                 .await
-                .unwrap();
-            assert_eq!(
-                local.component_catalog().await.unwrap(),
-                remote.component_catalog().await.unwrap()
-            );
-            let call = || Call {
-                action: "identity".into(),
-                expected_sha256: None,
-                arguments: serde_json::json!({}),
-            };
-            assert_eq!(
-                local.component_call("custom-panel", call()).await.unwrap(),
-                remote.component_call("custom-panel", call()).await.unwrap()
-            );
-            let mut stale = call();
-            stale.expected_sha256 = Some("0".repeat(64));
-            assert!(remote.component_call("custom-panel", stale).await.is_err());
-            assert_eq!(
-                local
-                    .component_capability_bound("owner.identity", serde_json::json!({}))
-                    .await
-                    .unwrap(),
-                WorkspaceClient::Remote(remote.clone())
-                    .component_capability_bound("owner.identity", serde_json::json!({}))
-                    .await
-                    .unwrap()
-            );
-            assert_eq!(
-                remote
-                    .component_panel("custom-panel", "settings")
-                    .await
-                    .unwrap(),
-                "<h1>Independent UI</h1>"
-            );
+                .unwrap_err();
             assert!(
+                matches!(rejection, work_client::ClientError::Api { status, .. } if status.as_u16() == 400),
+                "unlisted component install must be rejected as bad input: {rejection}"
+            );
+            // The installable id comes from the bundled whitelist itself, so
+            // edits to PORTAL_WHITELIST never break this test. An empty
+            // plugin list skips the install section (the gate above still
+            // applies); the sharing section below is independent.
+            if let Some(component_id) = portal_whitelist::PORTAL_WHITELIST.plugins.first().copied()
+            {
                 remote
-                    .component_panel("../escape", "settings")
+                    .component_install(InstallRequest {
+                        bundle: bundle_for(component_id),
+                        grants: BTreeSet::from(["owner.identity".into()]),
+                    })
                     .await
-                    .is_err()
-            );
-            remote.component_remove("custom-panel").await.unwrap();
-            assert_eq!(
-                local.component_catalog().await.unwrap(),
-                [] as [work_core::components::Installed; 0]
-            );
+                    .unwrap();
+                assert_eq!(
+                    local.component_catalog().await.unwrap(),
+                    remote.component_catalog().await.unwrap()
+                );
+                let call = || Call {
+                    action: "identity".into(),
+                    expected_sha256: None,
+                    arguments: serde_json::json!({}),
+                };
+                assert_eq!(
+                    local.component_call(component_id, call()).await.unwrap(),
+                    remote.component_call(component_id, call()).await.unwrap()
+                );
+                let mut stale = call();
+                stale.expected_sha256 = Some("0".repeat(64));
+                assert!(remote.component_call(component_id, stale).await.is_err());
+                assert_eq!(
+                    local
+                        .component_capability_bound("owner.identity", serde_json::json!({}))
+                        .await
+                        .unwrap(),
+                    WorkspaceClient::Remote(remote.clone())
+                        .component_capability_bound("owner.identity", serde_json::json!({}))
+                        .await
+                        .unwrap()
+                );
+                assert_eq!(
+                    remote
+                        .component_panel(component_id, "settings")
+                        .await
+                        .unwrap(),
+                    "<h1>Independent UI</h1>"
+                );
+                assert!(
+                    remote
+                        .component_panel("../escape", "settings")
+                        .await
+                        .is_err()
+                );
+                remote.component_remove(component_id).await.unwrap();
+                assert_eq!(
+                    local.component_catalog().await.unwrap(),
+                    [] as [work_core::components::Installed; 0]
+                );
+            }
 
             work_http_component::register(
                 owner.component_host(),

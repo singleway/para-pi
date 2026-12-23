@@ -8,7 +8,6 @@ mod accelerator;
 mod download;
 #[cfg(test)]
 mod tls_tests;
-mod whitelist;
 pub(super) use download::Downloads;
 use download::{Lease, cancelled};
 use rpi_extcore::resources::{
@@ -23,6 +22,7 @@ use std::{
     time::Duration,
 };
 use work_downloads::{NetworkSettings, Url, append_path, official_cdn_asset, optional_url, tls};
+use work_node_api::api::portal_whitelist;
 use work_node_api::api::{
     NativeKind, NativeManagement, NativeReceipt, NativeResource, NativeScope, PortalApi,
     PortalCatalog, PortalDownloadCancel, PortalInstall, PortalInstallReceipt, PortalOrigin,
@@ -323,7 +323,7 @@ async fn fetch_whitelisted_catalog(
             break;
         }
     }
-    Ok(whitelist::filter_and_repaginate(
+    Ok(portal_whitelist::filter_and_repaginate(
         collected,
         query.page,
         query.per_page,
@@ -927,7 +927,7 @@ impl LocalWorkspace {
         // Validates the client's filters and pagination bounds for both paths.
         let filters = catalog_query(&query)?;
         let network = NetworkSettings::for_node();
-        if whitelist::active() {
+        if portal_whitelist::active() {
             // Strict curation: the portal paginates server-side, so drain
             // every page with the client's own filters, drop non-whitelisted
             // items and re-paginate locally. `enabled: false` in the bundled
@@ -1148,12 +1148,16 @@ impl LocalWorkspace {
                 "portal resource type changed or no prebuilt release is available",
             ));
         }
-        // Fork portal whitelist (workspace/portal/whitelist.rs): new installs
-        // must be listed. Updates of installed resources stay exempt so
-        // whitelist edits cannot strand existing installations; scope copies
-        // returned earlier without touching the portal, and the provider
-        // extension flow acquires directly, so neither reaches this check.
-        if request.update.is_none() && !whitelist::allows(&package.category, &package.name) {
+        // Fork portal whitelist (work-node-api `api::portal_whitelist`): new
+        // installs must be listed. Plugin-kind entries match the plugin list;
+        // everything else matches category + name. Updates of installed
+        // resources stay exempt so whitelist edits cannot strand existing
+        // installations; scope copies returned earlier without touching the
+        // portal, and the provider extension flow acquires directly, so
+        // neither reaches this check.
+        if request.update.is_none()
+            && !portal_whitelist::allows_entry(&package.kind, &package.category, &package.name)
+        {
             return Err(invalid(
                 "resource is not listed in the bundled portal whitelist",
             ));
@@ -1899,12 +1903,15 @@ mod tests {
     async fn whitelisted_catalog_drains_pages_filters_and_repaginates() {
         use work_node_api::api::PortalMeta;
 
-        // A fake portal serves 120 items over two pages (100 + 20). Even
-        // offsets reuse the first bundled-whitelist entry (always allowed by
-        // construction); odd offsets use a community entry hidden by default.
-        // Every assertion is property-based on `whitelist::allows`, so future
-        // edits to PORTAL_WHITELIST never break this test.
-        let (allowed_category, allowed_name) = whitelist::PORTAL_WHITELIST
+        // A fake portal serves 120 items over two pages (100 + 20). Items
+        // cycling on `offset % 3`: (0) the first bundled category entry
+        // (always allowed by construction), (1) a fictional plugin-kind name
+        // no reasonable whitelist edit would list (always filtered), (2) the
+        // first bundled plugin name as a plugin-kind entry (allowed whenever
+        // the plugin list is non-empty). Every assertion is property-based on
+        // `portal_whitelist::allows_entry`, so future edits to
+        // PORTAL_WHITELIST never break this test.
+        let (allowed_category, allowed_name) = portal_whitelist::PORTAL_WHITELIST
             .categories
             .first()
             .map(|entry| {
@@ -1914,18 +1921,29 @@ mod tests {
                 )
             })
             .unwrap_or_default();
+        let allowed_plugin = portal_whitelist::PORTAL_WHITELIST
+            .plugins
+            .first()
+            .copied()
+            .unwrap_or_default();
         let items: Vec<PortalPackage> = (0..120u32)
-            .map(|offset| {
-                if offset % 2 == 0 {
-                    catalog_item(allowed_name, allowed_category)
-                } else {
-                    catalog_item("rpi-tavily", "web")
+            .map(|offset| match offset % 3 {
+                0 => catalog_item(allowed_name, allowed_category),
+                1 => {
+                    let mut item = catalog_item("not-listed-fixture-item", "web");
+                    item.kind = portal_whitelist::PLUGIN_KIND.into();
+                    item
+                }
+                _ => {
+                    let mut item = catalog_item(allowed_plugin, "workflow");
+                    item.kind = portal_whitelist::PLUGIN_KIND.into();
+                    item
                 }
             })
             .collect();
         let expected: Vec<PortalPackage> = items
             .iter()
-            .filter(|item| whitelist::allows(&item.category, &item.name))
+            .filter(|item| portal_whitelist::allows_entry(&item.kind, &item.category, &item.name))
             .cloned()
             .collect();
         let total = items.len() as u64;
@@ -1958,7 +1976,7 @@ mod tests {
             first_page
                 .items
                 .iter()
-                .all(|item| whitelist::allows(&item.category, &item.name)),
+                .all(|item| portal_whitelist::allows_entry(&item.kind, &item.category, &item.name)),
             "every returned item must pass the whitelist"
         );
         assert_eq!(first_page.meta.total, expected.len() as u64);

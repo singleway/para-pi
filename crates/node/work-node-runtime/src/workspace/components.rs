@@ -1,6 +1,8 @@
 //! Component calls use the same owner as native and HTTP workspace access.
 use super::{LocalError, LocalWorkspace, WorkspaceError};
 use work_component_api::{Call, InstallRequest, Installed};
+use work_node_api::api::portal_whitelist;
+use work_plugin_api::canonical_plugin_id;
 
 impl LocalWorkspace {
     pub(crate) fn register_job_capabilities(&self) -> Result<(), LocalError> {
@@ -74,8 +76,33 @@ impl LocalWorkspace {
             .call(id, call, local)
             .map_err(|e| LocalError::InvalidInput(e).into())
     }
+    /// Fork portal whitelist gate for component installs. `POST /components`
+    /// is reachable by any authenticated session, so a NEW component id must
+    /// be listed in the bundled plugin whitelist (raw or canonical form).
+    /// Installed components stay exempt so whitelist edits cannot strand
+    /// existing installs; a disabled whitelist passes everything through.
+    fn component_whitelist_allowed(&self, id: &str) -> bool {
+        if !portal_whitelist::active()
+            || portal_whitelist::allows_plugin(id)
+            || portal_whitelist::allows_plugin(canonical_plugin_id(id))
+        {
+            return true;
+        }
+        self.inner.components.catalog().is_ok_and(|catalog| {
+            catalog.iter().any(|installed| {
+                installed.manifest.id == id || installed.manifest.id == canonical_plugin_id(id)
+            })
+        })
+    }
     pub fn component_install(&self, request: InstallRequest) -> Result<Installed, WorkspaceError> {
         drop(self.lock()?);
+        if !self.component_whitelist_allowed(&request.bundle.manifest.id) {
+            return Err(LocalError::InvalidInput(format!(
+                "component {} is not listed in the bundled plugin whitelist",
+                request.bundle.manifest.id
+            ))
+            .into());
+        }
         let installed = self
             .inner
             .components

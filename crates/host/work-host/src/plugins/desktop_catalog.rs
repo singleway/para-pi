@@ -120,6 +120,20 @@ impl PortalPage {
     pub fn pages(&self) -> usize {
         self.meta.total.div_ceil(self.meta.per_page)
     }
+
+    /// Filters items in place and keeps pagination self-consistent: when the
+    /// fetched page was complete (the server reported no further pages), the
+    /// total is rebuilt from the kept items so page buttons never promise
+    /// unreachable pages. A multi-page catalog keeps the server total; each
+    /// page is then filtered independently (an edge case that only matters
+    /// once the plugin catalog outgrows one page).
+    pub fn retain(&mut self, mut keep: impl FnMut(&PortalPlugin) -> bool) {
+        let before = self.items.len();
+        self.items.retain(&mut keep);
+        if self.items.len() != before && self.meta.total <= self.meta.per_page {
+            self.meta.total = self.items.len();
+        }
+    }
 }
 
 #[must_use]
@@ -425,6 +439,68 @@ mod tests {
             size: 1024,
             desktop_release_tag: tag.map(str::to_owned),
         }
+    }
+
+    fn portal_plugin(name: &str) -> PortalPlugin {
+        PortalPlugin {
+            name: name.into(),
+            version: "1.0.0".into(),
+            name_zh: String::new(),
+            name_en: String::new(),
+            description: None,
+            description_zh: None,
+            description_en: None,
+            kind: "plugin".into(),
+            repository: None,
+            official: true,
+            page: None,
+        }
+    }
+
+    #[test]
+    fn retain_filters_items_and_rebuilds_single_page_totals() {
+        // A complete (single) page rebuilds its total so page buttons never
+        // promise unreachable pages.
+        let mut page = PortalPage {
+            items: vec![
+                portal_plugin("alpha"),
+                portal_plugin("beta"),
+                portal_plugin("gamma"),
+            ],
+            meta: PageMeta {
+                total: 3,
+                page: 1,
+                per_page: 24,
+            },
+        };
+        page.retain(|plugin| plugin.name != "beta");
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.meta.total, 2);
+        assert_eq!(page.pages(), 1);
+        // A multi-page catalog keeps the server total; pages filter
+        // independently.
+        let mut multi = PortalPage {
+            items: vec![portal_plugin("alpha"), portal_plugin("beta")],
+            meta: PageMeta {
+                total: 30,
+                page: 1,
+                per_page: 24,
+            },
+        };
+        multi.retain(|plugin| plugin.name != "beta");
+        assert_eq!(multi.meta.total, 30);
+        assert_eq!(multi.pages(), 2);
+        // Keeping everything leaves the page untouched.
+        let mut untouched = PortalPage {
+            items: vec![portal_plugin("alpha")],
+            meta: PageMeta {
+                total: 1,
+                page: 1,
+                per_page: 24,
+            },
+        };
+        untouched.retain(|_| true);
+        assert_eq!(untouched.meta.total, 1);
     }
 
     #[test]
