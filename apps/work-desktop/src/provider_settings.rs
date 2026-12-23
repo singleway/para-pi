@@ -13,6 +13,7 @@ use work_core::api::{
 };
 
 use super::Shell;
+use super::gateway::PROVIDER_MANAGEMENT_VISIBLE;
 
 #[path = "provider_cards.rs"]
 mod cards;
@@ -701,6 +702,11 @@ impl Shell {
                 serde_json::json!({"providers":catalog.providers.iter().map(|p|serde_json::json!({"id":p.id,"models":p.definition.as_ref().map(|d|d.models.iter().map(|m|&m.id).collect::<Vec<_>>())})).collect::<Vec<_>>()}),
             ),
             "providers.add" => {
+                // Gateway-only design: provider setup is unavailable, so the
+                // agent-facing wizard entry reports it instead of opening.
+                if !PROVIDER_MANAGEMENT_VISIBLE {
+                    return Err("Provider setup is unavailable".into());
+                }
                 if let Some(definition) = args.get("definition") {
                     let definition = serde_json::from_value(definition.clone())
                         .map_err(|_| "Invalid provider definition")?;
@@ -1011,24 +1017,28 @@ impl Shell {
                                 .gap_2()
                                 .child(self.provider_reload_button(cx))
                                 .child(refresh)
-                                .when(panel.writable_catalog().is_some(), |bar| {
-                                    bar.child(
-                                        self.dialog_button(
-                                            "add-model-provider",
-                                            self.tr("添加供应商", "Add provider"),
-                                            true,
-                                            true,
+                                .when(
+                                    panel.writable_catalog().is_some()
+                                        && PROVIDER_MANAGEMENT_VISIBLE,
+                                    |bar| {
+                                        bar.child(
+                                            self.dialog_button(
+                                                "add-model-provider",
+                                                self.tr("添加供应商", "Add provider"),
+                                                true,
+                                                true,
+                                            )
+                                            .tab_index(0)
+                                            .h(self.settings_choice_height())
+                                            .px_3()
+                                            .on_click(
+                                                cx.listener(|shell, _, window, cx| {
+                                                    shell.open_provider_directory(window, cx)
+                                                }),
+                                            ),
                                         )
-                                        .tab_index(0)
-                                        .h(self.settings_choice_height())
-                                        .px_3()
-                                        .on_click(
-                                            cx.listener(|shell, _, window, cx| {
-                                                shell.open_provider_directory(window, cx)
-                                            }),
-                                        ),
-                                    )
-                                }),
+                                    },
+                                ),
                         )
                     }),
             )

@@ -9,7 +9,7 @@ use work_core::api::{
 };
 
 use super::{Panel, ProviderSearch, Shell, quick_setup};
-use crate::shell::gateway::PROVIDER_ID;
+use crate::shell::gateway::{PROVIDER_ID, PROVIDER_MANAGEMENT_VISIBLE};
 use crate::shell::{editor::SearchInput, settings::Locale};
 use work_client::provider_probe;
 
@@ -974,9 +974,15 @@ impl Shell {
             return;
         };
         // The gateway definition is machine-managed: open the read-only
-        // management view instead of the definition editor.
+        // management view instead of the definition editor. Under the
+        // gateway-only design (PROVIDER_MANAGEMENT_VISIBLE = false) every
+        // provider opens read-only — users do not edit definitions.
         let editor = match &entry.definition {
-            Some(definition) if panel.writable_catalog().is_some() && entry.id != PROVIDER_ID => {
+            Some(definition)
+                if panel.writable_catalog().is_some()
+                    && entry.id != PROVIDER_ID
+                    && PROVIDER_MANAGEMENT_VISIBLE =>
+            {
                 let mut draft = Draft::new(Some(definition.clone()));
                 draft.connection_expanded = panel.add_step.is_some() && panel.advanced_setup;
                 Editor::Definition(Box::new(draft))
@@ -1752,6 +1758,11 @@ impl Shell {
                         }))
                     }),
             );
+        }
+        // Provider removal is configuration; under the gateway-only design it
+        // is hidden. The gateway branch above keeps its Log Out.
+        if !PROVIDER_MANAGEMENT_VISIBLE {
+            return None;
         }
         Some(
             self.provider_button("remove-provider-definition", "")

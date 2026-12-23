@@ -10,7 +10,7 @@ use work_core::api::{
 
 use super::{CredentialChange, Panel, Shell, quick_setup};
 use crate::shell::editor::SearchInput;
-use crate::shell::gateway::PROVIDER_ID;
+use crate::shell::gateway::{PROVIDER_ID, PROVIDER_MANAGEMENT_VISIBLE};
 
 pub(super) const MODEL_PAGE: usize = 5;
 
@@ -1100,7 +1100,9 @@ impl Shell {
                                 ),
                             ]
                             .into_iter()
-                            .filter(|(_, _, change)| change.available(provider))
+                            .filter(|(_, _, change)| {
+                                PROVIDER_MANAGEMENT_VISIBLE && change.available(provider)
+                            })
                             .map(|(button, label, change)| {
                                 let id = provider.id.clone();
                                 self.provider_button(
@@ -1273,7 +1275,8 @@ impl Shell {
                                     && provider.definition.as_ref().is_some_and(|d| {
                                         d.models.get(index).is_some_and(|m| m.id == model.id)
                                     })
-                                    && self.provider_settings.writable_catalog().is_some(),
+                                    && self.provider_settings.writable_catalog().is_some()
+                                    && PROVIDER_MANAGEMENT_VISIBLE,
                                 |row| {
                                     let id = provider.id.clone();
                                     row.child(

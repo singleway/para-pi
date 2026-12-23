@@ -10,6 +10,7 @@ use work_core::api::{
 };
 
 use super::{CredentialChange, Notice, ProviderSearch, Shell};
+use crate::shell::gateway::PROVIDER_MANAGEMENT_VISIBLE;
 
 const SUBSCRIPTIONS: [SubscriptionProvider; 2] = [
     SubscriptionProvider::OpenaiCodex,
@@ -600,6 +601,11 @@ impl Shell {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
+        // Subscription sign-in is a way to obtain models outside the gateway;
+        // under the gateway-only design the entry is hidden.
+        if !PROVIDER_MANAGEMENT_VISIBLE {
+            return None;
+        }
         let provider = subscription_for(&entry.id)?;
         let enabled = enabled
             && !matches!(

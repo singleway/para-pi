@@ -28,6 +28,16 @@ use zeroize::Zeroizing;
 /// for the user's llm-gateway service, not a ParaPi brand surface.
 pub(super) const PROVIDER_ID: &str = "llm-gateway";
 
+/// Fork design decision: users do not configure model providers themselves.
+/// After the gateway login gate every model comes from the llm-gateway
+/// provider, so the provider-management surface (add provider, definition
+/// editor, subscription sign-in, credentials, remove, model edit) is hidden
+/// and the model page is read-only. What stays interactive: the gateway
+/// card's Log Out and the global default-model selection (choosing among the
+/// provided models is "using", not "configuring"). Set to `true` to restore
+/// the upstream provider-management UI.
+pub(super) const PROVIDER_MANAGEMENT_VISIBLE: bool = false;
+
 /// A logged-in gateway account: the user id and its stable API key.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GatewayAccount {
@@ -707,6 +717,24 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_management_is_hidden_by_fork_design() {
+        // Fork design: users do not configure model providers themselves.
+        // After the gateway login gate every model comes from the llm-gateway
+        // provider, so the provider-management UI (add provider, definition
+        // editor, subscription sign-in, credentials, remove, model edit) is
+        // hidden and the model page stays read-only. What remains interactive:
+        // the gateway card's Log Out and the global default-model / session
+        // model selection (choosing among provided models is "using", not
+        // "configuring"). Flipping this constant restores the upstream
+        // provider-management UI.
+        assert!(
+            !PROVIDER_MANAGEMENT_VISIBLE,
+            "fork design keeps the model page gateway read-only; set \
+             PROVIDER_MANAGEMENT_VISIBLE = true to restore provider management"
+        );
+    }
 
     #[test]
     fn login_status_codes_map_to_variants() {
