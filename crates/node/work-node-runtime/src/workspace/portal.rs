@@ -8,6 +8,7 @@ mod accelerator;
 mod download;
 #[cfg(test)]
 mod tls_tests;
+mod whitelist;
 pub(super) use download::Downloads;
 use download::{Lease, cancelled};
 use rpi_extcore::resources::{
@@ -285,6 +286,48 @@ async fn fetch_portal<T: DeserializeOwned>(
         }
     }
     Err(tls_failure.unwrap_or(failure))
+}
+
+/// Page size used while draining the portal under an active whitelist.
+/// 100 is the largest page the portal accepts (`catalog_query` enforces 1..=100).
+const WHITELIST_FETCH_PAGE_SIZE: u32 = 100;
+/// Bound for the drain loop: 20 × 100 = 2000 items, far beyond the current
+/// catalog size. A portal reporting a shifting total truncates here instead
+/// of looping indefinitely.
+const WHITELIST_MAX_FETCH_PAGES: u32 = 20;
+
+/// Fetches every page matching `query`'s filters, applies the bundled
+/// whitelist and re-paginates locally so `meta` stays consistent with the
+/// filtered result. The portal's own matching and sorting are preserved:
+/// filtering only removes items, never reorders them.
+async fn fetch_whitelisted_catalog(
+    query: &PortalQuery,
+    network: Option<&NetworkSettings>,
+) -> Result<PortalCatalog, WorkspaceError> {
+    let mut collected: Vec<PortalPackage> = Vec::new();
+    for page in 1..=WHITELIST_MAX_FETCH_PAGES {
+        let mut page_query = query.clone();
+        page_query.page = page;
+        page_query.per_page = WHITELIST_FETCH_PAGE_SIZE;
+        let filters = catalog_query(&page_query)?;
+        let catalog: PortalCatalog = fetch_portal(&query.kind, None, &filters, network).await?;
+        if catalog.items.len() > page_query.per_page as usize
+            || catalog.meta.page != page_query.page
+        {
+            return Err(unavailable("portal returned invalid pagination"));
+        }
+        let total = catalog.meta.total;
+        let page_empty = catalog.items.is_empty();
+        collected.extend(catalog.items);
+        if page_empty || collected.len() as u64 >= total || page == WHITELIST_MAX_FETCH_PAGES {
+            break;
+        }
+    }
+    Ok(whitelist::filter_and_repaginate(
+        collected,
+        query.page,
+        query.per_page,
+    ))
 }
 
 fn extension_cdn(
@@ -881,8 +924,16 @@ impl LocalWorkspace {
         &self,
         query: PortalQuery,
     ) -> Result<PortalCatalog, WorkspaceError> {
+        // Validates the client's filters and pagination bounds for both paths.
         let filters = catalog_query(&query)?;
         let network = NetworkSettings::for_node();
+        if whitelist::active() {
+            // Strict curation: the portal paginates server-side, so drain
+            // every page with the client's own filters, drop non-whitelisted
+            // items and re-paginate locally. `enabled: false` in the bundled
+            // whitelist keeps the pass-through below unchanged.
+            return fetch_whitelisted_catalog(&query, network.as_ref()).await;
+        }
         let catalog: PortalCatalog =
             fetch_portal(&query.kind, None, &filters, network.as_ref()).await?;
         if catalog.items.len() > query.per_page as usize || catalog.meta.page != query.page {
@@ -1095,6 +1146,16 @@ impl LocalWorkspace {
         if package.build_mode != "prebuilt" || package.kind != catalog {
             return Err(invalid(
                 "portal resource type changed or no prebuilt release is available",
+            ));
+        }
+        // Fork portal whitelist (workspace/portal/whitelist.rs): new installs
+        // must be listed. Updates of installed resources stay exempt so
+        // whitelist edits cannot strand existing installations; scope copies
+        // returned earlier without touching the portal, and the provider
+        // extension flow acquires directly, so neither reaches this check.
+        if request.update.is_none() && !whitelist::allows(&package.category, &package.name) {
+            return Err(invalid(
+                "resource is not listed in the bundled portal whitelist",
             ));
         }
         if request.update.is_some() {
@@ -1745,5 +1806,194 @@ mod tests {
         save(&record);
         std::fs::write(extensions.join(&filename), b"tampered bytes").unwrap();
         assert!(verified_library(&root, &req).is_err());
+    }
+
+    fn catalog_item(name: &str, category: &str) -> PortalPackage {
+        PortalPackage {
+            name: name.into(),
+            version: "1.0.0".into(),
+            kind: "extension".into(),
+            repository: "https://example.invalid/repo".into(),
+            build_mode: String::new(),
+            name_zh: String::new(),
+            name_en: String::new(),
+            description: String::new(),
+            description_zh: String::new(),
+            description_en: String::new(),
+            author: String::new(),
+            category: category.into(),
+            tags: Vec::new(),
+        }
+    }
+
+    async fn fetch_catalog_page(
+        page: u32,
+        network: &NetworkSettings,
+    ) -> Result<PortalCatalog, WorkspaceError> {
+        let query = PortalQuery {
+            page,
+            ..PortalQuery::default()
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            fetch_whitelisted_catalog(&query, Some(network)).await
+        })
+        .await
+        .expect("whitelisted catalog fetch timed out")
+    }
+
+    /// Spawns a fake portal answering pages 1-2 with the given bodies and any
+    /// later request with an empty but page-correct response, so a buggy
+    /// drain loop terminates instead of hanging.
+    async fn spawn_fake_portal(first: Vec<u8>, second: Vec<u8>, total: u64) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use work_node_api::api::PortalMeta;
+
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let mut len = 0;
+                while !request[..len].ends_with(b"\r\n\r\n") {
+                    match socket.read(&mut request[len..]).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => len += read,
+                    }
+                }
+                // Answer the requested page; unknown pages get an empty page
+                // so a buggy drain loop terminates instead of hanging.
+                let page: u32 = String::from_utf8_lossy(&request[..len])
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("page="))
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1);
+                let body = match page {
+                    1 => first.clone(),
+                    2 => second.clone(),
+                    _ => serde_json::to_vec(&PortalCatalog {
+                        items: Vec::new(),
+                        meta: PortalMeta {
+                            total,
+                            page,
+                            per_page: 100,
+                        },
+                    })
+                    .unwrap(),
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn whitelisted_catalog_drains_pages_filters_and_repaginates() {
+        use work_node_api::api::PortalMeta;
+
+        // A fake portal serves 120 items over two pages (100 + 20). Even
+        // offsets reuse the first bundled-whitelist entry (always allowed by
+        // construction); odd offsets use a community entry hidden by default.
+        // Every assertion is property-based on `whitelist::allows`, so future
+        // edits to PORTAL_WHITELIST never break this test.
+        let (allowed_category, allowed_name) = whitelist::PORTAL_WHITELIST
+            .categories
+            .first()
+            .map(|entry| {
+                (
+                    entry.category,
+                    entry.names.first().copied().unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default();
+        let items: Vec<PortalPackage> = (0..120u32)
+            .map(|offset| {
+                if offset % 2 == 0 {
+                    catalog_item(allowed_name, allowed_category)
+                } else {
+                    catalog_item("rpi-tavily", "web")
+                }
+            })
+            .collect();
+        let expected: Vec<PortalPackage> = items
+            .iter()
+            .filter(|item| whitelist::allows(&item.category, &item.name))
+            .cloned()
+            .collect();
+        let total = items.len() as u64;
+        let page_body = |page: u32, slice: Vec<PortalPackage>| {
+            serde_json::to_vec(&PortalCatalog {
+                items: slice,
+                meta: PortalMeta {
+                    total,
+                    page,
+                    per_page: 100,
+                },
+            })
+            .unwrap()
+        };
+        let first = page_body(1, items[..100].to_vec());
+        let second = page_body(2, items[100..].to_vec());
+        let port = spawn_fake_portal(first, second, total).await;
+
+        let network = NetworkSettings::from_json(Some(&json!({
+            "urls": { "RPI_PORTAL_URL": format!("http://127.0.0.1:{port}") }
+        })))
+        .expect("test network settings");
+
+        // The drain loop must fetch both pages (100 < 120 total) before the
+        // client-side slice; page 1 therefore proves multi-page draining.
+        let first_page = fetch_catalog_page(1, &network)
+            .await
+            .expect("whitelisted catalog fetch failed");
+        assert!(
+            first_page
+                .items
+                .iter()
+                .all(|item| whitelist::allows(&item.category, &item.name)),
+            "every returned item must pass the whitelist"
+        );
+        assert_eq!(first_page.meta.total, expected.len() as u64);
+        assert_eq!(first_page.meta.page, 1);
+        assert_eq!(first_page.meta.per_page, 24);
+        assert_eq!(
+            first_page
+                .items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .take(24)
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            "filtered items keep portal order and the local page slice"
+        );
+
+        let second_page = fetch_catalog_page(2, &network)
+            .await
+            .expect("whitelisted catalog fetch failed");
+        assert_eq!(
+            second_page
+                .items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .skip(24)
+                .take(24)
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(second_page.meta.page, 2);
     }
 }
