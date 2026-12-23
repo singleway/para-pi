@@ -23,7 +23,6 @@ import 'package:work_mobile/src/node/work_node.dart';
 import 'package:work_mobile/src/work_controls.dart';
 import 'package:work_mobile/src/work_theme.dart';
 import 'package:work_mobile/src/work_notice.dart';
-import 'package:work_mobile/src/gateway_login.dart';
 import 'package:work_mobile/src/work_preferences.dart';
 import 'package:work_mobile/src/workspace.dart';
 
@@ -38,31 +37,6 @@ class _TabletStore extends WorkPreferenceStore {
     prefs = next;
   }
 }
-
-/// Simulates a credential store that cannot be read — the fail-open case
-/// [WorkHome] uses to proceed without a gateway login. Workspace tests that
-/// do not exercise the login gate inject this so the gate stays out of the
-/// way; the gate itself is covered by `gateway_login_test.dart`.
-class _UnavailableGatewayStorage implements GatewaySecureStorage {
-  @override
-  Future<String?> read() async => throw const _GatewayUnavailable();
-
-  @override
-  Future<void> write(String value) async {}
-
-  @override
-  Future<void> delete() async {}
-}
-
-class _GatewayUnavailable implements Exception {
-  const _GatewayUnavailable();
-
-  @override
-  String toString() => 'Gateway credential store unavailable';
-}
-
-GatewayAccountStore _ungatedStore() =>
-    GatewayAccountStore(_UnavailableGatewayStorage());
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -373,7 +347,6 @@ void main() {
             scans++;
             return [];
           },
-          gatewayStore: _ungatedStore(),
         ),
       ),
     );
@@ -556,11 +529,7 @@ void main() {
     );
     await tester.pumpWidget(
       WorkMobileApp(
-        home: WorkHome(
-          recentNodes: recent,
-          discover: () async => [],
-          gatewayStore: _ungatedStore(),
-        ),
+        home: WorkHome(recentNodes: recent, discover: () async => []),
       ),
     );
     await tester.pumpAndSettle();
@@ -597,11 +566,7 @@ void main() {
     final recent = _RecentTestNodes([old, next]);
     await tester.pumpWidget(
       WorkMobileApp(
-        home: WorkHome(
-          recentNodes: recent,
-          discover: () async => [],
-          gatewayStore: _ungatedStore(),
-        ),
+        home: WorkHome(recentNodes: recent, discover: () async => []),
       ),
     );
     await tester.pumpAndSettle();
@@ -747,7 +712,6 @@ void main() {
           home: WorkHome(
             recentNodes: RecentNodes(directory: () async => folder),
             discover: () async => [],
-            gatewayStore: _ungatedStore(),
           ),
         ),
       );
@@ -785,9 +749,7 @@ void main() {
     (tester) async {
       _setViewport(tester, const Size(390, 820));
       FlutterSecureStorage.setMockInitialValues({});
-      final folder = Directory.systemTemp.createTempSync(
-        'parapi-workspace-ui.',
-      );
+      final folder = Directory.systemTemp.createTempSync('parapi-workspace-ui.');
       addTearDown(() => folder.delete(recursive: true));
       final cache = Directory('${folder.path}/node-history-v1')..createSync();
       const address = 'workstation.example:13031';
@@ -804,7 +766,6 @@ void main() {
             home: WorkHome(
               recentNodes: RecentNodes(directory: () async => folder),
               discover: () async => [],
-              gatewayStore: _ungatedStore(),
             ),
           ),
         );
@@ -1587,9 +1548,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(
-      WorkMobileApp(home: WorkHome(gatewayStore: _ungatedStore())),
-    );
+    await tester.pumpWidget(const WorkMobileApp());
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Open session sidebar'));
     await tester.pumpAndSettle();

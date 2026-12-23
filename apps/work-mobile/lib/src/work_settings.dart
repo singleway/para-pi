@@ -26,7 +26,6 @@ Future<void> showWorkSettings(
   VoidCallback? showUpdates,
   ValueNotifier<bool>? aggregateTools,
   ValueChanged<bool>? setAggregateTools,
-  VoidCallback? onGatewayLogout,
 }) => Navigator.of(context).push<void>(
   MaterialPageRoute<void>(
     builder: (_) => _SettingsPage(
@@ -36,7 +35,6 @@ Future<void> showWorkSettings(
       showUpdates: showUpdates,
       aggregateTools: aggregateTools,
       setAggregateTools: setAggregateTools,
-      onGatewayLogout: onGatewayLogout,
     ),
   ),
 );
@@ -49,7 +47,6 @@ class _SettingsPage extends StatefulWidget {
     this.showUpdates,
     this.aggregateTools,
     this.setAggregateTools,
-    this.onGatewayLogout,
   });
 
   final WorkNode? node;
@@ -58,7 +55,6 @@ class _SettingsPage extends StatefulWidget {
   final VoidCallback? showUpdates;
   final ValueNotifier<bool>? aggregateTools;
   final ValueChanged<bool>? setAggregateTools;
-  final VoidCallback? onGatewayLogout;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
@@ -551,23 +547,6 @@ class _SettingsPageState extends State<_SettingsPage> {
           title: tr('更新日志', 'Changelog'),
           onTap: () => showWorkChangelog(context),
         ),
-        if (widget.onGatewayLogout case final logout?)
-          (
-            tr('退出网关登录', 'Log out of the gateway'),
-            ListTile(
-              title: Text(tr('退出网关登录', 'Log out of the gateway')),
-              subtitle: Text(
-                tr(
-                  '清除本机保存的网关凭据并返回登录页。',
-                  'Clears the locally saved gateway credential and returns to the sign-in page.',
-                ),
-              ),
-              onTap: () {
-                Navigator.of(context).pop();
-                logout();
-              },
-            ),
-          ),
       ],
     );
     final left = <Widget>[?general, ?conversation, ?alerts];

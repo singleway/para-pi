@@ -44,7 +44,9 @@ typedef NodeConnectionsAction = void Function(
   ValueListenable<WorkNodeConnectionStatus> status,
 );
 
-const _presentationChannel = MethodChannel('para_pi/conversation_presentation');
+const _presentationChannel = MethodChannel(
+  'para_pi/conversation_presentation',
+);
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({
@@ -61,7 +63,6 @@ class WorkspaceScreen extends StatefulWidget {
     this.recentStore,
     this.recentEntries = const [],
     this.openRecentNode,
-    this.onGatewayLogout,
   });
 
   final WorkNode? node;
@@ -70,7 +71,6 @@ class WorkspaceScreen extends StatefulWidget {
   final VoidCallback? showUpdates;
   final int authorizationRevision;
   final VoidCallback? reauthorize;
-  final VoidCallback? onGatewayLogout;
   final TextEditingController? welcomeDraft;
   final DraftStore? draftStore;
   final NodeConnectionsAction? connectForInput;
@@ -1443,7 +1443,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
     showUpdates: widget.showUpdates,
     aggregateTools: _aggregateTools,
     setAggregateTools: _setAggregateTools,
-    onGatewayLogout: widget.onGatewayLogout,
   );
 
   Future<void> _mutate(Future<void> Function() operation) async {
