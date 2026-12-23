@@ -12,6 +12,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rpi_node/rpi_node.dart';
 
+import '../gateway_login.dart';
 import 'easytier_link.dart';
 import 'p2p.dart';
 import 'relay_access.dart';
@@ -822,6 +823,125 @@ class WorkNode {
       _array(_object(value)['supportedActions'] ?? const [], _string),
     ),
   );
+
+  /// Registers the gateway provider on this node and makes its first model
+  /// the session default, mirroring the desktop `register_provider` sequence.
+  /// Model listing failures downgrade to an empty definition — the provider
+  /// still routes traffic — while catalog or write failures throw.
+  Future<void> registerGatewayProvider({
+    required String apiKey,
+    required String baseUrl,
+    required List<String> models,
+  }) async {
+    final catalog = await _request(
+      'GET',
+      ['providers'],
+      query: {'modelCapabilities': '1'},
+      decode: _object,
+    );
+    final revision = _string(catalog['revision']);
+    if (revision.isEmpty) {
+      throw const NodeException('Node did not report a provider revision.');
+    }
+    final receipt = await _request(
+      'POST',
+      ['providers'],
+      mutation: true,
+      body: {
+        'expectedRevision': revision,
+        'action': {
+          'type': 'upsertWithKey',
+          'definition': {
+            'id': gatewayProviderId,
+            'name': gatewayProviderId,
+            'api': 'openai-completions',
+            'baseUrl': baseUrl,
+            'models': [
+              for (final id in models) {'id': id},
+            ],
+          },
+          'key': apiKey,
+        },
+      },
+      decode: _object,
+    );
+    final updated = _object(_object(receipt['catalog'])['revision']);
+    final updatedRevision = _string(updated);
+    if (models.isNotEmpty && updatedRevision.isNotEmpty) {
+      await _request(
+        'POST',
+        ['providers'],
+        mutation: true,
+        body: {
+          'expectedRevision': updatedRevision,
+          'action': {
+            'type': 'setDefaultModel',
+            'id': gatewayProviderId,
+            'model': models.first,
+          },
+        },
+        decode: _object,
+      );
+    }
+  }
+
+  /// Best-effort removal of the gateway provider and its stored key after a
+  /// logout; revision conflicts or a missing entry are ignored.
+  Future<void> removeGatewayProvider() async {
+    final Json catalog;
+    try {
+      catalog = await _request(
+        'GET',
+        ['providers'],
+        query: {'modelCapabilities': '1'},
+        decode: _object,
+      );
+    } on Exception {
+      return;
+    }
+    final providers = _array(catalog['providers'], _object);
+    if (!providers.any((entry) => _string(entry['id']) == gatewayProviderId)) {
+      return;
+    }
+    await _clearGatewayCredential(_string(catalog['revision']));
+    final second = await _request(
+      'GET',
+      ['providers'],
+      query: {'modelCapabilities': '1'},
+      decode: _object,
+    );
+    await _request(
+      'POST',
+      ['providers'],
+      mutation: true,
+      body: {
+        'expectedRevision': _string(second['revision']),
+        'action': {'type': 'removeConfig', 'id': gatewayProviderId},
+      },
+      decode: _object,
+    );
+  }
+
+  Future<void> _clearGatewayCredential(String revision) async {
+    try {
+      await _request(
+        'POST',
+        ['providers'],
+        mutation: true,
+        body: {
+          'expectedRevision': revision,
+          'action': {
+            'type': 'clearCredential',
+            'id': gatewayProviderId,
+            'location': 'stored',
+          },
+        },
+        decode: _object,
+      );
+    } on Exception {
+      // A missing stored credential is not a failure; the revision stays.
+    }
+  }
 
   Future<void> deleteSession(String id, {required String? projectId}) async {
     await _deleteCheckedSession(id, projectId);

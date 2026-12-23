@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'src/android_updates.dart';
 import 'src/connect.dart';
 import 'src/conversation/draft_store.dart';
+import 'src/gateway_login.dart';
 import 'src/node/nearby_nodes.dart';
 import 'src/node/work_node.dart';
 import 'src/node_login.dart';
@@ -148,11 +149,15 @@ class WorkHome extends StatefulWidget {
     this.recentNodes,
     this.invitationLinks,
     this.discover = discoverNearbyNodes,
+    this.gatewayStore,
+    this.gatewayClient,
   });
 
   final RecentNodes? recentNodes;
   final Stream<String>? invitationLinks;
   final Future<List<NearbyNode>> Function() discover;
+  final GatewayAccountStore? gatewayStore;
+  final GatewayLoginClient? gatewayClient;
 
   @override
   State<WorkHome> createState() => _WorkHomeState();
@@ -175,10 +180,24 @@ class _WorkHomeState extends State<WorkHome> {
   StreamSubscription<String>? _invitationLinks;
   String? _openLink;
   String? _pendingLink;
+  GatewayAccount? _gateway;
+  bool _gatewayLoading = true;
+  bool _gatewayStoreMissing = false;
+  GatewayLoginFailure? _gatewayError;
+  bool _gatewaySubmitting = false;
+  final _gatewayRegistered = <String>{};
+  late GatewayAccountStore _gatewayStore;
+  late GatewayLoginClient _gatewayClient;
+  Timer? _gatewayWatchdog;
 
   @override
   void initState() {
     super.initState();
+    _gatewayStore =
+        widget.gatewayStore ??
+        const GatewayAccountStore(FlutterGatewaySecureStorage());
+    _gatewayClient = widget.gatewayClient ?? GatewayLoginClient();
+    unawaited(_gatewayLoad());
     final links =
         widget.invitationLinks ??
         (Platform.isAndroid || Platform.isIOS
@@ -435,6 +454,7 @@ class _WorkHomeState extends State<WorkHome> {
     }
     _node?.close();
     setState(() => _node = node);
+    _gatewayMaybeRegister(node);
   }
 
   Future<void> _showConnections(
@@ -559,8 +579,160 @@ class _WorkHomeState extends State<WorkHome> {
     );
   }
 
+  Future<void> _gatewayLoad() async {
+    // A cancellable watchdog avoids both a stuck spinner and the pending
+    // timer a plain Future.timeout would leave behind after dispose.
+    final watchdog = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _gatewayStoreMissing = true;
+          _gatewayLoading = false;
+        });
+      }
+    });
+    _gatewayWatchdog = watchdog;
+    GatewayAccount? account;
+    try {
+      account = await _gatewayStore.load();
+    } on Exception {
+      // Test hosts, standalone hosts and broken credential stores cannot
+      // verify a login; proceed ungated instead of locking the user out.
+      watchdog.cancel();
+      _gatewayWatchdog = null;
+      if (!mounted) return;
+      setState(() {
+        _gatewayStoreMissing = true;
+        _gatewayLoading = false;
+      });
+      return;
+    }
+    watchdog.cancel();
+    _gatewayWatchdog = null;
+    if (!mounted) return;
+    setState(() {
+      _gateway = account;
+      _gatewayLoading = false;
+    });
+  }
+
+  Future<void> _gatewaySignIn(String id, String password) async {
+    if (_gatewaySubmitting) return;
+    if (id.isEmpty || password.isEmpty) {
+      setState(() => _gatewayError = GatewayLoginFailure.emptyForm);
+      return;
+    }
+    setState(() {
+      _gatewaySubmitting = true;
+      _gatewayError = null;
+    });
+    final GatewayAccount account;
+    try {
+      account = await _gatewayClient.login(gatewayLoginUrl, id, password);
+    } on GatewayLoginException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _gatewaySubmitting = false;
+        _gatewayError = error.failure;
+      });
+      return;
+    }
+    try {
+      await _gatewayStore.save(account);
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _gatewaySubmitting = false;
+        _gatewayError = GatewayLoginFailure.storage;
+      });
+      return;
+    }
+    final node = _node;
+    if (node != null) {
+      try {
+        await _gatewayRegister(node, account);
+      } on Exception {
+        if (!mounted) return;
+        setState(() {
+          _gatewaySubmitting = false;
+          _gatewayError = GatewayLoginFailure.registration;
+        });
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _gateway = account;
+      _gatewaySubmitting = false;
+      _gatewayError = null;
+    });
+  }
+
+  Future<void> _gatewayRegister(WorkNode node, GatewayAccount account) async {
+    List<String> models;
+    try {
+      models = await _gatewayClient.fetchModels(gatewayBaseUrl, account.apiKey);
+    } on Exception {
+      models = const [];
+    }
+    await node.registerGatewayProvider(
+      apiKey: account.apiKey,
+      baseUrl: gatewayBaseUrl,
+      models: models,
+    );
+    _gatewayRegistered.add(node.recentNode.key);
+  }
+
+  /// After the gate lifted, register the provider on nodes connected later;
+  /// a failure only warns because the gate is already past and the next
+  /// connection retries.
+  void _gatewayMaybeRegister(WorkNode node) {
+    final account = _gateway;
+    if (account == null || _gatewayRegistered.contains(node.recentNode.key)) {
+      return;
+    }
+    unawaited(
+      _gatewayRegister(node, account).catchError((Object _) {
+        if (mounted) {
+          showWorkNotice(
+            context,
+            context.tr(
+              '网关服务商注册失败，将在下次连接时重试。',
+              'Gateway provider registration failed; retrying on the next connection.',
+            ),
+          );
+        }
+      }),
+    );
+  }
+
+  Future<void> _gatewayLogout() async {
+    try {
+      await _gatewayStore.forget();
+    } on Exception {
+      if (mounted) {
+        showWorkNotice(
+          context,
+          context.tr('无法清除已保存的登录凭据。', 'Could not clear the saved credential.'),
+        );
+      }
+      return;
+    }
+    final node = _node;
+    if (node != null) {
+      unawaited(node.removeGatewayProvider().catchError((Object _) {}));
+    }
+    _gatewayRegistered.clear();
+    if (mounted) {
+      setState(() {
+        _gateway = null;
+        _gatewayError = null;
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _gatewayWatchdog?.cancel();
     unawaited(_invitationLinks?.cancel());
     _pendingLink = null;
     _welcomeDraft.dispose();
@@ -571,6 +743,16 @@ class _WorkHomeState extends State<WorkHome> {
 
   @override
   Widget build(BuildContext context) {
+    if (_gatewayLoading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (_gateway == null && !_gatewayStoreMissing) {
+      return GatewayGateView(
+        submitting: _gatewaySubmitting,
+        error: _gatewayError,
+        onSignIn: _gatewaySignIn,
+      );
+    }
     final node = _node;
     final recent = node?.keepsHistory == true ? node!.recentNode : null;
     final revision = _recentRevision;
@@ -605,6 +787,9 @@ class _WorkHomeState extends State<WorkHome> {
       },
       authorizationRevision: _authorizationRevision,
       reauthorize: node == null ? null : () => unawaited(_reauthorize(node)),
+      // The logout tile only makes sense once an account is saved; in the
+      // fail-open case there is nothing to log out of.
+      onGatewayLogout: _gateway == null ? null : _gatewayLogout,
     );
   }
 }
