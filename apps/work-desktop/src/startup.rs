@@ -298,7 +298,7 @@ impl Shell {
             if active && collaboration_open {
                 shell.open_collaboration_settings(window, cx);
             }
-            shell.show_startup_changelog(window, cx);
+            shell.show_startup_notices(window, cx);
         });
     }
 

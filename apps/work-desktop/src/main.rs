@@ -229,7 +229,7 @@ fn open_workbench(
         let view = cx.new(|cx| Shell::new(snapshot, node, window.appearance(), cx));
         prepare_workbench(&view, window, cx, true);
         if connected {
-            view.update(cx, |shell, cx| shell.show_startup_changelog(window, cx));
+            view.update(cx, |shell, cx| shell.show_startup_notices(window, cx));
         }
         cx.new(|cx| Workbench::root(view, window, cx))
     })

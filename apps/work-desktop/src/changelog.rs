@@ -1,14 +1,13 @@
 //! Packaged release notes and per-version launch state.
 
-use std::{fs, io, path::Path, sync::LazyLock};
+use std::sync::LazyLock;
 
 use gpui::{
     Context, Div, FocusHandle, FontWeight, PromptButton, PromptLevel, Window, div, prelude::*, px,
 };
-use work_viewmodel::{connection, conversation::markdown};
+use work_viewmodel::conversation::markdown;
 
 use super::{Shell, project_management::trap_dialog_focus, rich_text::ReadingScroll};
-use crate::updates::VERSION;
 
 struct Notes {
     body: markdown::MarkdownView,
@@ -52,19 +51,20 @@ pub(super) struct Dialog {
     back: Option<FocusHandle>,
 }
 
+/// Fork design decision: launching/updating the app must not automatically
+/// pop up the changelog. The bundled notes remain readable offline from
+/// Settings → About → Changelog; crash-report prompts still appear.
+pub(super) const AUTO_OPEN_CHANGELOG: bool = false;
+
+fn startup_changelog_auto_opens() -> bool {
+    AUTO_OPEN_CHANGELOG
+}
+
 impl Shell {
-    pub(crate) fn show_startup_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first_display = connection::native_path()
-            .as_deref()
-            .and_then(Path::parent)
-            .map_or(Ok(true), |config| claim_version(config, VERSION));
-        let first_display = first_display.unwrap_or_else(|error| {
-            eprintln!("could not record the changelog display for {VERSION}: {error}");
-            true
-        });
+    pub(crate) fn show_startup_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(report) = crate::crash_report::pending() {
             self.show_crash_report(report, window, cx);
-        } else if first_display {
+        } else if startup_changelog_auto_opens() {
             self.open_changelog(window, cx);
         }
     }
@@ -228,19 +228,19 @@ impl Shell {
     }
 }
 
-fn claim_version(config: &Path, version: &str) -> io::Result<bool> {
-    let directory = config.join("changelog-seen");
-    fs::create_dir_all(&directory)?;
-    match fs::File::create_new(directory.join(version)) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_does_not_auto_open_the_changelog() {
+        // Fork design: after an update/launch the changelog must not pop up on
+        // its own; it stays reachable from Settings → About → Changelog.
+        assert!(
+            !startup_changelog_auto_opens(),
+            "AUTO_OPEN_CHANGELOG must stay false so updates do not pop up the changelog"
+        );
+    }
 
     #[test]
     fn uses_the_generated_compare_link_as_an_action() {
@@ -251,15 +251,5 @@ mod tests {
         let other = Notes::parse(&format!("## Changes\n\n[Documentation]({url})"));
         assert!(other.changes.is_none());
         assert_eq!(other.body.nodes.len(), 2);
-    }
-
-    #[test]
-    fn records_each_version_once_even_after_opening_an_older_version() {
-        let config = tempfile::tempdir().unwrap();
-        assert!(claim_version(config.path(), "0.1.30").unwrap());
-        assert!(!claim_version(config.path(), "0.1.30").unwrap());
-        assert!(claim_version(config.path(), "0.1.31").unwrap());
-        assert!(!claim_version(config.path(), "0.1.30").unwrap());
-        assert!(!claim_version(config.path(), "0.1.31").unwrap());
     }
 }

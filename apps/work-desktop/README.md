@@ -24,7 +24,7 @@ Startup checks configured and common paths including `~/.local/bin` on macOS, th
 
 Extract the release first and keep the installation directory writable. Stable builds check on startup and every six hours. In Settings → About, manage automatic checks, download, restart and install, inspect the local host path or restart idle sessions. [Updates and signatures](../../docs/guides/automatic-updates.md)
 
-New sessions use an updated host immediately. A manually selected rpi executable becomes active on the next local launch after version and RPC checks. Opening a release for the first time shows its offline changelog. Reopen it from About. On Linux install CJK fonts such as `fonts-noto-cjk` on Debian or Ubuntu if Chinese characters appear as boxes.
+New sessions use an updated host immediately. A manually selected rpi executable becomes active on the next local launch after version and RPC checks. The offline changelog is available from About. Updates do not open it automatically. On Linux install CJK fonts such as `fonts-noto-cjk` on Debian or Ubuntu if Chinese characters appear as boxes.
 
 ## Choose an agent
 
