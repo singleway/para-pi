@@ -158,10 +158,19 @@ enum Event {
 
 impl Global for Updates {}
 
+/// Regular (non-sample) local builds can update in place as well; packaged
+/// releases still only enable it when the executable name supports in-place
+/// replacement. `--sample` remains a fixture-only mode without updates.
+fn update_distribution_build(arguments: &[String]) -> bool {
+    !arguments.iter().any(|argument| argument == "--sample")
+}
+
 impl Updates {
     pub fn initialize(arguments: Vec<String>, cx: &mut App) {
-        let distribution = option_env!("PARA_PI_GPUI_DISTRIBUTION") == Some("1")
-            && !arguments.iter().any(|argument| argument == "--sample");
+        #[cfg(test)]
+        let distribution = false;
+        #[cfg(not(test))]
+        let distribution = update_distribution_build(&arguments);
         let install_support = if distribution {
             installer::install_support()
         } else {
@@ -718,6 +727,21 @@ impl Updates {
             }
             true
         }))
+    }
+}
+
+#[cfg(test)]
+mod distribution_tests {
+    use super::*;
+
+    #[test]
+    fn regular_builds_enable_updates_while_sample_mode_stays_off() {
+        assert!(update_distribution_build(&["".to_owned()]));
+        assert!(update_distribution_build(&[
+            "--connect".to_owned(),
+            "https://example.test".to_owned()
+        ]));
+        assert!(!update_distribution_build(&["--sample".to_owned()]));
     }
 }
 
