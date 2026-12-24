@@ -1,0 +1,4 @@
+{
+  "allowed_models": ["Fast", "Smart"],
+  "default_model": "Fast"
+}

@@ -38,6 +38,54 @@ pub(super) const PROVIDER_ID: &str = "llm-gateway";
 /// the upstream provider-management UI.
 pub(super) const PROVIDER_MANAGEMENT_VISIBLE: bool = false;
 
+/// Compile-time allowlist and default model for the gateway.
+///
+/// The backend may return any set of model names; only those whose id matches
+/// (case-insensitively) an entry in `allowed_models` are shown and usable.
+/// The `default_model` must also appear in the backend's response (after
+/// filtering); if it does not, login fails. Edit
+/// `apps/work-desktop/gateway-models.json` and recompile to change the list.
+#[derive(serde::Deserialize)]
+struct GatewayModelConfig {
+    allowed_models: Vec<String>,
+    default_model: String,
+}
+
+/// Parsed once at first use from the compile-time embedded JSON.
+static MODEL_CONFIG: std::sync::LazyLock<GatewayModelConfig> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../gateway-models.json"))
+        .expect("gateway-models.json must be valid JSON with allowed_models and default_model")
+});
+
+/// Filter `models` to only those whose id case-insensitively matches an entry
+/// in the compile-time allowlist, preserving the original order and casing of
+/// the backend response. Returns `None` when the filtered list would be empty
+/// (login should fail) or when the configured default is absent.
+fn filter_models(models: &[String]) -> Result<Vec<String>, LoginError> {
+    let config = &MODEL_CONFIG;
+    let allowed: Vec<&str> = config.allowed_models.iter().map(|s| s.as_str()).collect();
+    let filtered: Vec<String> = models
+        .iter()
+        .filter(|id| allowed.iter().any(|a| a.eq_ignore_ascii_case(id)))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        return Err(LoginError::NoAllowedModels);
+    }
+    let default_present = filtered
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(&config.default_model));
+    if !default_present {
+        return Err(LoginError::DefaultModelMissing);
+    }
+    Ok(filtered)
+}
+
+/// The configured default model id (from the compile-time config).
+fn configured_default_model() -> String {
+    MODEL_CONFIG.default_model.clone()
+}
+
 /// A logged-in gateway account: the user id and its stable API key.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GatewayAccount {
@@ -73,6 +121,10 @@ pub(super) enum LoginError {
     Storage,
     /// The key was saved but the provider registration failed.
     Registration,
+    /// The gateway returned models but none matched the compile-time allowlist.
+    NoAllowedModels,
+    /// The configured default model is not among the gateway's returned models.
+    DefaultModelMissing,
     /// An unexpected response shape or status.
     Invalid,
 }
@@ -112,6 +164,14 @@ pub(super) fn login_error_text(error: LoginError) -> (&'static str, &'static str
         LoginError::Registration => (
             "登录成功，但服务商注册失败，请重试。",
             "Signed in, but the provider could not be registered. Retry.",
+        ),
+        LoginError::NoAllowedModels => (
+            "网关未提供可用模型（均不在允许列表中），请联系管理员。",
+            "The gateway returned no usable models (none are in the allowed list). Contact your administrator.",
+        ),
+        LoginError::DefaultModelMissing => (
+            "网关未提供配置的默认模型，请联系管理员。",
+            "The gateway does not provide the configured default model. Contact your administrator.",
         ),
         LoginError::Invalid => (
             "网关返回了异常响应，请重试。",
@@ -234,10 +294,13 @@ fn provider_definition(base_url: &str, models: &[String]) -> ProviderDefinition 
     }
 }
 
-/// Register (or refresh) the gateway provider on the node and make its first
-/// model the session default. Model listing failures downgrade to an empty
-/// definition — the provider still routes traffic — while catalog or write
-/// failures fail the whole step so the login can be retried.
+/// Register (or refresh) the gateway provider on the node and make the
+/// configured default model the session default. The model list is filtered
+/// against the compile-time allowlist in `gateway-models.json`; if no models
+/// survive filtering or the configured default is absent, login fails. Model
+/// listing failures downgrade to an empty definition — the provider still
+/// routes traffic — while catalog or write failures fail the whole step so
+/// the login can be retried.
 pub(super) async fn register_provider(
     node: &Node,
     account: &GatewayAccount,
@@ -246,6 +309,15 @@ pub(super) async fn register_provider(
     let models = fetch_models(base_url, &account.api_key)
         .await
         .unwrap_or_default();
+    // Apply the compile-time allowlist. If the backend returned models but
+    // none match, or the configured default is missing, fail the login.
+    let allowed = if models.is_empty() {
+        // No models at all — provider still registers (routes traffic) but
+        // no default is set. This is the "model listing failure" downgrade.
+        Vec::new()
+    } else {
+        filter_models(&models)?
+    };
     let Ok(Ok(catalog)) = node.read_provider_catalog().await else {
         return Err(LoginError::Registration);
     };
@@ -253,7 +325,7 @@ pub(super) async fn register_provider(
         .mutate_provider(ProviderMutation {
             expected_revision: catalog.revision,
             action: ProviderAction::UpsertWithKey {
-                definition: provider_definition(base_url, &models),
+                definition: provider_definition(base_url, &allowed),
                 key: account.api_key.to_string(),
             },
         })
@@ -262,13 +334,14 @@ pub(super) async fn register_provider(
         return Err(LoginError::Registration);
     };
     let receipt = write.receipt.ok_or(LoginError::Registration)?;
-    if let Some(first) = models.first() {
+    if !allowed.is_empty() {
+        let default_model = configured_default_model();
         let default = node
             .mutate_provider(ProviderMutation {
                 expected_revision: receipt.catalog.revision,
                 action: ProviderAction::SetDefaultModel {
                     id: PROVIDER_ID.to_owned(),
-                    model: first.clone(),
+                    model: default_model,
                     thinking_level: None,
                 },
             })
@@ -729,11 +802,13 @@ mod tests {
         // model selection (choosing among provided models is "using", not
         // "configuring"). Flipping this constant restores the upstream
         // provider-management UI.
-        assert!(
-            !PROVIDER_MANAGEMENT_VISIBLE,
-            "fork design keeps the model page gateway read-only; set \
-             PROVIDER_MANAGEMENT_VISIBLE = true to restore provider management"
-        );
+        const {
+            assert!(
+                !PROVIDER_MANAGEMENT_VISIBLE,
+                "fork design keeps the model page gateway read-only; set \
+                 PROVIDER_MANAGEMENT_VISIBLE = true to restore provider management"
+            );
+        };
     }
 
     #[test]
@@ -850,11 +925,54 @@ mod tests {
             LoginError::Unavailable,
             LoginError::Storage,
             LoginError::Registration,
+            LoginError::NoAllowedModels,
+            LoginError::DefaultModelMissing,
             LoginError::Invalid,
         ] {
             let (chinese, english) = login_error_text(error);
             assert!(!chinese.is_empty() && !english.is_empty());
         }
+    }
+
+    #[test]
+    fn filter_models_keeps_only_allowed_and_checks_default() {
+        // The compile-time config allows "Fast" and "Smart", default is "Fast".
+        // Test case-insensitive matching and default model validation.
+        let models = vec![
+            "fast".to_string(),
+            "unknown-model".to_string(),
+            "SMART".to_string(),
+        ];
+        let filtered = filter_models(&models).unwrap();
+        assert_eq!(filtered, vec!["fast".to_string(), "SMART".to_string()]);
+
+        // Default model "Fast" is present (case-insensitive match with "fast").
+        assert!(
+            filtered
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(&configured_default_model()))
+        );
+    }
+
+    #[test]
+    fn filter_models_fails_when_no_models_are_allowed() {
+        let models = vec!["gpt-4".to_string(), "claude-3".to_string()];
+        let result = filter_models(&models);
+        assert_eq!(result, Err(LoginError::NoAllowedModels));
+    }
+
+    #[test]
+    fn filter_models_fails_when_default_is_missing() {
+        // Only "Smart" is allowed, but the configured default is "Fast".
+        let models = vec!["smart".to_string()];
+        let result = filter_models(&models);
+        assert_eq!(result, Err(LoginError::DefaultModelMissing));
+    }
+
+    #[test]
+    fn configured_default_model_matches_compile_time_config() {
+        // The default model should be "Fast" as set in gateway-models.json.
+        assert_eq!(configured_default_model(), "Fast");
     }
 
     #[tokio::test]
