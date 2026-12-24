@@ -814,6 +814,15 @@ fn gateway_gate_visible(passed: bool, node_connected: bool, startup_available: b
     !passed && (node_connected || startup_available)
 }
 
+/// Localized login-gate subtitle. Kept in source so the exact wording is
+/// covered by the unit test below.
+fn gateway_gate_subtitle() -> (&'static str, &'static str) {
+    (
+        "使用世界脊髓损伤者基金会系统账号或联邦域账号登录",
+        "Sign in with a World Spinal Cord Injury Foundation system account or a federated domain account.",
+    )
+}
+
 impl Shell {
     /// True while the login gate must cover the workbench: no account yet and
     /// either a node is connected or startup is still automatically bringing
@@ -842,6 +851,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let palette = self.palette;
+        let (subtitle_chinese, subtitle_english) = gateway_gate_subtitle();
         if self.gateway.id_input.is_none() {
             let input =
                 cx.new(|cx| InputState::new(window, cx).placeholder(self.tr("账号", "Account")));
@@ -908,17 +918,11 @@ impl Shell {
                         self.text(crate::PRODUCT_NAME.to_owned(), 22.0, palette.text)
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(
-                        self.text(
-                            self.tr(
-                                "登录联邦网关账号以开始使用",
-                                "Sign in with your gateway account",
-                            )
-                            .to_owned(),
-                            13.0,
-                            palette.muted,
-                        ),
-                    )
+                    .child(self.text(
+                        self.tr(subtitle_chinese, subtitle_english).to_owned(),
+                        13.0,
+                        palette.muted,
+                    ))
                     .child(field(self.tr("账号", "Account"), &self.gateway.id_input))
                     .child(field(
                         self.tr("密码", "Password"),
@@ -1428,6 +1432,21 @@ mod tests {
             );
             assert!(!english.is_empty());
         }
+    }
+
+    #[test]
+    fn gate_subtitle_names_foundation_or_federated_domain_accounts() {
+        let (chinese, english) = gateway_gate_subtitle();
+        assert_eq!(
+            chinese.to_owned(),
+            "使用世界脊髓损伤者基金会系统账号或联邦域账号登录".to_owned()
+        );
+        assert!(
+            english
+                .to_owned()
+                .contains("World Spinal Cord Injury Foundation")
+        );
+        assert!(english.to_owned().contains("federated domain account"));
     }
 
     #[test]
