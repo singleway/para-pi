@@ -365,15 +365,19 @@ fn thinking_level_capability(modes: &[String]) -> Option<Vec<String>> {
     Some(sort_thinking_modes(modes))
 }
 
-/// The gateway provider definition for the node catalog: OpenAI-compatible,
-/// pointed at the configured base URL, carrying the models the gateway just
-/// reported together with their advertised capabilities (context window,
-/// reasoning support and sorted thinking levels).
+/// The gateway provider definition for the node catalog: OpenAI **Responses**
+/// (`/v1/responses`), pointed at the configured base URL, carrying the models
+/// the gateway just reported together with their advertised capabilities
+/// (context window, reasoning support and sorted thinking levels).
+///
+/// The Responses path is what lets rpi send the session-affinity
+/// `prompt_cache_key` (= session id) on every request without an rpi change;
+/// the gateway translates the Responses body to its Chat Completions backends.
 fn provider_definition(base_url: &str, models: &[GatewayModel]) -> ProviderDefinition {
     ProviderDefinition {
         id: PROVIDER_ID.to_owned(),
         name: PROVIDER_ID.to_owned(),
-        api: ProviderApi::OpenaiCompletions,
+        api: ProviderApi::OpenaiResponses,
         base_url: base_url.to_owned(),
         models: models
             .iter()
@@ -1090,7 +1094,9 @@ mod tests {
         let definition = provider_definition("https://gw.test/v1", &[fast, smart, bare]);
         assert_eq!(definition.id, PROVIDER_ID);
         assert_eq!(definition.name, PROVIDER_ID);
-        assert_eq!(definition.api, ProviderApi::OpenaiCompletions);
+        // Responses API: rpi sends prompt_cache_key (= session id) on this
+        // path, enabling the gateway's session-affinity routing.
+        assert_eq!(definition.api, ProviderApi::OpenaiResponses);
         assert_eq!(definition.base_url, "https://gw.test/v1");
         assert_eq!(definition.models.len(), 3);
         // Fast: capabilities mapped, thinking levels sorted ascending (A).
