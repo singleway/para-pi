@@ -6,7 +6,7 @@
 
 - [Desktop user guide](guides/desktop-user-guide.md) · [Desktop build and settings](../apps/work-desktop/README.md) · [Offline help](../apps/work-desktop/agent-extension/src/desktop-docs.md)
 - [Flutter mobile setup and builds](../apps/work-mobile/README.md)
-- [Providers, subscriptions and defaults](guides/provider-management.md) · [ACP agents and session bindings](guides/acp-backends.md)
+- [Gateway login and models](guides/provider-management.md) · [ACP agents and session bindings](guides/acp-backends.md)
 - [Live chat](guides/live-chat.md) · [Projects, sessions and messages](guides/codex-interactions.md)
 - [App updates and signing](guides/automatic-updates.md) · [Theme design](guides/theme-design.md)
 

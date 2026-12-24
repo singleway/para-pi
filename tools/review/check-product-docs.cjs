@@ -55,6 +55,14 @@ function checkProductDocs(read = file => fs.readFileSync(path.join(root, file), 
   for (const name of ['provider_definition', 'provider_model_list', 'provider_settings', 'resource_portal']) {
     checkRetired(rust(name), pathsIn(source(rust(name))));
   }
+  // The fork collapses the model page to gateway read-only. The same flag in
+  // gateway.rs decides which provider controls the docs must document: the
+  // upstream management UI, or the gateway gate / read-only page / Log Out /
+  // model selection. Reading it here keeps docs, checker and design in lockstep.
+  const mgmtFlag = source(rust('gateway'))
+    .match(/PROVIDER_MANAGEMENT_VISIBLE\s*:\s*bool\s*=\s*(true|false)\s*;/);
+  assert(mgmtFlag, 'gateway.rs: missing PROVIDER_MANAGEMENT_VISIBLE');
+  const providerManagement = mgmtFlag[1] === 'true';
   let checked = 0;
   function controls(file, targets, ...labels) {
     // Read both labels from the same translator, button or settings entry.
@@ -110,16 +118,24 @@ function checkProductDocs(read = file => fs.readFileSync(path.join(root, file), 
   controls(dart('conversation/message_queue'), [mobile, sessions], '立即发送', '下一轮优先', '本机已暂停，请核对');
   controls(dart('conversation/message_queue'), [mobile], '放回草稿', '本机待发送');
 
-  route(providers, '设置 → 模型 → 添加供应商', 'Settings → Models → Add Provider');
-  controls(rust('provider_settings'), providers, '添加供应商');
-  controls(rust('provider_quick_setup'), desktopGuides, '普通模式', '高级模式', '添加自定义供应商', '登录订阅', '完成登录');
-  controls(rust('provider_quick_setup'), [models, help], '安装 rpi-provider', '打开授权页面');
-  controls(rust('provider_switch'), [...desktopGuides, models], '全局默认模型', '更改', '重载空闲宿主');
-  controls(rust('provider_cards'), providers, '最近使用', '收藏');
-  controls(rust('provider_definition'), providers, '获取模型列表', '加入草稿', '仅保存', '保存更改', '保存并切换到当前会话');
-  controls(rust('provider_definition'), [models, help, desktop], '检测连接并测试模型', '完成模型编辑');
-  controls(rust('provider_model_list'), providers, '完成批量修改');
-  controls(rust('provider_settings'), [models], '保存 API Key', '删除授权文件中的凭据', '删除服务商配置中的凭据');
+  if (providerManagement) {
+    route(providers, '设置 → 模型 → 添加供应商', 'Settings → Models → Add Provider');
+    controls(rust('provider_settings'), providers, '添加供应商');
+    controls(rust('provider_quick_setup'), desktopGuides, '普通模式', '高级模式', '添加自定义供应商', '登录订阅', '完成登录');
+    controls(rust('provider_quick_setup'), [models, help], '安装 rpi-provider', '打开授权页面');
+    controls(rust('provider_switch'), [...desktopGuides, models], '全局默认模型', '更改', '重载空闲宿主');
+    controls(rust('provider_cards'), providers, '最近使用', '收藏');
+    controls(rust('provider_definition'), providers, '获取模型列表', '加入草稿', '仅保存', '保存更改', '保存并切换到当前会话');
+    controls(rust('provider_definition'), [models, help, desktop], '检测连接并测试模型', '完成模型编辑');
+    controls(rust('provider_model_list'), providers, '完成批量修改');
+    controls(rust('provider_settings'), [models], '保存 API Key', '删除授权文件中的凭据', '删除服务商配置中的凭据');
+  } else {
+    // Gateway-only model page: provider management is hidden, so the docs
+    // describe the read-only model page, Log Out and model selection instead.
+    route(providers, '设置 → 模型', 'Settings → Models');
+    controls(rust('provider_definition'), providers, '退出登录');
+    controls(rust('provider_switch'), [...desktopGuides, models], '全局默认模型', '更改');
+  }
 
   route(access, '设置 → 工作协同 → 连接另一台电脑', 'Settings → Collaboration → Connect to Another Computer');
   route([...access, mobile], '设置 → 工作协同 → 外网发现', 'Settings → Collaboration → Remote Discovery');
@@ -159,10 +175,12 @@ function checkProductDocs(read = file => fs.readFileSync(path.join(root, file), 
     }
     return match[1];
   }
-  limit(rust('provider_cards'), 'MODEL_PAGE', providers,
-    [/每页最多(?:显示)?\s*(\d+)\s*个模型/g, /up to (\d+) models per page/gi]);
-  limit(rust('provider_definition'), 'MAX_MODELS', [desktop, models],
-    [/最多配置\s*(\d+)\s*个自定义模型/g, /up to (\d+) custom models/gi]);
+  if (providerManagement) {
+    limit(rust('provider_cards'), 'MODEL_PAGE', providers,
+      [/每页最多(?:显示)?\s*(\d+)\s*个模型/g, /up to (\d+) models per page/gi]);
+    limit(rust('provider_definition'), 'MAX_MODELS', [desktop, models],
+      [/最多配置\s*(\d+)\s*个自定义模型/g, /up to (\d+) custom models/gi]);
+  }
   const messages = [/每个会话最多(?:保存|暂存)?\s*(\d+)\s*条/g, /up to (\d+) local follow-ups per session/gi];
   const local = limit(rust('message_queue'), 'MAX_DEFERRED_PROMPTS', [...desktopGuides, desktop, sessions], messages);
   assert.equal(limit(dart('conversation/draft_store'), 'maxLocalFollowUps', [mobile, sessions], messages),

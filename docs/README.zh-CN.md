@@ -10,7 +10,7 @@
 - [构建与平台产物（含 Android NDK 检查）](guides/ci-builds.zh-CN.md)
 - [ParaPi 桌面使用指南](guides/desktop-user-guide.zh-CN.md) · [桌面端构建与设置](../apps/work-desktop/README.zh-CN.md) · [内置帮助](../apps/work-desktop/agent-extension/src/desktop-docs.zh-CN.md)
 - [Flutter 移动端使用与构建](../apps/work-mobile/README.zh-CN.md)
-- [模型供应商、订阅登录与全局默认值](guides/provider-management.zh-CN.md)
+- [网关登录与模型选择](guides/provider-management.zh-CN.md)
 - [桌面连接与移动端扫码](guides/node-connection.zh-CN.md)
 - [工作协同联网与验收](guides/collaboration-network.zh-CN.md) · [缺口与后续开发](reviews/collaboration-gaps.md)
 - [桌面宿主 HTTP、共享与 Web 登录](guides/desktop-http.zh-CN.md)

@@ -34,16 +34,15 @@ Managed local Pi supports its own login or a supported local custom provider. Co
 
 ## Models and reasoning
 
-In **Settings → Models**, check the node first. Search by provider, model ID or display name. Click the count to expand a provider. Each provider shows up to 5 models per page. Filter by **Recent** or **Favorites**.
+RPI gets its models from the gateway. Sign in with the account and password the administrator gave you. The gateway registers the provider and sets the first model as the global default. The model list is read-only — you select models but do not add providers or edit model parameters yourself.
 
-1. Open **Settings → Models → Add Provider**. In **Basic mode**, enter a preset provider's key or choose **Sign In to Subscription**. If prompted, select **Install rpi-provider**. Choose **Open Authorization Page**, authorize in the browser, paste the callback URL or code and click **Finish Sign-In**.
-2. In **Advanced mode**, choose **Add custom provider**. Enter its ID, URL, protocol and credentials. Select **Fetch Models**, check the models and click **Add to Draft**, or enter them manually. Each provider supports up to 128 custom models.
-3. Edit a model to check input types, reasoning and token limits. **Test connection and model** sends a short request that may incur charges. Select **Done Editing Model** or **Finish batch** to return to the form.
-4. **Save Changes** and **Save Only** write the configuration. **Save and switch this session** also requests a switch after verification and updates the node default. For reasoning alone, apply the change to the session. If a saved model is missing, choose **Reload Idle Hosts** after the task finishes.
+In **Settings → Models**, search by provider, model ID or display name. Click the count to expand a provider. Each provider shows up to 5 models per page. Filter by **Recent** or **Favorites**.
+
+To change the default model for new conversations, click **Change** beside **Global Default Model** and pick a model. To use a different model in the current conversation, open the model picker from the input bar. **Log Out** forgets the local key, clears the gateway provider and brings the sign-in gate back.
 
 On the RPI welcome screen, selections stay with the new draft for this node and project. Browsing creates no session. Sending the first message creates one and verifies the model, then the reasoning level. If verification fails, keep the draft and use **Verify New Conversation** before retrying.
 
-In a session, click a level or drag the slider to update the corresponding node default. The picker stays open while you adjust the level. Click outside or press Esc to dismiss it. Other sessions keep their selections. During a run, settings wait until idle. Use **Discard pending settings** to cancel. To change only the default for new conversations, click **Change** beside **Global Default Model**.
+In a session, click a level or drag the slider to update the corresponding node default. The picker stays open while you adjust the level. Click outside or press Esc to dismiss it. Other sessions keep their selections. During a run, settings wait until idle. Use **Discard pending settings** to cancel.
 
 ## Projects and conversations
 

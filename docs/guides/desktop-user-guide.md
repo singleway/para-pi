@@ -7,7 +7,7 @@
 1. Under **Assets** in the [latest release](https://github.com/singleway/para-pi/releases/latest), download `ParaPi-<platform>-<architecture>`. Choose `arm64` for Apple Silicon or ARM64 and `x64` for Intel Macs or x86-64 PCs. For older `ParaPi.zip` releases, open your platform folder after extraction.
 2. Extract and open `ParaPi.app` on macOS, `ParaPi.exe` on Windows or `ParaPi` on Linux. Let ParaPi detect `rpi`, download it, select an existing executable or connect to a running node.
 3. Click **+** beside Projects, add a project and choose a folder on the selected node. Start a conversation there or click **+** on the project row.
-4. Select a model and reasoning level in the composer. Type a task and press Enter. Use Shift+Enter for a new line. If the model is missing, add a provider in Settings → Models and return to the composer.
+4. Select a model and reasoning level in the composer. Type a task and press Enter. Use Shift+Enter for a new line. If the model is missing, contact your administrator to add it to the gateway.
 
 ## Choose an agent
 
@@ -29,16 +29,15 @@ Enable the matching `rpi-codemode` extension to combine several authorized tools
 
 ## Models and reasoning
 
-In **Settings → Models**, check the node first. Search by provider, model ID or display name. Click the count to expand a provider. Each provider shows up to 5 models per page. Filter by **Recent** or **Favorites**.
+RPI gets its models from the gateway. Sign in with the account and password the administrator gave you. The gateway registers the provider and sets the first model as the global default. The model list is read-only — you select models but do not add providers or edit model parameters yourself.
 
-1. Open **Settings → Models → Add Provider**. In **Basic mode**, enter a preset provider's key or choose **Sign In to Subscription**. If prompted, select **Install rpi-provider**. Choose **Open Authorization Page**, authorize in the browser, paste the callback URL or code and click **Finish Sign-In**.
-2. In **Advanced mode**, choose **Add custom provider**. Enter its ID, URL, protocol and credentials. Select **Fetch Models**, check the models and click **Add to Draft**, or enter them manually. Each provider supports up to 128 custom models.
-3. Edit a model to check input types, reasoning and token limits. **Test connection and model** sends a short request that may incur charges. Select **Done Editing Model** or **Finish batch** to return to the form.
-4. **Save Changes** and **Save Only** write the configuration. **Save and switch this session** also requests a switch after verification and updates the node default. For reasoning alone, apply the change to the session. If a saved model is missing, choose **Reload Idle Hosts** after the task finishes.
+In **Settings → Models**, search by provider, model ID or display name. Click the count to expand a provider. Each provider shows up to 5 models per page. Filter by **Recent** or **Favorites**.
+
+To change the default model for new conversations, click **Change** beside **Global Default Model** and pick a model. To use a different model in the current conversation, open the model picker from the input bar. **Log Out** forgets the local key, clears the gateway provider and brings the sign-in gate back.
 
 On the RPI welcome screen, selections stay with the new draft for this node and project. Browsing creates no session. Sending the first message creates one and verifies the model, then the reasoning level. If verification fails, keep the draft and use **Verify New Conversation** before retrying.
 
-The panel lists the selected agent’s models on the right and marks the current one with a check. Click or drag the slider at the bottom to adjust reasoning. The picker stays open. Click outside or press Esc to dismiss it. In an RPI session, changing the model or reasoning level also updates the corresponding node default. Other sessions keep their selections. During a run, settings wait until idle. Click the undo icon (**Discard pending settings**) to cancel. To change only the default for new conversations, click **Change** beside **Global Default Model**.
+The panel lists the selected agent's models on the right and marks the current one with a check. Click or drag the slider at the bottom to adjust reasoning. The picker stays open. Click outside or press Esc to dismiss it. In an RPI session, changing the model or reasoning level also updates the corresponding node default. Other sessions keep their selections. During a run, settings wait until idle. Click the undo icon (**Discard pending settings**) to cancel.
 
 ## Projects and conversations
 
@@ -148,9 +147,9 @@ Open **Settings → General → Background Mode** in the local workbench on macO
 | --- | --- |
 | Check versions | Settings → About lists app and local host updates separately. New sessions use an updated host immediately. Restart idle sessions to migrate them. |
 | Slow downloads | In download network settings, choose `gh-proxy.org` (default), `gh-proxy.com`, direct or a custom HTTPS accelerator. You can also set a proxy. The target node downloads resources. |
-| Session still uses the old model | After saving, wait for idle and switch from the provider card. Reload idle hosts if necessary. |
+| Session still uses the old model | Wait for idle. The session picks up the new default automatically. Reload idle hosts if necessary. |
 | Resource installed but missing | Verify node, project scope and the session's resource selection. |
 | Unsupported `rpi-node` after launching v0.1.39 from Finder | Quit and launch the bundle's `Contents/MacOS/work-gpui` from your home directory in Terminal. Refresh Collaboration. Check the host path and version in About if it persists. |
 | Missing Chinese glyphs on Linux | Install a CJK font such as `fonts-noto-cjk` on Debian or Ubuntu and restart. |
 
-[Agent setup](acp-backends.md) · [Providers](provider-management.md) · [Project and session icons](work-plugin-spec.md#project-and-session-icons) · [Usage dashboard](../../examples/work-plugin-token-usage/README.md) · [Pairing and revocation](node-connection.md) · [Signed updates](automatic-updates.md) · [Platform requirements](../../apps/work-desktop/README.md#build-and-platforms)
+[Agent setup](acp-backends.md) · [Gateway login and models](provider-management.md) · [Project and session icons](work-plugin-spec.md#project-and-session-icons) · [Usage dashboard](../../examples/work-plugin-token-usage/README.md) · [Pairing and revocation](node-connection.md) · [Signed updates](automatic-updates.md) · [Platform requirements](../../apps/work-desktop/README.md#build-and-platforms)
