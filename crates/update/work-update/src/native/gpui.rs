@@ -32,9 +32,7 @@ const EXECUTABLE: &str = if cfg!(windows) {
     "work-gpui"
 };
 const INSTALLABLE_EXECUTABLES: &[&str] = if cfg!(windows) {
-    &["ParaPi.exe", "work-desktop.exe", EXECUTABLE]
-} else if cfg!(target_os = "linux") {
-    &["ParaPi", "work-desktop", EXECUTABLE]
+    &["ParaPi.exe", EXECUTABLE]
 } else {
     &["ParaPi", EXECUTABLE]
 };
@@ -764,9 +762,9 @@ mod tests {
     fn updates_the_portable_and_branded_executables_in_place() {
         let root = tempfile::tempdir().unwrap();
         let names = if cfg!(windows) {
-            ["ParaPi.exe", "work-desktop.exe", "work-gpui.exe"]
+            ["ParaPi.exe", "work-gpui.exe"]
         } else {
-            ["ParaPi", "work-desktop", "work-gpui"]
+            ["ParaPi", "work-gpui"]
         };
         for name in names {
             let executable = root.path().join(name);
