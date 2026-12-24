@@ -18,6 +18,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use super::Shell;
 use super::settings::Preferences;
 use crate::data::Node;
+use sha2::{Digest, Sha256};
 use tokio::task::JoinHandle;
 use work_core::api::{
     CredentialLocation, ProviderAction, ProviderApi, ProviderDefinition, ProviderModel,
@@ -251,6 +252,9 @@ pub(super) enum LoginError {
     Unauthorized,
     /// The id/password pair was rejected (403).
     Forbidden,
+    /// The one-time proof-of-work challenge was missing/invalid/expired, or
+    /// solving it could not complete in time.
+    ProofOfWork,
     /// The gateway backend is down (503), e.g. the user or key store.
     Unavailable,
     /// The issued key could not be persisted.
@@ -289,6 +293,10 @@ pub(super) fn login_error_text(error: LoginError) -> (&'static str, &'static str
             "The login endpoint demanded a key (401): the gateway may be an older build, or its WAF has not whitelisted POST /v1/login.",
         ),
         LoginError::Forbidden => ("账号或密码错误。", "Incorrect account or password."),
+        LoginError::ProofOfWork => (
+            "联邦网关工作量验证失败，请重新登录。",
+            "The gateway proof-of-work check failed. Try signing in again.",
+        ),
         LoginError::Unavailable => (
             "联邦网关服务暂时不可用（503），请稍后重试。",
             "The gateway service is temporarily unavailable (503). Try again later.",
@@ -317,21 +325,142 @@ pub(super) fn login_error_text(error: LoginError) -> (&'static str, &'static str
 }
 
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// `GET /v1/login/challenge` algorithm identifier from llm-gateway.
+const LOGIN_POW_ALGORITHM: &str = "sha256-leading-zero-hex";
+/// llm-gateway validates `login_pow.difficulty` in [1, 16]; reject values
+/// outside that protocol range instead of trying to solve them.
+const MAX_LOGIN_POW_DIFFICULTY: u32 = 16;
+/// Local safety cap for a pathological challenge; production difficulty 4 is
+/// ~65k hashes and normally completes in well under a second.
+const LOGIN_POW_SOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn http_client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build()
 }
 
-/// POST the id/password pair to the login endpoint and return the issued key.
+#[derive(serde::Deserialize)]
+struct LoginChallengePayload {
+    challenge: String,
+    difficulty: u32,
+    algorithm: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LoginChallenge {
+    challenge: String,
+    difficulty: u32,
+}
+
+fn login_challenge_url(login_url: &str) -> String {
+    format!("{}/challenge", login_url.trim_end_matches('/'))
+}
+
+/// SHA-256 hex digest of `challenge + nonce` (UTF-8 bytes, no separator),
+/// matching llm-gateway's `pow_digest_hex` byte-for-byte.
+fn pow_digest_hex(challenge: &str, nonce: &str) -> String {
+    let input = format!("{}{}", challenge, nonce);
+    format!("{:x}", Sha256::digest(input.as_bytes()))
+}
+
+/// Whether `sha256(challenge + nonce)` starts with `difficulty` hex `'0'`s.
+fn pow_valid(challenge: &str, nonce: &str, difficulty: u32) -> bool {
+    let digest = pow_digest_hex(challenge, nonce);
+    let bytes = digest.as_bytes();
+    let count: usize = difficulty as usize;
+    for byte in bytes.iter().take(count) {
+        if *byte != b'0' {
+            return false;
+        }
+    }
+    true
+}
+
+/// Find the first decimal nonce satisfying the leading-zero hex target, with a
+/// local time cap so a misconfigured/impossible difficulty cannot hang login.
+fn solve_login_pow(
+    challenge: &str,
+    difficulty: u32,
+    timeout: std::time::Duration,
+) -> Result<String, LoginError> {
+    let started = std::time::Instant::now();
+    let mut nonce: u64 = 0;
+    loop {
+        if started.elapsed() >= timeout {
+            return Err(LoginError::ProofOfWork);
+        }
+        let candidate = format!("{}", nonce);
+        if pow_valid(challenge, &candidate, difficulty) {
+            return Ok(candidate);
+        }
+        nonce += 1;
+    }
+}
+
+async fn fetch_login_challenge(login_url: &str) -> Result<LoginChallenge, LoginError> {
+    let url = login_challenge_url(login_url);
+    let response = http_client()
+        .map_err(|_| LoginError::Invalid)?
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| LoginError::Network)?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(|_| LoginError::Network)?;
+    parse_login_challenge(status, body.as_ref())
+}
+
+fn parse_login_challenge(status: u16, body: &[u8]) -> Result<LoginChallenge, LoginError> {
+    match status {
+        200 => {}
+        401 => return Err(LoginError::Unauthorized),
+        503 => return Err(LoginError::Unavailable),
+        _ => return Err(LoginError::Invalid),
+    }
+    let payload: LoginChallengePayload =
+        serde_json::from_slice::<LoginChallengePayload>(body).map_err(|_| LoginError::Invalid)?;
+    if payload.algorithm != LOGIN_POW_ALGORITHM
+        || payload.challenge.trim().is_empty()
+        || payload.difficulty < 1
+        || payload.difficulty > MAX_LOGIN_POW_DIFFICULTY
+    {
+        return Err(LoginError::Invalid);
+    }
+    Ok(LoginChallenge {
+        challenge: payload.challenge.to_owned(),
+        difficulty: payload.difficulty,
+    })
+}
+
+/// Fetch a fresh one-time proof-of-work challenge, solve it, then POST the
+/// credentials plus `challenge`/`nonce` to the login endpoint and return the
+/// issued key. llm-gateway consumes each challenge on first verification, so
+/// every attempt fetches a new challenge.
 pub(super) async fn login(
     login_url: &str,
     id: &str,
     password: &str,
 ) -> Result<GatewayAccount, LoginError> {
+    let challenge = match fetch_login_challenge(login_url).await {
+        Ok(challenge) => challenge,
+        Err(error) => return Err(error),
+    };
+    let nonce = match solve_login_pow(
+        &challenge.challenge,
+        challenge.difficulty,
+        LOGIN_POW_SOLVE_TIMEOUT,
+    ) {
+        Ok(nonce) => nonce,
+        Err(error) => return Err(error),
+    };
     let response = http_client()
         .map_err(|_| LoginError::Invalid)?
         .post(login_url)
-        .json(&serde_json::json!({ "id": id, "password": password }))
+        .json(&serde_json::json!({
+            "id": id,
+            "password": password,
+            "challenge": challenge.challenge.clone(),
+            "nonce": nonce.clone(),
+        }))
         .send()
         .await
         .map_err(|_| LoginError::Network)?;
@@ -343,6 +472,7 @@ pub(super) async fn login(
 fn parse_login_response(status: u16, body: &[u8]) -> Result<GatewayAccount, LoginError> {
     match status {
         200 => {}
+        400 => return Err(LoginError::ProofOfWork),
         401 => return Err(LoginError::Unauthorized),
         403 => return Err(LoginError::Forbidden),
         503 => return Err(LoginError::Unavailable),
@@ -1083,11 +1213,100 @@ mod tests {
     fn login_status_codes_map_to_variants() {
         let ok = br#"{"id":"alice","api_key":"sk-abc"}"#;
         assert_eq!(parse_login_response(200, ok).unwrap().id, "alice");
+        assert_eq!(parse_login_response(400, ok), Err(LoginError::ProofOfWork));
         assert_eq!(parse_login_response(401, ok), Err(LoginError::Unauthorized));
         assert_eq!(parse_login_response(403, ok), Err(LoginError::Forbidden));
         assert_eq!(parse_login_response(503, ok), Err(LoginError::Unavailable));
         assert_eq!(parse_login_response(404, ok), Err(LoginError::Invalid));
         assert_eq!(parse_login_response(500, ok), Err(LoginError::Invalid));
+    }
+
+    #[test]
+    fn login_challenge_url_points_at_the_issued_endpoint() {
+        assert_eq!(
+            login_challenge_url("https://gw.test/v1/login"),
+            "https://gw.test/v1/login/challenge".to_owned()
+        );
+        assert_eq!(
+            login_challenge_url("https://gw.test/v1/login/"),
+            "https://gw.test/v1/login/challenge".to_owned()
+        );
+    }
+
+    #[test]
+    fn login_challenge_payload_must_match_the_gateway_protocol() {
+        let valid =
+            br#"{"challenge":"wscif-login-test","difficulty":4,"ttl_secs":300,"expires_at_ms":1,"algorithm":"sha256-leading-zero-hex"}"#;
+        let challenge = parse_login_challenge(200, valid).unwrap();
+        assert_eq!(challenge.challenge, "wscif-login-test");
+        assert_eq!(challenge.difficulty, 4);
+        assert_eq!(
+            parse_login_challenge(200, br#"{"challenge":"abc","difficulty":4}"#),
+            Err(LoginError::Invalid)
+        );
+        assert_eq!(
+            parse_login_challenge(
+                200,
+                br#"{"challenge":"abc","difficulty":4,"algorithm":"sha256"}"#
+            ),
+            Err(LoginError::Invalid)
+        );
+        assert_eq!(
+            parse_login_challenge(
+                200,
+                br#"{"challenge":" ","difficulty":4,"algorithm":"sha256-leading-zero-hex"}"#
+            ),
+            Err(LoginError::Invalid)
+        );
+        assert_eq!(
+            parse_login_challenge(
+                200,
+                br#"{"challenge":"abc","difficulty":0,"algorithm":"sha256-leading-zero-hex"}"#
+            ),
+            Err(LoginError::Invalid)
+        );
+        assert_eq!(
+            parse_login_challenge(
+                200,
+                br#"{"challenge":"abc","difficulty":17,"algorithm":"sha256-leading-zero-hex"}"#
+            ),
+            Err(LoginError::Invalid)
+        );
+        assert_eq!(
+            parse_login_challenge(401, valid),
+            Err(LoginError::Unauthorized)
+        );
+        assert_eq!(
+            parse_login_challenge(503, valid),
+            Err(LoginError::Unavailable)
+        );
+        assert_eq!(parse_login_challenge(404, valid), Err(LoginError::Invalid));
+    }
+
+    #[test]
+    fn login_pow_hashes_and_solves_like_the_gateway() {
+        assert_eq!(
+            pow_digest_hex("abc", ""),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned()
+        );
+        assert_eq!(
+            pow_digest_hex("abc", "0"),
+            "56abfbd7d2ea606e667945422de5a368b8b0272b8f29081cb058b594dd7e3249".to_owned()
+        );
+        assert!(pow_valid("wscif-login-test", "11133", 3));
+        assert!(!pow_valid("wscif-login-test", "0", 3));
+        assert_eq!(
+            solve_login_pow("wscif-login-test", 3, LOGIN_POW_SOLVE_TIMEOUT).unwrap(),
+            "11133".to_owned()
+        );
+        assert_eq!(
+            solve_login_pow("abc", 2, LOGIN_POW_SOLVE_TIMEOUT).unwrap(),
+            "252".to_owned()
+        );
+        assert_eq!(
+            solve_login_pow("wscif-login-test", 16, std::time::Duration::from_secs(0)),
+            Err(LoginError::ProofOfWork)
+        );
     }
 
     #[test]
@@ -1419,6 +1638,7 @@ mod tests {
     fn login_error_text_uses_federated_gateway_wording() {
         for error in [
             LoginError::Unauthorized,
+            LoginError::ProofOfWork,
             LoginError::Unavailable,
             LoginError::NoAllowedModels,
             LoginError::DefaultModelMissing,
@@ -1456,6 +1676,7 @@ mod tests {
             LoginError::Network,
             LoginError::Unauthorized,
             LoginError::Forbidden,
+            LoginError::ProofOfWork,
             LoginError::Unavailable,
             LoginError::Storage,
             LoginError::Registration,
@@ -1614,11 +1835,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn login_posts_the_id_password_pair_and_parses_the_key() {
+    async fn login_fetches_a_challenge_solves_pow_and_submits_the_nonce() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
         let endpoint = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut byte = [0u8; 1];
+            loop {
+                let read = stream.read(&mut byte).await.unwrap();
+                assert_eq!(read, 1);
+                buffer.push(byte[0]);
+                if buffer.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let challenge_headers = String::from_utf8_lossy(&buffer).to_string();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"challenge\":\"wscif-login-test\",\"difficulty\":3,\"ttl_secs\":300,\"expires_at_ms\":1,\"algorithm\":\"sha256-leading-zero-hex\"}",
+                )
+                .await
+                .unwrap();
+            let _ = stream.shutdown().await;
+
             let (mut stream, _) = server.accept().await.unwrap();
             let mut buffer = Vec::new();
             let mut byte = [0u8; 1];
@@ -1648,20 +1889,32 @@ mod tests {
                 .await
                 .unwrap();
             let _ = stream.shutdown().await;
-            (headers, String::from_utf8_lossy(&body).to_string())
+            (
+                challenge_headers,
+                headers,
+                String::from_utf8_lossy(&body).to_string(),
+            )
         });
         let account = login(&format!("http://{}/v1/login", address), "alice", "secret")
             .await
             .unwrap();
         assert_eq!(account.id, "alice");
         assert_eq!(&*account.api_key, "sk-issued");
-        let (headers, body) = endpoint.await.unwrap();
+        let (challenge_headers, headers, body) = endpoint.await.unwrap();
+        assert!(
+            challenge_headers.starts_with("GET /v1/login/challenge"),
+            "{challenge_headers}"
+        );
         assert!(headers.starts_with("POST /v1/login"), "{headers}");
         assert!(
             headers
                 .to_ascii_lowercase()
                 .contains("content-type: application/json")
         );
-        assert_eq!(body, r#"{"id":"alice","password":"secret"}"#);
+        let sent = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+        assert_eq!(sent["id"].as_str().unwrap(), "alice");
+        assert_eq!(sent["password"].as_str().unwrap(), "secret");
+        assert_eq!(sent["challenge"].as_str().unwrap(), "wscif-login-test");
+        assert_eq!(sent["nonce"].as_str().unwrap(), "11133");
     }
 }
