@@ -749,7 +749,9 @@ void main() {
     (tester) async {
       _setViewport(tester, const Size(390, 820));
       FlutterSecureStorage.setMockInitialValues({});
-      final folder = Directory.systemTemp.createTempSync('parapi-workspace-ui.');
+      final folder = Directory.systemTemp.createTempSync(
+        'parapi-workspace-ui.',
+      );
       addTearDown(() => folder.delete(recursive: true));
       final cache = Directory('${folder.path}/node-history-v1')..createSync();
       const address = 'workstation.example:13031';

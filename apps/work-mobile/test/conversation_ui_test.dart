@@ -18,6 +18,7 @@ import 'package:work_mobile/src/work_code_view.dart';
 import 'package:work_mobile/src/work_theme.dart';
 import 'package:work_mobile/src/work_preferences.dart';
 import 'package:work_mobile/src/conversation/agent_model_picker.dart';
+import 'package:work_mobile/src/conversation/attachment_tile.dart';
 import 'package:work_mobile/src/conversation/conversation.dart';
 import 'package:work_mobile/src/conversation/transcript.dart';
 import 'package:work_mobile/src/conversation/draft_attachment.dart';
@@ -81,6 +82,21 @@ void main() {
         ..frame = _snapshot(status: 'running', messages: [_saved]);
       final submission = await _open(t, node);
       await t.pumpAndSettle();
+      await t.enterText(_input, '/');
+      await t.pump();
+      expect(find.text('/btw '), findsOneWidget);
+      await t.tap(find.text('/btw '));
+      await t.pump();
+      expect(_input, findsOneWidget);
+      expect(
+        t
+            .widget<EditableText>(
+              find.descendant(of: _input, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        '/btw ',
+      );
       await t.enterText(_input, '/bt');
       await t.pump();
       expect(_icon('加入消息队列'), findsOneWidget);
@@ -2378,14 +2394,16 @@ void main() {
     expect(picker.openCount, 1);
     await t.pumpAndSettle();
     expect(find.byType(WorkPanel), findsNothing);
-    expect(find.text('checks.txt'), findsOneWidget);
+    final draftFile = find.widgetWithText(AttachmentTile, 'checks.txt');
+    expect(draftFile, findsOneWidget);
     expect(node.prompts, isEmpty);
     expect(_enabled(t, _send), isTrue);
     await t.tap(_send);
     await t.pumpAndSettle();
     expect(node.prompts, ['[附件：checks.txt]\nlint passed']);
     expect(submission.draft, isEmpty);
-    expect(find.text('checks.txt'), findsNothing);
+    expect(draftFile, findsNothing);
+    expect(find.widgetWithText(Card, 'checks.txt'), findsOneWidget);
   });
 
   testWidgets('failed send retains the attachment through the compact editor', (
@@ -2594,7 +2612,9 @@ void main() {
     });
     await t.pumpAndSettle();
     expect(thumbnail, findsOneWidget);
-    expect(find.text(text), findsOneWidget);
+    expect(find.widgetWithText(SelectableText, '截图'), findsOneWidget);
+    expect(find.widgetWithText(Card, 'build.txt'), findsOneWidget);
+    expect(find.text(text), findsNothing);
     expect(find.textContaining('[图片附件]'), findsNothing);
   });
 
@@ -4264,12 +4284,14 @@ void main() {
         await t.pumpAndSettle();
         await t.tap(find.text('选择文件'));
         await t.pumpAndSettle();
-        expect(find.text('notes.md'), findsOneWidget);
+        final draftFile = find.widgetWithText(AttachmentTile, 'notes.md');
+        expect(draftFile, findsOneWidget);
 
         await t.tap(_send);
         await t.pump(const Duration(seconds: 4));
         expect(_editor(t).controller.text, isEmpty);
-        expect(find.text('notes.md'), findsNothing);
+        expect(draftFile, findsNothing);
+        expect(find.widgetWithText(Card, 'notes.md'), findsOneWidget);
         expect(_enabled(t, _icon('添加附件')), isFalse);
         expect(writer.latest.text, '检查');
         expect(writer.latest.files.single.name, 'notes.md');
@@ -4305,7 +4327,8 @@ void main() {
         expect(node.prompts, hasLength(1));
         t.view.viewInsets = const FakeViewPadding();
         await t.pumpAndSettle();
-        expect(find.text('notes.md'), findsOneWidget);
+        expect(draftFile, findsOneWidget);
+        expect(find.widgetWithText(Card, 'notes.md'), findsNothing);
       },
     );
   }

@@ -1221,6 +1221,94 @@ DialogChoice? _dialogChoice(Object? option, bool selectorAnswer) {
   );
 }
 
+class _TextAttachmentCard extends StatelessWidget {
+  const _TextAttachmentCard({required this.file});
+
+  final _TextAttachment file;
+
+  void _open(BuildContext context) {
+    if (isHtmlAttachment(file.name)) {
+      showHtmlAttachment(context, file.name, file.source);
+    } else {
+      showWorkPanel<void>(
+        context,
+        title: file.name,
+        builder: (_) => SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: SelectableText(
+            file.source,
+            contextMenuBuilder: workEditableMenu,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final html = isHtmlAttachment(file.name);
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: EdgeInsets.zero,
+        elevation: 0,
+        color: colors.surfaceContainerHighest,
+        shape: RoundedRectangleBorder(
+          borderRadius: workControlRadius,
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _open(context),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  html ? LucideIcons300.globe : LucideIcons300.fileText,
+                  size: 20,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        file.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      Text(
+                        context.tr(
+                          '文本附件 · 点击查看',
+                          'Text attachment · Tap to open',
+                        ),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  LucideIcons300.chevronRight,
+                  size: 18,
+                  color: colors.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ChatMessageTile extends StatelessWidget {
   const ChatMessageTile({
     super.key,
@@ -1482,11 +1570,7 @@ class ChatMessageTile extends StatelessWidget {
           ? const <_HistoryImage>[]
           : message._images;
       final stored = message._textAttachments;
-      final attachments =
-          stored != null &&
-              stored.files.any((file) => isHtmlAttachment(file.name))
-          ? stored
-          : null;
+      final attachments = stored;
       final hasImages = images.any((image) => image.bytes != null);
       final caption =
           attachments?.caption ??
@@ -1516,34 +1600,7 @@ class ChatMessageTile extends StatelessWidget {
                   children: [
                     if (attachments != null)
                       for (final file in attachments.files)
-                        OutlinedButton.icon(
-                          icon: Icon(
-                            isHtmlAttachment(file.name)
-                                ? LucideIcons300.globe
-                                : LucideIcons300.fileText,
-                            size: 17,
-                          ),
-                          label: Text(
-                            file.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onPressed: () {
-                            if (isHtmlAttachment(file.name)) {
-                              showHtmlAttachment(
-                                context,
-                                file.name,
-                                file.source,
-                              );
-                            } else {
-                              showWorkPanel<void>(
-                                context,
-                                title: file.name,
-                                builder: (_) => SelectableText(file.source),
-                              );
-                            }
-                          },
-                        ),
+                        _TextAttachmentCard(file: file),
                     for (final (index, image)
                         in (hasImages ? images : const <_HistoryImage>[])
                             .indexed)

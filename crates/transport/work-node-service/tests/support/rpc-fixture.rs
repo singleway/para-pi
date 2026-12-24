@@ -187,6 +187,16 @@ fn main() {
                 emit(&mut stdout, json!({"type":"fixture_waiting"}));
             }
             "stop" if hanging => {}
+            "prompt" if request["message"] == "job-settlement-fixture" => {
+                for event in [
+                    json!({"type":"response","id":id,"command":"prompt","success":true,"data":{"accepted":true}}),
+                    json!({"type":"agent_settled","lane":"worker","outcome":"completed","finalText":"child"}),
+                    json!({"type":"agent_end","lane":"main"}),
+                    json!({"type":"agent_settled","lane":"main","outcome":"completed","finalText":"job answer"}),
+                ] {
+                    emit(&mut stdout, event);
+                }
+            }
             "prompt" if request["message"] == "headless-owner-hold-fixture" => {
                 held_run = true;
                 emit(

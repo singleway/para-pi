@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:work_mobile/src/conversation/attachment_tile.dart';
 import 'package:work_mobile/src/conversation/conversation.dart';
 import 'package:work_mobile/src/node/work_node.dart';
 import 'package:work_mobile/src/work_language.dart';
@@ -81,7 +82,8 @@ void main() {
     await t.tap(find.text('Replace draft'));
     await t.pumpAndSettle();
     expect(submission.draft, 'recovered while asking');
-    expect(find.text('note.txt'), findsNothing);
+    expect(find.widgetWithText(AttachmentTile, 'note.txt'), findsNothing);
+    expect(find.widgetWithText(Card, 'note.txt'), findsOneWidget);
   });
 
   testWidgets('quote preserves draft, ask again confirms and restores files', (
@@ -113,7 +115,8 @@ void main() {
     await t.tap(find.text('Replace draft'));
     await t.pumpAndSettle();
     expect(submission.draft, 'ask');
-    expect(find.text('note.txt'), findsOneWidget);
+    expect(find.widgetWithText(AttachmentTile, 'note.txt'), findsOneWidget);
+    expect(find.widgetWithText(Card, 'note.txt'), findsOneWidget);
     expect(editor.focusNode.hasFocus, isTrue);
   });
 

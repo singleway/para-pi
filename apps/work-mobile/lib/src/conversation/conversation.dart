@@ -5524,7 +5524,7 @@ class _ConversationScreenState extends State<ConversationScreen>
             )
           : paperclip,
     );
-    return WorkComposerLayout(
+    final composer = WorkComposerLayout(
       focused: _composerFocused,
       availableHeight: availableHeight,
       inline: inline,
@@ -5639,6 +5639,12 @@ class _ConversationScreenState extends State<ConversationScreen>
               : LucideIcons300.arrowUp,
         ),
       ],
+    );
+    final suggestions = _btwSuggestions(context, _draft.text);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [?suggestions, composer],
     );
   }
 

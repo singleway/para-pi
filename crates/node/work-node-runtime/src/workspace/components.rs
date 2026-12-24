@@ -1,28 +1,50 @@
 //! Component calls use the same owner as native and HTTP workspace access.
 use super::{LocalError, LocalWorkspace, WorkspaceError};
-use work_component_api::{Call, InstallRequest, Installed};
+use work_component_api::{
+    Action, Bundle, Call, InstallRequest, Installed, Manifest, Panel, UI_PROTOCOL, jobs,
+};
 use work_node_api::api::portal_whitelist;
 use work_plugin_api::canonical_plugin_id;
 
 impl LocalWorkspace {
     pub(crate) fn register_job_capabilities(&self) -> Result<(), LocalError> {
-        for capability in [
-            "node.jobs.list",
-            "node.jobs.get",
-            "node.jobs.create",
-            "node.jobs.update",
-            "node.jobs.enable",
-            "node.jobs.run",
-            "node.jobs.cancel",
-            "node.jobs.delete",
-            "node.jobs.subscribe",
-        ] {
-            self.inner
-                .components
-                .register_capability(capability, true, self.inner.jobs.handler(capability))
+        // The client resolves actions through the component catalog before calling a handler.
+        let host = &self.inner.components;
+        let mut actions = std::collections::BTreeMap::new();
+        for &(name, operation) in jobs::OPERATIONS {
+            host.register_capability(name, true, self.inner.jobs.handler(operation))
                 .map_err(LocalError::Initialization)?;
+            actions.insert(
+                name.to_owned(),
+                Action {
+                    capability: name.to_owned(),
+                    local_only: true,
+                },
+            );
         }
-        Ok(())
+        let entry = "index.html";
+        let manifest = Manifest {
+            schema_version: 1,
+            id: jobs::COMPONENT_ID.into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            title: jobs::COMPONENT_ID.into(),
+            description: String::new(),
+            runtime: None,
+            rpidive_providers: vec![],
+            panels: vec![Panel {
+                id: "jobs".into(),
+                title: jobs::COMPONENT_ID.into(),
+                slot: "settings".into(),
+                entry: entry.into(),
+                protocol: UI_PROTOCOL,
+            }],
+            actions,
+        };
+        // Component schema 1 requires a document. Only the desktop plugin owns the task editor.
+        let files = [(entry.to_owned(), format!("<h1>{}</h1>", jobs::COMPONENT_ID))].into();
+        let bundle = Bundle::new(manifest, files).map_err(LocalError::Initialization)?;
+        host.register_builtin(bundle)
+            .map_err(LocalError::Initialization)
     }
 
     pub(crate) fn register_rpidive_capabilities(&self) -> Result<(), LocalError> {

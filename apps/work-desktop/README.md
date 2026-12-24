@@ -210,7 +210,7 @@ Click **Install Extension** to review the release. Check its source, choose the 
 
 Configure Streamable HTTP names and URLs in `~/.rpi/agent/mcp.json` (or `RPI_CODING_AGENT_DIR`) and copy the `mcp_list` instructions. Configure remote MCP on the executing computer.
 
-Expand RPI in **Settings → Agents** to manage Host mode. On macOS and Linux, compatible `rpi --host` runtimes use the `ParaPi` domain by default. Advanced settings show counts and configure domain, session cap (256) and idle timeout (0 disables). Local previews show saved messages until connected. Older or remote hosts wait for live history. Reopening within roughly 30 seconds may reuse a host with matching workspace, domain, runtime and extensions. Domain changes use `host.json` and preserve credentials and history. Restart idle sessions or apply to new sessions only.
+Expand RPI in **Settings → Agents** to manage Host mode. On macOS and Linux, compatible `rpi --host` runtimes use the `ParaPi` domain by default. Advanced settings show counts and configure domain, session cap (256) and idle timeout (900 seconds by default, 0 disables). Local previews show saved messages until connected. Older or remote hosts wait for live history. Reopening within roughly 30 seconds may reuse a host with matching workspace, domain, runtime and extensions. Domain changes use `host.json` and preserve credentials and history. Restart idle sessions or apply to new sessions only.
 
 ## Messaging integrations
 

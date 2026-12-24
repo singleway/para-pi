@@ -600,10 +600,7 @@ const _updateErrorMessages = <String, (String, String)>{
     '下载超出发布文件大小。',
     'The download exceeded the published file size.',
   ),
-  'invalid_source': (
-    '更新来源配置无效。',
-    'The configured update source is invalid.',
-  ),
+  'invalid_source': ('更新来源配置无效。', 'The configured update source is invalid.'),
   'unofficial_source': (
     '已拒绝非官方更新地址。',
     'An unofficial update address was rejected.',

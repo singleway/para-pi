@@ -81,6 +81,54 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
             let local = WorkspaceClient::Local(Arc::new(
                 work_client::LocalWorkspace::from_node_owner(owner.clone()),
             ));
+            let initial = local.component_catalog().await.unwrap();
+            let jobs = initial
+                .iter()
+                .find(|component| component.manifest.id == work_component_api::jobs::COMPONENT_ID)
+                .unwrap();
+            assert_eq!(jobs.source, "bundled");
+            assert!(
+                jobs.manifest
+                    .actions
+                    .values()
+                    .all(|action| action.local_only)
+            );
+            let project_dir = root.path().join("project");
+            std::fs::create_dir(&project_dir).unwrap();
+            let project = local
+                .create_project("demo", project_dir.to_str(), false)
+                .await
+                .unwrap();
+            let context = serde_json::json!({"__workProject":project.id});
+            let list = local
+                .component_capability_bound("node.jobs.list", context.clone())
+                .await
+                .unwrap();
+            assert_eq!(list["jobs"], serde_json::json!([]));
+            assert_eq!(
+                local
+                    .component_capability_bound("node.scheduler.list", context.clone())
+                    .await
+                    .unwrap(),
+                list
+            );
+            for invalid in [
+                serde_json::json!({}),
+                serde_json::json!({"__workProject":"missing"}),
+            ] {
+                assert!(
+                    local
+                        .component_capability_bound("node.jobs.list", invalid)
+                        .await
+                        .is_err()
+                );
+            }
+            assert!(
+                local
+                    .component_capability_bound("node.scheduler.cancel", context.clone())
+                    .await
+                    .is_err()
+            );
             owner
                 .component_host()
                 .register_capability(
@@ -105,6 +153,14 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
             let remote = WorkClient::new(&format!("http://{}/", server.address())).unwrap();
             assert!(remote.component_catalog().await.is_err());
             remote.login("fixture-only").await.unwrap();
+            for capability in ["node.scheduler.list", "node.jobs.list"] {
+                assert!(
+                    WorkspaceClient::Remote(remote.clone())
+                        .component_capability_bound(capability, context.clone())
+                        .await
+                        .is_err()
+                );
+            }
             // The bundled plugin whitelist gates component installs: an
             // unlisted NEW component id is rejected (InvalidInput) no matter
             // what the whitelist contains.
@@ -201,10 +257,10 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
                         .is_err()
                 );
                 remote.component_remove(component_id).await.unwrap();
-                assert_eq!(
-                    local.component_catalog().await.unwrap(),
-                    [] as [work_core::components::Installed; 0]
-                );
+                // The catalog returns to its initial state: the bundled jobs
+                // component (upstream v0.1.79+) is always present, so the
+                // empty-array assertion no longer holds.
+                assert_eq!(local.component_catalog().await.unwrap(), initial);
             }
 
             work_http_component::register(
@@ -318,12 +374,173 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
             local.component_call("rpi-http", set(false)).await.unwrap();
             assert!(!server.sharing_control().enabled());
             assert!(remote.component_catalog().await.is_err());
-            assert_eq!(local.component_catalog().await.unwrap().len(), 1);
+            assert_eq!(
+                local.component_catalog().await.unwrap().len(),
+                initial.len() + 1
+            );
             local.component_call("rpi-http", set(true)).await.unwrap();
             remote.login("fixture-only").await.unwrap();
-            assert_eq!(remote.component_catalog().await.unwrap().len(), 1);
+            assert_eq!(
+                remote.component_catalog().await.unwrap().len(),
+                initial.len() + 1
+            );
             server.drain().await.unwrap();
             owner.shutdown().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn scheduled_jobs_work_through_both_generations_of_the_panel() {
+    use serde_json::json;
+    use std::time::Duration;
+    use tokio::time::{sleep, timeout};
+
+    let root = tempfile::tempdir().unwrap();
+    let owner = Arc::new(
+        LocalWorkspace::new(root.path().join("unused-agent"), root.path().join("data")).unwrap(),
+    );
+    let local = WorkspaceClient::Local(Arc::new(work_client::LocalWorkspace::from_node_owner(
+        owner.clone(),
+    )));
+    let path = root.path().join("project");
+    std::fs::create_dir(&path).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let project = local
+        .create_project("jobs", path.to_str(), false)
+        .await
+        .unwrap();
+    std::fs::write(path.join("demo.txt"), "test").unwrap();
+    let call = |capability: &'static str, mut args: serde_json::Value| {
+        args["__workProject"] = json!(project.id);
+        local.component_capability_bound(capability, args)
+    };
+    for [list, save, get, enable, run, delete] in [
+        [
+            "node.scheduler.list",
+            "node.scheduler.save",
+            "node.scheduler.get",
+            "node.scheduler.setEnabled",
+            "node.scheduler.run",
+            "node.scheduler.delete",
+        ],
+        [
+            "node.jobs.list",
+            "node.jobs.create",
+            "node.jobs.get",
+            "node.jobs.enable",
+            "node.jobs.run",
+            "node.jobs.delete",
+        ],
+    ] {
+        let page = call(list, json!({})).await.unwrap();
+        assert_eq!(page["jobs"], json!([]));
+        let create = json!({"revision":page["revision"],"title":"Check changes", "requestId":format!("create-{save}"),
+            "schedule":{"type":"every","seconds":2}, "action":{"type":"command","argv":["git","status","--short"]}});
+        let saved = call(save, create.clone()).await.unwrap();
+        assert_eq!(call(save, create).await.unwrap(), saved);
+        let id = &saved["id"];
+        let paused = call(
+            enable,
+            json!({"id":id,"revision":saved["revision"],"enabled":false}),
+        )
+        .await
+        .unwrap();
+        let trial = call(run, json!({"id":id,"revision":paused["revision"]}))
+            .await
+            .unwrap();
+        let trial = &trial;
+        let finished = |manual: bool| async move {
+            timeout(Duration::from_secs(12), async {
+                loop {
+                    let detail = call(get, json!({"id":id})).await.unwrap();
+                    let last = &detail["lastRun"];
+                    if !last.is_null()
+                        && (last["id"] == trial["runId"]) == manual
+                        && !matches!(last["status"].as_str(), Some("queued" | "running"))
+                    {
+                        assert_eq!(last["status"], "succeeded", "{last}");
+                        assert_eq!(last["exitCode"], 0);
+                        assert!(last["stdout"].as_str().unwrap().contains("?? demo.txt"));
+                        break;
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        finished(true).await;
+        let resumed = call(
+            enable,
+            json!({"id":id,"revision":paused["revision"],"enabled":true}),
+        )
+        .await
+        .unwrap();
+        finished(false).await;
+        call(delete, json!({"id":id,"revision":resumed["revision"]}))
+            .await
+            .unwrap();
+        assert_eq!(call(list, json!({})).await.unwrap()["jobs"], json!([]));
+    }
+    owner.shutdown().await;
+}
+
+#[tokio::test]
+async fn prompt_job_returns_main_agent_result_instead_of_acceptance() {
+    use serde_json::json;
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    // The creation fixture advertises the native resource query used during session startup.
+    let executable = root.path().join(format!(
+        "creation-native-queries-fixture{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    std::fs::copy(env!("CARGO_BIN_EXE_work-server-rpc-fixture"), &executable).unwrap();
+    let owner = Arc::new(
+        LocalWorkspace::with_session_dir(
+            executable,
+            root.path().join("data"),
+            Some(root.path().join("sessions")),
+        )
+        .unwrap(),
+    );
+    let project = owner.create_project("jobs", None, false).await.unwrap();
+    let local = WorkspaceClient::Local(Arc::new(work_client::LocalWorkspace::from_node_owner(
+        owner.clone(),
+    )));
+    let saved = local.component_capability_bound("node.scheduler.save",json!({
+        "__workProject":project.id, "revision":0,"title":"Agent test","schedule":{"type":"manual"},
+        "action":{"type":"prompt","text":"job-settlement-fixture"}
+    })).await.unwrap();
+    let args = json!({"__workProject":project.id,"id":saved["id"],"revision":saved["revision"]});
+    local
+        .component_capability_bound("node.scheduler.run", args.clone())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let detail = local
+                .component_capability_bound("node.scheduler.get", args.clone())
+                .await
+                .unwrap();
+            let run = &detail["lastRun"];
+            if !matches!(run["status"].as_str(), Some("queued" | "running")) {
+                assert_eq!(run["status"], "succeeded", "{run}");
+                assert_eq!(run["stdout"], "job answer");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    owner.shutdown().await;
 }

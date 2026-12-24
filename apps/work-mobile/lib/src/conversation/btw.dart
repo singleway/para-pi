@@ -11,6 +11,67 @@ extension _SideQuestions on _ConversationScreenState {
   bool get _btwCapable =>
       !_isAcp && _access?.commands.contains('execute_command') == true;
 
+  Widget? _btwSuggestions(BuildContext context, String text) {
+    if (!_btwCapable) return null;
+    final value = text.trimLeft();
+    if (!value.startsWith('/')) return null;
+    final commands = value == '/btw' || value.startsWith('/btw ')
+        ? const ['status', 'cancel', 'new ', 'clear']
+        : const ['btw '];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: workControlRadius,
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final command in commands)
+              InkWell(
+                onTap: () {
+                  final next = command == 'btw '
+                      ? '/btw '
+                      : command == 'new '
+                      ? '/btw new '
+                      : '/btw $command';
+                  _draft.value = TextEditingValue(
+                    text: next,
+                    selection: TextSelection.collapsed(offset: next.length),
+                  );
+                  _draftFocus.requestFocus();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons300.circleHelp, size: 16),
+                      const SizedBox(width: 8),
+                      Text(
+                        '/$command',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const Spacer(),
+                      Text(
+                        command == 'btw '
+                            ? context.tr('旁问', 'Side question')
+                            : context.tr('旁问控制', 'Side chat control'),
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _submitBtw() async {
     final args = _btwArgs(_draft.text);
     if (args == null ||
@@ -357,6 +418,25 @@ class _BtwPanelState extends State<_BtwPanel> with WidgetsBindingObserver {
             child: Column(
               children: [
                 if (_busy) const LinearProgressIndicator(),
+                if (_busy || _running)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Row(
+                      children: [
+                        const WorkRunningDot(),
+                        const SizedBox(width: 8),
+                        Text(
+                          _busy
+                              ? context.tr('正在提交旁问…', 'Sending side question…')
+                              : context.tr(
+                                  '正在生成旁问回答…',
+                                  'Generating side answer…',
+                                ),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
                 Expanded(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(16),

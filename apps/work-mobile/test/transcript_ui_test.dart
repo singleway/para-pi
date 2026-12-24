@@ -12,6 +12,7 @@ import 'package:work_mobile/src/conversation/skill_prompt.dart';
 import 'package:work_mobile/src/conversation/tool_icons.dart';
 import 'package:work_mobile/src/conversation/transcript.dart';
 import 'package:work_mobile/src/node/work_node.dart';
+import 'package:work_mobile/src/work_controls.dart' show WorkPanel;
 import 'package:work_mobile/src/work_theme.dart';
 
 Json _user(Object content, {String id = 'prompt'}) => {
@@ -423,6 +424,23 @@ void main() {
     await _render(tester, transcript);
     expect(transcript.messages.single.text, shown);
     expect(find.widgetWithText(SelectableText, shown), findsOneWidget);
+  });
+
+  testWidgets('text attachments render as separate file cards', (tester) async {
+    const name = '4HOqm7UsQ9.txt';
+    const content = '2b5aa6d2d964b02da760b1442abe2700';
+    const caption = '把这个放到 https://gateway.168bao.cn 这个域名下面。\n';
+    const sent = '$caption\n[附件：$name]\n$content';
+    final transcript = _snapshot(messages: [_user(sent)]);
+    await _render(tester, transcript);
+    expect(find.widgetWithText(SelectableText, caption), findsOneWidget);
+    expect(find.widgetWithText(Card, name), findsOneWidget);
+    expect(find.text('文本附件 · 点击查看'), findsOneWidget);
+    expect(find.text(content), findsNothing);
+    expect(transcript.messages.single.text, sent);
+    await tester.tap(find.text(name));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(WorkPanel, content), findsOneWidget);
   });
 
   testWidgets(

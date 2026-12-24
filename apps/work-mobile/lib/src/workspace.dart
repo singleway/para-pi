@@ -44,9 +44,7 @@ typedef NodeConnectionsAction = void Function(
   ValueListenable<WorkNodeConnectionStatus> status,
 );
 
-const _presentationChannel = MethodChannel(
-  'para_pi/conversation_presentation',
-);
+const _presentationChannel = MethodChannel('para_pi/conversation_presentation');
 
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({

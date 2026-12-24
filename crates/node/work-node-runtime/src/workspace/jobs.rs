@@ -3,6 +3,7 @@
 use super::{Inner, LocalError, LocalWorkspace};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use croner::Cron;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -15,9 +16,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use work_component_api::jobs::{Operation, PROJECT_FIELD};
+
 const MAX_JOBS: usize = 128;
-const MAX_OUTPUT: usize = 64 * 1024;
-const PROJECT_FIELD: &str = "__workProject";
+// Job execution must not hold a session forever if a provider never settles.
+const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+// The desktop bridge limits each encoded node reply, including JSON escaping, to 64 KiB.
+const MAX_REPLY_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -111,11 +117,24 @@ pub(crate) struct JobService {
 impl JobService {
     pub(crate) fn open(data: &Path) -> Result<Arc<Self>, LocalError> {
         let path = data.join("rpc/jobs.json");
-        let state = match fs::read(&path) {
+        let mut state: State = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(LocalError::from)?,
             Err(error) if error.kind() == ErrorKind::NotFound => State::default(),
             Err(error) => return Err(error.into()),
         };
+        // No worker survives a node restart. A stale running marker blocks future triggers.
+        let mut recovered = false;
+        for run in state
+            .jobs
+            .iter_mut()
+            .filter_map(|job| job.last_run.as_mut())
+        {
+            if matches!(run.status, Status::Queued | Status::Running) {
+                run.status = Status::Interrupted;
+                run.finished_at = Some(Utc::now());
+                recovered = true;
+            }
+        }
         let service = Arc::new(Self {
             path,
             state: Mutex::new(state),
@@ -124,6 +143,10 @@ impl JobService {
             stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cancellations: Mutex::new(HashMap::new()),
         });
+        if recovered {
+            let state = service.state.lock().map_err(|_| LocalError::Poisoned)?;
+            service.persist_locked(&state)?;
+        }
         let _ = service.self_ref.set(Arc::downgrade(&service));
         Ok(service)
     }
@@ -149,13 +172,13 @@ impl JobService {
 
     pub(crate) fn handler(
         self: &Arc<Self>,
-        capability: &'static str,
+        operation: Operation,
     ) -> work_component_api::host::Handler {
         let service = Arc::clone(self);
-        Arc::new(move |args, local| service.call(capability, args, local))
+        Arc::new(move |args, local| service.call(operation, args, local))
     }
 
-    fn call(&self, capability: &str, mut args: Value, local: bool) -> Result<Value, String> {
+    fn call(&self, operation: Operation, mut args: Value, local: bool) -> Result<Value, String> {
         if !local {
             return Err("任务服务只允许本机节点调用。".into());
         }
@@ -164,16 +187,20 @@ impl JobService {
             .and_then(|map| map.remove(PROJECT_FIELD))
             .and_then(|value| value.as_str().map(str::to_owned))
             .ok_or("缺少已绑定的项目上下文。")?;
-        match capability {
-            "node.jobs.list" => self.list(&project),
-            "node.jobs.get" => self.get(&project, &args),
-            "node.jobs.create" | "node.jobs.update" => self.save(&project, &args),
-            "node.jobs.enable" => self.enable(&project, &args),
-            "node.jobs.run" => self.run(&project, &args),
-            "node.jobs.cancel" => self.cancel(&project, &args),
-            "node.jobs.delete" => self.delete(&project, &args),
-            "node.jobs.subscribe" => Ok(json!({"subscription": "node-jobs"})),
-            _ => Err("未知的节点任务能力。".into()),
+        if let Some(inner) = self.owner().and_then(|owner| owner.upgrade()) {
+            LocalWorkspace { inner }
+                .project_root(&project)
+                .map_err(|error| error.to_string())?;
+        }
+        match operation {
+            Operation::List => self.list(&project),
+            Operation::Get => self.get(&project, &args),
+            Operation::Save => self.save(&project, &args),
+            Operation::Enable => self.enable(&project, &args),
+            Operation::Run => self.run(&project, &args),
+            Operation::Cancel => self.cancel(&project, &args),
+            Operation::Delete => self.delete(&project, &args),
+            Operation::Subscribe => Ok(json!({"subscription": "node-jobs"})),
         }
     }
 
@@ -196,9 +223,29 @@ impl JobService {
             .iter()
             .find(|job| job.project == project && job.id == id)
             .ok_or("任务不存在。")?;
-        Ok(
-            json!({"revision": state.revision, "job": job, "nextAt": job.next_at, "lastRun": job.last_run}),
-        )
+        let revision = state.revision;
+        let mut job = job.clone();
+        drop(state);
+        // Trim only the returned copy. Older clients read the run from either location.
+        loop {
+            let detail = json!({"revision":revision, "job":job, "nextAt":job.next_at, "lastRun":job.last_run});
+            if serde_json::to_vec(&detail)
+                .map_err(|error| error.to_string())?
+                .len()
+                <= MAX_REPLY_BYTES
+            {
+                return Ok(detail);
+            }
+            let run = job.last_run.as_mut().ok_or("job_detail_too_large")?;
+            let output = [&mut run.stdout, &mut run.stderr, &mut run.error]
+                .into_iter()
+                .flatten()
+                .filter(|value| !value.is_empty())
+                .max_by_key(|value| value.len())
+                .ok_or("job_detail_too_large")?;
+            truncate_text(output, output.len() / 2);
+            run.output_truncated = true;
+        }
     }
 
     fn save(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -573,7 +620,7 @@ impl JobService {
                         Err(error) => return Err(RunFailure::Error(error.to_string())),
                     },
                     () = wait_for_cancellation(self.cancellation_token(run_id)) => return Err(RunFailure::Cancelled),
-                    () = tokio::time::sleep(Duration::from_secs(180)) => return Err(RunFailure::TimedOut),
+                    () = tokio::time::sleep(RUN_TIMEOUT) => return Err(RunFailure::TimedOut),
                 };
                 let (stdout, stdout_truncated) = bounded_output(&output.stdout);
                 let (stderr, stderr_truncated) = bounded_output(&output.stderr);
@@ -592,17 +639,19 @@ impl JobService {
                     .create_session(Some(project))
                     .await
                     .map_err(|error| RunFailure::Error(error.to_string()))?;
-                let response = owner
-                    .prompt(&session, &text)
-                    .await
-                    .map_err(|error| RunFailure::Error(error.to_string()))?;
-                let (stdout, truncated) =
-                    bounded_string(serde_json::to_string(&response).unwrap_or_default());
-                if self.is_cancelled(run_id) {
-                    Err(RunFailure::Cancelled)
-                } else {
-                    Ok((0, stdout, String::new(), truncated))
+                let result = tokio::select! {
+                    result = run_prompt(&owner, &session, &text) => result,
+                    () = wait_for_cancellation(self.cancellation_token(run_id)) => Err(RunFailure::Cancelled),
+                    () = tokio::time::sleep(RUN_TIMEOUT) => Err(RunFailure::TimedOut),
+                };
+                if result.is_err() {
+                    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, owner.abort(&session)).await;
                 }
+                // This run owns a fresh session. Release its writer before the job runtime exits.
+                let _ =
+                    tokio::time::timeout(CLEANUP_TIMEOUT, owner.close_idle_session(&session)).await;
+                let (stdout, truncated) = bounded_string(result?);
+                Ok((0, stdout, String::new(), truncated))
             }
         }
     }
@@ -681,6 +730,67 @@ impl JobService {
     }
 }
 
+// Subscribe before submission so that a fast answer cannot race the acknowledgement.
+async fn run_prompt(
+    owner: &LocalWorkspace,
+    session: &str,
+    text: &str,
+) -> Result<String, RunFailure> {
+    let failure = |error: super::WorkspaceError| RunFailure::Error(error.to_string());
+    let mut events = owner.subscribe(session, 0).await.map_err(failure)?;
+    let response = owner.prompt(session, text).await.map_err(failure)?;
+    if !response.success
+        || response
+            .data
+            .as_ref()
+            .is_none_or(|data| data["accepted"] != true)
+    {
+        return Err(RunFailure::Error(
+            response
+                .error
+                .unwrap_or_else(|| "job_prompt_rejected".into()),
+        ));
+    }
+    let mut last_text = String::new();
+    while let Some(event) = events.next().await {
+        let event = event.map_err(failure)?;
+        let data = &event.data;
+        if data["lane"].as_str().is_some_and(|lane| lane != "main") {
+            continue;
+        }
+        match event.event_type.as_str() {
+            "message_end" if data["message"]["role"] == "assistant" => {
+                last_text = work_core::api::events::content_text(&data["message"]["content"]);
+            }
+            "agent_settled" => return prompt_result(data, last_text),
+            "ui_dialog_request" => {
+                return Err(RunFailure::Error("job_prompt_requires_input".into()));
+            }
+            "resync_required" => return Err(RunFailure::Error("job_prompt_events_lost".into())),
+            _ => {}
+        }
+    }
+    Err(RunFailure::Error("job_prompt_disconnected".into()))
+}
+
+fn prompt_result(data: &Value, fallback: String) -> Result<String, RunFailure> {
+    let outcome = data["outcome"].as_str();
+    if data["aborted"] == true || matches!(outcome, Some("aborted" | "cancelled")) {
+        return Err(RunFailure::Cancelled);
+    }
+    if outcome != Some("completed") || data["pendingResume"] == true || !data["error"].is_null() {
+        let message = data["error"]
+            .as_str()
+            .or_else(|| data["error"]["message"].as_str())
+            .unwrap_or("job_prompt_failed");
+        return Err(RunFailure::Error(message.to_owned()));
+    }
+    Ok(data["finalText"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map_or(fallback, str::to_owned))
+}
+
 fn summary(job: &Job) -> Value {
     json!({"id":job.id,"title":job.title,"enabled":job.enabled,"schedule":job.schedule,"nextAt":job.next_at})
 }
@@ -732,12 +842,18 @@ async fn wait_for_cancellation(token: Arc<std::sync::atomic::AtomicBool>) {
     }
 }
 
-fn bounded_string(value: String) -> (String, bool) {
-    if value.len() <= MAX_OUTPUT {
-        (value, false)
-    } else {
-        (value.chars().take(MAX_OUTPUT).collect(), true)
+fn truncate_text(value: &mut String, limit: usize) {
+    let mut end = value.len().min(limit);
+    while !value.is_char_boundary(end) {
+        end -= 1;
     }
+    value.truncate(end);
+}
+
+fn bounded_string(mut value: String) -> (String, bool) {
+    let truncated = value.len() > MAX_REPLY_BYTES;
+    truncate_text(&mut value, MAX_REPLY_BYTES);
+    (value, truncated)
 }
 fn bounded_output(bytes: &[u8]) -> (String, bool) {
     bounded_string(String::from_utf8_lossy(bytes).into_owned())
@@ -811,6 +927,63 @@ impl Drop for JobService {
 mod tests {
     use super::*;
     #[test]
+    fn prompt_requires_a_successful_settlement() {
+        for event in [
+            json!({"accepted":true}),
+            json!({"outcome":"failed","error":"model failed"}),
+            json!({"outcome":"completed","pendingResume":true}),
+        ] {
+            assert!(matches!(
+                prompt_result(&event, "partial".into()),
+                Err(RunFailure::Error(_))
+            ));
+        }
+        assert!(matches!(
+            prompt_result(&json!({"outcome":"aborted"}), String::new()),
+            Err(RunFailure::Cancelled)
+        ));
+        assert_eq!(
+            prompt_result(
+                &json!({"outcome":"completed","finalText":"answer"}),
+                "partial".into()
+            )
+            .unwrap(),
+            "answer"
+        );
+    }
+
+    #[test]
+    fn restart_unblocks_stale_runs_and_limits_escaped_output() {
+        let root = tempfile::tempdir().unwrap();
+        let service = JobService::open(root.path()).unwrap();
+        let output = "测\n\"".repeat(MAX_REPLY_BYTES);
+        let (text, truncated) = bounded_string(output);
+        assert!(truncated && text.len() <= MAX_REPLY_BYTES);
+        let state: State = serde_json::from_value(json!({"revision":1,"jobs":[{
+            "id":"test","project":"project","title":"Job","revision":1,"enabled":true,
+            "schedule":{"type":"manual"},"action":{"type":"command","argv":["git"]},
+            "lastRun":{"id":"run","status":"running","stdout":text}
+        }]}))
+        .unwrap();
+        service.persist_locked(&state).unwrap();
+        drop(service);
+        let restored = JobService::open(root.path()).unwrap();
+        let detail = restored.get("project", &json!({"id":"test"})).unwrap();
+        assert_eq!(detail["lastRun"]["status"], "interrupted");
+        assert_eq!(detail["lastRun"]["outputTruncated"], true);
+        assert!(serde_json::to_vec(&detail).unwrap().len() <= MAX_REPLY_BYTES);
+        assert_eq!(
+            restored.state.lock().unwrap().jobs[0]
+                .last_run
+                .as_ref()
+                .unwrap()
+                .stdout
+                .as_deref(),
+            Some(text.as_str())
+        );
+    }
+
+    #[test]
     fn validates_and_computes_schedule_kinds() {
         let now = "2026-11-27T02:00:00Z".parse().unwrap();
         assert_eq!(next_at(&Schedule::Manual, now, None).unwrap(), None);
@@ -837,23 +1010,15 @@ mod tests {
             "schedule": {"type": "manual"},
             "action": {"type": "command", "argv": ["git", "status", "--short"]}
         });
-        let receipt = service.call("node.jobs.create", create, true).unwrap();
+        let receipt = service.call(Operation::Save, create, true).unwrap();
         let id = receipt["id"].as_str().unwrap().to_owned();
         let list = service
-            .call(
-                "node.jobs.list",
-                json!({"__workProject": "project-a"}),
-                true,
-            )
+            .call(Operation::List, json!({"__workProject": "project-a"}), true)
             .unwrap();
         assert_eq!(list["jobs"].as_array().unwrap().len(), 1);
         assert_eq!(
             service
-                .call(
-                    "node.jobs.list",
-                    json!({"__workProject": "project-b"}),
-                    true
-                )
+                .call(Operation::List, json!({"__workProject": "project-b"}), true)
                 .unwrap()["jobs"]
                 .as_array()
                 .unwrap()
@@ -862,7 +1027,7 @@ mod tests {
         );
         let detail = service
             .call(
-                "node.jobs.get",
+                Operation::Get,
                 json!({"__workProject": "project-a", "id": id}),
                 true,
             )
@@ -870,7 +1035,7 @@ mod tests {
         assert_eq!(detail["job"]["title"], "Git status");
         let error = service
             .call(
-                "node.jobs.create",
+                Operation::Save,
                 json!({
                     "__workProject": "project-a", "id": detail["job"]["id"],
                     "revision": 0, "title": "Changed",

@@ -145,6 +145,7 @@ fn supports_desktop_action(name: &str) -> bool {
         || SESSION_OPERATIONS.contains(&name)
 }
 
+pub mod jobs;
 mod project;
 pub use project::{ProjectCapability, ProjectQuery, PROJECT_OPERATIONS};
 

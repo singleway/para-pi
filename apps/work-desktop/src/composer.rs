@@ -195,7 +195,9 @@ pub(super) struct Inputs {
     pub(super) focus: FocusHandle,
     pub(super) repaint: Entity<()>,
     layout: Option<Layout>,
+    composer_measured: Rc<MeasuredInput>,
     caret: Option<CaretBlink>,
+    repaint_task: Option<Task<()>>,
     dragging: bool,
 }
 
@@ -217,18 +219,22 @@ impl Inputs {
             focus: cx.focus_handle(),
             repaint: cx.new(|_| ()),
             layout: None,
+            composer_measured: Rc::new(MeasuredInput::default()),
             caret: None,
+            repaint_task: None,
             dragging: false,
         }
     }
 
     pub(super) fn reset_layout(&mut self) {
         self.clear_layout();
+        self.repaint_task = None;
         self.end_drag();
     }
 
     pub(super) fn clear_layout(&mut self) {
         self.layout = None;
+        self.composer_measured.clear();
     }
 
     pub(super) fn end_drag(&mut self) {
@@ -401,6 +407,20 @@ impl Shell {
         caret.visible
     }
 
+    fn schedule_composer_repaint(&mut self, cx: &Context<Self>) {
+        if self.composer.inputs.repaint_task.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().timer(Duration::from_millis(8));
+        self.composer.inputs.repaint_task = Some(cx.spawn(async move |shell, cx| {
+            timer.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.composer.inputs.repaint_task = None;
+                App::notify(cx, shell.composer.inputs.repaint.entity_id());
+            });
+        }));
+    }
+
     fn repaint_input(&mut self, field: InputField, cx: &mut Context<Self>) {
         self.composer.inputs.reset_caret(field);
         match field {
@@ -420,7 +440,12 @@ impl Shell {
             && self.layout.overlay.is_none()
         {
             self.persist_active_draft(cx.background_executor());
-            App::notify(cx, self.composer.inputs.repaint.entity_id());
+            if self.input_is_marked(field) {
+                self.schedule_composer_repaint(cx);
+            } else {
+                self.composer.inputs.repaint_task = None;
+                App::notify(cx, self.composer.inputs.repaint.entity_id());
+            }
         } else {
             cx.notify();
         }
@@ -988,13 +1013,10 @@ impl Shell {
         let find = field == InputField::TranscriptFind;
         let secret = self.input_is_masked(field);
         if self.input_is_marked(field) {
-            // GPUI's Linux backends can insert key_char after dispatch. The
-            // input method commits through its separate text callback.
-            #[cfg(target_os = "linux")]
-            {
-                window.prevent_default();
-                cx.stop_propagation();
-            }
+            // IME commits through the native text callback. Do not let the
+            // composing key enter ParaPi's shortcut or text fallback path.
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if matches!(
@@ -1422,34 +1444,63 @@ impl IntoElement for InputElement {
 
 #[derive(Default)]
 struct MeasuredInput {
-    layout: RefCell<Option<(Option<Pixels>, Vec<WrappedLine>)>>,
+    layout: RefCell<Option<MeasuredLayout>>,
+}
+
+struct MeasuredLayout {
+    revision: u64,
+    text: SharedString,
+    width: Option<Pixels>,
+    font_size: Pixels,
+    runs: Vec<TextRun>,
+    lines: Vec<WrappedLine>,
 }
 
 impl MeasuredInput {
-    fn height(
-        &self,
+    fn matches(
+        layout: &MeasuredLayout,
+        revision: u64,
+        text: &SharedString,
         width: Option<Pixels>,
-        line_height: Pixels,
-        measure: impl FnOnce() -> Vec<WrappedLine>,
-    ) -> Pixels {
-        let mut layout = self.layout.borrow_mut();
-        if let Some((cached_width, lines)) = layout.as_ref()
-            && *cached_width == width
-        {
-            return text_height(lines, line_height);
-        }
-        let lines = measure();
-        let height = text_height(&lines, line_height);
-        *layout = Some((width, lines));
-        height
+        font_size: Pixels,
+        runs: &[TextRun],
+    ) -> bool {
+        layout.revision == revision
+            && layout.text == *text
+            && layout.width == width
+            && layout.font_size == font_size
+            && layout.runs == runs
     }
 
-    fn take(&self, width: Option<Pixels>) -> Option<Vec<WrappedLine>> {
-        self.layout
-            .borrow_mut()
-            .take()
-            .filter(|(cached_width, _)| *cached_width == width)
-            .map(|(_, lines)| lines)
+    fn lines(
+        &self,
+        revision: u64,
+        text: &SharedString,
+        width: Option<Pixels>,
+        font_size: Pixels,
+        runs: &[TextRun],
+        measure: impl FnOnce() -> Vec<WrappedLine>,
+    ) -> Vec<WrappedLine> {
+        let mut layout = self.layout.borrow_mut();
+        if let Some(cached) = layout.as_ref()
+            && Self::matches(cached, revision, text, width, font_size, runs)
+        {
+            return cached.lines.clone();
+        }
+        let lines = measure();
+        *layout = Some(MeasuredLayout {
+            revision,
+            text: text.clone(),
+            width,
+            font_size,
+            runs: runs.to_vec(),
+            lines: lines.clone(),
+        });
+        lines
+    }
+
+    fn clear(&self) {
+        self.layout.borrow_mut().take();
     }
 }
 
@@ -1459,6 +1510,7 @@ impl Element for InputElement {
         Vec<TextRun>,
         Pixels,
         Pixels,
+        u64,
         Rc<MeasuredInput>,
     );
     type PrepaintState = Option<Layout>;
@@ -1638,11 +1690,18 @@ impl Element for InputElement {
         }
         let path_form = shell.project_form.open || shell.runtime_dialog_open();
         let session_name = shell.session_management.editing();
-        let measured = Rc::new(MeasuredInput::default());
+        let revision = buffer.revision;
+        let measured = if self.field == InputField::Composer {
+            shell.composer.inputs.composer_measured.clone()
+        } else {
+            Rc::new(MeasuredInput::default())
+        };
         let id = window.request_measured_layout(style, {
             let text = text.clone();
             let runs = runs.clone();
             let measured = measured.clone();
+            let cache_runs = runs.clone();
+            let shape_runs = runs.clone();
             move |known, available, window, _| {
                 let width = known.width.or(match available.width {
                     AvailableSpace::Definite(width) => Some(width),
@@ -1655,9 +1714,11 @@ impl Element for InputElement {
                 } else if path_form {
                     px(24.0)
                 } else {
-                    let height = measured.height(width, line_height, || {
-                        shape(window, text.clone(), font_size, &runs, width)
-                    });
+                    let lines =
+                        measured.lines(revision, &text, width, font_size, &cache_runs, || {
+                            shape(window, text.clone(), font_size, &shape_runs, width)
+                        });
+                    let height = text_height(&lines, line_height);
                     if session_name {
                         height.clamp(px(24.0), px(66.0))
                     } else {
@@ -1667,7 +1728,7 @@ impl Element for InputElement {
                 size(width.unwrap_or(px(0.0)), height)
             }
         });
-        (id, (text, runs, font_size, line_height, measured))
+        (id, (text, runs, font_size, line_height, revision, measured))
     }
 
     fn prepaint(
@@ -1675,7 +1736,7 @@ impl Element for InputElement {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        (text, runs, font_size, line_height, measured): &mut Self::RequestLayoutState,
+        (text, runs, font_size, line_height, revision, measured): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
@@ -1691,9 +1752,11 @@ impl Element for InputElement {
         }
         let horizontal_scroll = self.field.scrolls_horizontally();
         let wrap_width = (!horizontal_scroll).then_some(bounds.size.width);
-        let lines = measured
-            .take(wrap_width)
-            .unwrap_or_else(|| shape(window, text.clone(), *font_size, runs, wrap_width));
+        let cache_runs = runs.clone();
+        let shape_runs = runs.clone();
+        let lines = measured.lines(*revision, text, wrap_width, *font_size, &cache_runs, || {
+            shape(window, text.clone(), *font_size, &shape_runs, wrap_width)
+        });
         let height = text_height(&lines, line_height);
         let mut layout = Layout {
             lines,
@@ -1742,7 +1805,7 @@ impl Element for InputElement {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        (_, _, font_size, _, _): &mut Self::RequestLayoutState,
+        (_, _, font_size, _, _, _): &mut Self::RequestLayoutState,
         layout: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,

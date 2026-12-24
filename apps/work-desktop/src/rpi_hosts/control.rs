@@ -27,7 +27,7 @@ impl Default for Preferences {
             enabled: true,
             area: "ParaPi".into(),
             max_agents: 256,
-            idle_timeout_seconds: 0,
+            idle_timeout_seconds: 900,
         }
     }
 }
@@ -192,7 +192,7 @@ mod tests {
         assert!(defaults.enabled);
         assert_eq!(defaults.native_area(), "parapi");
         assert_eq!(defaults.max_agents, 256);
-        assert_eq!(defaults.idle_timeout_seconds, 0);
+        assert_eq!(defaults.idle_timeout_seconds, 900);
         std::fs::write(
             &path,
             r#"{"enabled":false,"area":"My-Team","maxAgents":1,"idleTimeoutSeconds":90}"#,

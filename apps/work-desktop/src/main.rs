@@ -35,10 +35,41 @@ use shell::{Shell, workbench::Workbench};
 
 const PRODUCT_NAME: &str = "ParaPi";
 
+#[cfg(unix)]
+const DESKTOP_NOFILE_SOFT_LIMIT: libc::rlim_t = 4096;
+
+#[cfg(unix)]
+fn raise_file_descriptor_limit() {
+    let mut limits = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // Best effort only. The host remains usable when the platform refuses the
+    // requested soft limit or provides a lower hard limit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limits) } != 0 {
+        return;
+    }
+    let target = if limits.rlim_max == libc::RLIM_INFINITY {
+        DESKTOP_NOFILE_SOFT_LIMIT
+    } else {
+        DESKTOP_NOFILE_SOFT_LIMIT.min(limits.rlim_max)
+    };
+    if limits.rlim_cur >= target {
+        return;
+    }
+    let updated = libc::rlimit {
+        rlim_cur: target,
+        rlim_max: limits.rlim_max,
+    };
+    let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &updated) };
+}
+
 struct PluginWorkers(work_host::plugins::background::Supervisor);
 impl gpui::Global for PluginWorkers {}
 
 fn main() {
+    #[cfg(unix)]
+    raise_file_descriptor_limit();
     crash_report::install();
     #[cfg(target_os = "windows")]
     if std::env::var_os("GPUI_DISABLE_DIRECT_COMPOSITION").is_none() {

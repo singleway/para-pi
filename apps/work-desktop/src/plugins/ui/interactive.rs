@@ -986,23 +986,28 @@ async fn invoke(
                             );
                         }
                         let node = shell.node.as_ref().ok_or("No node is connected")?;
-                        let arguments = if action.capability.starts_with("node.jobs.")
-                            || action.capability.starts_with("node.rpidive.")
-                        {
-                            let project = surface
-                                .binding
-                                .project
-                                .clone()
-                                .ok_or("Node jobs require a project panel")?;
-                            let mut object = arguments
-                                .as_object()
-                                .cloned()
-                                .ok_or("Node job arguments must be an object")?;
-                            object.insert("__workProject".into(), json!(project));
-                            Value::Object(object)
-                        } else {
-                            arguments
-                        };
+                        let arguments =
+                            if work_core::components::jobs::Operation::parse(&action.capability)
+                                .is_some()
+                                || action.capability.starts_with("node.rpidive.")
+                            {
+                                let project = surface
+                                    .binding
+                                    .project
+                                    .clone()
+                                    .ok_or("Node jobs require a project panel")?;
+                                let mut object = arguments
+                                    .as_object()
+                                    .cloned()
+                                    .ok_or("Node job arguments must be an object")?;
+                                object.insert(
+                                    work_core::components::jobs::PROJECT_FIELD.into(),
+                                    json!(project),
+                                );
+                                Value::Object(object)
+                            } else {
+                                arguments
+                            };
                         Ok(Dispatch::Query(
                             node.plugin_capability(action.capability, arguments),
                         ))

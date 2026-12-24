@@ -537,9 +537,7 @@ void main() {
     test(
       '$action blocks stale catalog, direct and prefetch writes for one node',
       () async {
-        final folder = await Directory.systemTemp.createTemp(
-          'parapi-offline.',
-        );
+        final folder = await Directory.systemTemp.createTemp('parapi-offline.');
         addTearDown(() => folder.delete(recursive: true));
         FlutterSecureStorage.setMockInitialValues({});
         const credentials = FlutterSecureStorage();
