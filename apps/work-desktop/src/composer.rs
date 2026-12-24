@@ -1244,8 +1244,8 @@ impl EntityInputHandler for Shell {
         window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        Some(self.buffer(self.focused_input_field(window)).map_or_else(
-            || UTF16Selection {
+        Some(self.buffer(self.focused_input_field(window)).map_or(
+            UTF16Selection {
                 range: 0..0,
                 reversed: false,
             },

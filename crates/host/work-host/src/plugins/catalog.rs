@@ -142,7 +142,7 @@ impl Catalog {
             || catalog.plugins.len() > 512
             || catalog.release_tag.as_deref().is_some_and(|tag| {
                 !stable_version(tag.strip_prefix('v').unwrap_or_default())
-                    && !catalog.plugins.as_slice().first().is_some_and(|entry| {
+                    && !catalog.plugins.first().is_some_and(|entry| {
                         catalog.plugins.len() == 1
                             && stable_version(&entry.version)
                             && tag == format!("{}-v{}", entry.id, entry.version)

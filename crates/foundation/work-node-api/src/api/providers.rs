@@ -283,6 +283,32 @@ pub enum ProviderExtensionStatus {
     AlreadyInstalled,
 }
 
+/// Private desktop control requests for a saved provider. No arbitrary headers, URLs or tools.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ModelStreamRequest {
+    Start {
+        model: ProviderModelRef,
+        revision: String,
+        prompt: String,
+        max_output_tokens: u64,
+        max_total_tokens: u64,
+        max_cost_micros: Option<u64>,
+    },
+    Read {
+        stream: String,
+        offset: usize,
+    },
+    Cancel {
+        stream: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::ProviderAction;
@@ -311,30 +337,4 @@ mod tests {
         invalid["type"] = json!("upsert");
         assert!(serde_json::from_value::<ProviderAction>(invalid).is_err());
     }
-}
-
-/// Private desktop control requests for a saved provider. No arbitrary headers, URLs or tools.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(
-    tag = "op",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum ModelStreamRequest {
-    Start {
-        model: ProviderModelRef,
-        revision: String,
-        prompt: String,
-        max_output_tokens: u64,
-        max_total_tokens: u64,
-        max_cost_micros: Option<u64>,
-    },
-    Read {
-        stream: String,
-        offset: usize,
-    },
-    Cancel {
-        stream: String,
-    },
 }

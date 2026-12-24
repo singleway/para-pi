@@ -250,8 +250,8 @@ impl Lookup {
                     project.path == lookup.path
                         || Some(project.path.as_str()) == canonical.as_deref()
                 })
-                .map_or_else(
-                    || ResultState::Unverified(lookup, None),
+                .map_or(
+                    ResultState::Unverified(lookup, None),
                     ResultState::Registered,
                 ),
             Err(error) => ResultState::Unverified(lookup, Some(error.to_string())),
