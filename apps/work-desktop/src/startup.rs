@@ -49,6 +49,11 @@ pub(super) struct Setup {
 }
 
 impl Setup {
+    /// True while automatic setup has not opened a modal the user must see.
+    pub(super) fn automatic_gate_available(&self) -> bool {
+        self.automatic_setup && !self.open
+    }
+
     fn busy(&self) -> bool {
         self.status.busy() || self.choosing || self.loading
     }

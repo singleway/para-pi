@@ -62,7 +62,7 @@ Override [build defaults](../../config/downloads.json) with matching environment
 | `PARA_PI_SKILLS_PORTAL_URL`, `PARA_PI_EXTENSIONS_PORTAL_URL`, `PARA_PI_PACKAGES_PORTAL_URL` | Type overrides, blank uses shared |
 | `RPI_CDN_BASE_URL` | Extension archives including rpi-node, default `https://assets.bigfisharc.cn` |
 | `PARA_PI_PROVIDER_CDN_URL` | Provider fallback when the general CDN is unset |
-| `RPI_GITHUB_DOWNLOAD_PREFIX` | GitHub archive accelerator, default `https://gh-proxy.org/`. Clear to skip the accelerator. |
+| `RPI_GITHUB_DOWNLOAD_PREFIX` | GitHub archive accelerator; desktop uses the compile-time default `https://gh-proxy.org/`. |
 | `PARA_PI_PACKAGE_RELEASES_URL` | Package mirror, default `https://github.com` |
 | `PARA_PI_UPDATE_METADATA_URL`, `PARA_PI_UPDATE_RELEASES_URL` | App releases |
 | `PARA_PI_APP_DOWNLOAD_URL` | Collaboration APK link and QR |
@@ -73,7 +73,7 @@ Serve `/api/packages` and `/api/packages/<name>`. Under `<owner>/<repo>/releases
 
 The node tries the configured package mirror and CDN, then the official CDN. If the official CDN times out, the node can buffer and verify the platform archive before handing it to older hosts with shorter transfer deadlines.
 
-When mirrors fail, the node tries the GitHub accelerator selected in **Settings → Download Network**, then the original release. The manifest must come from the publisher or match the SHA-256 from GitHub. A temporary loopback listener serves this manifest and either redirects declared ZIPs to the accelerator or serves a verified archive. The host still verifies size and digest. Cancelling the download stops the listener.
+When mirrors fail, the node tries the compile-time GitHub accelerator (default `https://gh-proxy.org/`), then the original release. The manifest must come from the publisher or match the SHA-256 from GitHub. A temporary loopback listener serves this manifest and either redirects declared ZIPs to the accelerator or serves a verified archive. The host still verifies size and digest. Cancelling the download stops the listener.
 
 Download tasks distinguish missing releases, network timeouts, unsupported platforms and verification failures. After correcting the source, select **Review installation**, check the version and scope, then confirm installation.
 

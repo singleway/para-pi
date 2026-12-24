@@ -17,12 +17,7 @@ use crate::{
 };
 
 pub(in crate::shell) fn network_fields() -> impl Iterator<Item = NetworkField> {
-    [
-        NetworkField::Proxy,
-        NetworkField::Cdn,
-        NetworkField::GitHubPrefix,
-    ]
-    .into_iter()
+    [NetworkField::Proxy, NetworkField::Cdn].into_iter()
 }
 
 pub(in crate::shell) struct NetworkForm {
@@ -342,21 +337,6 @@ impl Shell {
                 });
             rows.push(SettingsRow(None, row.into_any_element()));
         };
-        let sources = std::iter::once((self.tr("直连", "Direct"), ""))
-            .chain(work_host::GITHUB_PREFIX_PRESETS.iter().copied())
-            .enumerate()
-            .map(|(index, (label, url))| {
-                let selected = form.github_prefix.buffer.text.trim().trim_end_matches('/')
-                    == url.trim_end_matches('/');
-                self.setting_choice(("download-source", index), label, selected)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if let Some(form) = &mut shell.settings.update_network_form {
-                            form.github_prefix.set_value(url);
-                            form.invalid = None;
-                            cx.notify();
-                        }
-                    }))
-            });
         let presets = div()
             .flex()
             .flex_col()
@@ -368,17 +348,8 @@ impl Shell {
                 ),
                 13.0,
                 palette.muted,
-            ))
-            .child(self.text(self.tr("GitHub 加速源", "GitHub Accelerator"), 14.0, palette.text))
-            .child(div().flex().flex_wrap().gap_2().children(sources));
+            ));
         rows.push(SettingsRow(None, presets.into_any_element()));
-        field(
-            &mut rows,
-            NetworkField::GitHubPrefix,
-            self.tr("加速源地址", "Accelerator URL"),
-            self.tr("清空加速源地址", "Clear accelerator URL"),
-            "clear-github-prefix",
-        );
         field(
             &mut rows,
             NetworkField::Proxy,

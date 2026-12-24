@@ -183,7 +183,13 @@ impl Shell {
         }
         let mut label = match defaults {
             Some(d) => match (&d.provider, &d.model) {
-                (Some(provider), Some(model)) => format!("{provider} · {model}"),
+                (Some(provider), Some(model)) => {
+                    let name = super::quick_setup::entry_name(
+                        provider,
+                        self.provider_settings.provider_entry(provider),
+                    );
+                    format!("{name} · {model}")
+                }
                 (_, Some(model)) => model.clone(),
                 _ => self.tr("自动", "Auto").to_owned(),
             },

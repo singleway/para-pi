@@ -2,6 +2,8 @@
 use super::super::cards::MODEL_PAGE;
 use super::*;
 
+use crate::shell::gateway::PROVIDER_MANAGEMENT_VISIBLE;
+
 #[derive(Default)]
 pub(super) struct Batch {
     selected: BTreeSet<usize>,
@@ -233,7 +235,9 @@ impl Shell {
                                         self.palette.muted,
                                     ));
                                 }
-                                row = row.child(self.favorite_button(p, &m.id, index, cx));
+                                if PROVIDER_MANAGEMENT_VISIBLE {
+                                    row = row.child(self.favorite_button(p, &m.id, index, cx));
+                                }
                                 if current == Some(m.id.as_str()) {
                                     row = row.child(self.text(
                                         self.tr("使用中", "In use"),

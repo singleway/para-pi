@@ -306,7 +306,8 @@ def check_results(server):
             sections = [section["id"] for section in result["settings"]]
             assert sections[sections.index("settings-configuration") + 1] == "settings-agents"
             assert "settings-feature-entries" not in sections
-            assert {"settings-desktop-tools", "settings-chat-integrations"} <= set(sections)
+            assert {"settings-desktop-tools", "settings-about"} <= set(sections)
+            assert "settings-chat-integrations" not in sections
         elif action == "sessions.info":
             assert result["id"] == server.session and result["projectId"] and not result["archived"]
         elif action == "plugins.panels":
@@ -451,8 +452,8 @@ def run(desktop, rpi, *, browser_only=False, project_only=False):
         # its secondary socket exceeds SUN_LEN under standard macOS TMPDIRs.
         (config / "gpui-host.json").write_text(json.dumps({"enabled": False}))
         (config / "settings.json").write_text(json.dumps({
-            "automaticUpdates": False, "showUpdateNotices": False,
-            "featureEntries": {"chatIntegrations": False, "goal": True},
+            "automaticUpdates": False,
+            "featureEntries": {"goal": True},
         }))
 
         env = {
@@ -510,7 +511,6 @@ def run(desktop, rpi, *, browser_only=False, project_only=False):
             ("settings.open", {"section": "settings-appearance"}),
             ("settings.open", {"section": "settings-agents"}),
             ("settings.open", {"section": "settings-desktop-tools"}),
-            ("settings.open", {"section": "settings-chat-integrations"}),
             ("settings.open", {"section": "settings-general"}),
             ("settings.close", {}),
             ("files.open", {"path": "sample.txt", "line": 1}),

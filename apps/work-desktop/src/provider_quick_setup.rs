@@ -10,7 +10,7 @@ use work_core::api::{
 };
 
 use super::{CredentialChange, Notice, ProviderSearch, Shell};
-use crate::shell::gateway::PROVIDER_MANAGEMENT_VISIBLE;
+use crate::shell::gateway::{PROVIDER_ID, PROVIDER_MANAGEMENT_VISIBLE, PROVIDER_NAME};
 
 const SUBSCRIPTIONS: [SubscriptionProvider; 2] = [
     SubscriptionProvider::OpenaiCodex,
@@ -68,6 +68,9 @@ fn subscription_for(id: &str) -> Option<SubscriptionProvider> {
 }
 
 pub(super) fn provider_name(id: &str) -> &str {
+    if id == PROVIDER_ID {
+        return PROVIDER_NAME;
+    }
     match id {
         "anthropic" => "Anthropic",
         "openai" => "OpenAI",
@@ -89,6 +92,9 @@ pub(super) fn provider_name(id: &str) -> &str {
 }
 
 pub(super) fn entry_name<'a>(id: &'a str, entry: Option<&'a ProviderEntry>) -> &'a str {
+    if id == PROVIDER_ID {
+        return PROVIDER_NAME;
+    }
     entry
         .and_then(|entry| entry.definition.as_ref())
         .map(|definition| definition.name.trim())
@@ -1063,5 +1069,25 @@ impl Shell {
                     )
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod naming_tests {
+    use super::*;
+
+    #[test]
+    fn gateway_provider_uses_the_wscif_llm_display_name() {
+        assert_eq!(PROVIDER_ID.to_owned(), "llm-gateway".to_owned());
+        assert_eq!(PROVIDER_NAME.to_owned(), "WSCIF LLM".to_owned());
+        assert_eq!(
+            provider_name(PROVIDER_ID).to_owned(),
+            PROVIDER_NAME.to_owned()
+        );
+        assert_eq!(
+            entry_name(PROVIDER_ID, None).to_owned(),
+            PROVIDER_NAME.to_owned()
+        );
+        assert_eq!(provider_name("openai").to_owned(), "OpenAI".to_owned());
     }
 }

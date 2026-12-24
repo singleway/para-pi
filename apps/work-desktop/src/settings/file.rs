@@ -707,12 +707,13 @@ mod tests {
         let network = NetworkSettings::parse(
             "http://127.0.0.1:7890",
             "https://cdn.example.test/para-pi/releases",
-            "https://gh-proxy.com/",
+            "https://gh-proxy.org/",
         )
         .unwrap();
         preferences.update_network = network.clone();
         file.save(&mut preferences).unwrap();
         assert_eq!(NetworkSettings::read_desktop(&path), network);
+        assert!(!fs::read_to_string(&path).unwrap().contains("githubPrefix"));
 
         let (mut file, mut preferences) = SettingsFile::load(Some(path.clone()));
         assert!(preferences.update_network == network);
@@ -729,7 +730,11 @@ mod tests {
         preferences.update_network = NetworkSettings::direct();
         file.save(&mut preferences).unwrap();
         let (_, preferences) = SettingsFile::load(Some(path));
-        assert_eq!(preferences.update_network, NetworkSettings::direct());
+        // The source-defined GitHub accelerator survives clearing proxy/CDN.
+        assert_eq!(
+            preferences.update_network,
+            NetworkSettings::parse("", "", "https://gh-proxy.org/").unwrap()
+        );
         assert!(!preferences.automatic_updates);
     }
 

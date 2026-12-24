@@ -1112,8 +1112,10 @@ impl Shell {
                         palette.muted,
                     ))
                 } else {
-                    body.child(self.provider_search(ProviderSearch::Models, cx))
-                        .child(self.provider_cards(&catalog.providers, cx))
+                    body.when(PROVIDER_MANAGEMENT_VISIBLE, |body| {
+                        body.child(self.provider_search(ProviderSearch::Models, cx))
+                    })
+                    .child(self.provider_cards(&catalog.providers, cx))
                 }
             }
         }

@@ -60,16 +60,6 @@ use crate::{
     updates::{HostStatus, Status as UpdateStatus, Updates, VERSION},
 };
 
-const ABOUT_LINKS: [(&str, &str, &str, &str); 2] = [
-    ("host-repo", "RPI 宿主", "RPI Host", "PARA_PI_HOST_PAGE_URL"),
-    (
-        "extensions-repo",
-        "RPI 扩展",
-        "RPI Extensions",
-        "PARA_PI_EXTENSIONS_PAGE_URL",
-    ),
-];
-
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ColorMode {
     System,
@@ -209,7 +199,6 @@ pub(super) struct Preferences {
     pub(super) git_panel: GitPanelPreferences,
     pub(super) gateway: GatewayPreferences,
     automatic_updates: bool,
-    show_update_notices: bool,
     update_network: NetworkSettings,
     pub(super) detached_review: bool,
     pub(super) notify_finish: bool,
@@ -259,7 +248,6 @@ impl Default for Preferences {
                 base_url: None,
             },
             automatic_updates: true,
-            show_update_notices: true,
             update_network: NetworkSettings::default(),
             detached_review: false,
             notify_finish: false,
@@ -369,9 +357,6 @@ impl Preferences {
             automatic_updates: value["automaticUpdates"]
                 .as_bool()
                 .unwrap_or(default.automatic_updates),
-            show_update_notices: value["showUpdateNotices"]
-                .as_bool()
-                .unwrap_or(default.show_update_notices),
             update_network: file::read_update_network(value.get("updateNetwork"))
                 .unwrap_or_default(),
             detached_review: value["detachedReview"]
@@ -427,13 +412,11 @@ impl Preferences {
                 "baseUrl": self.gateway.base_url,
             },
             "automaticUpdates": self.automatic_updates,
-            "showUpdateNotices": self.show_update_notices,
             "updateNetwork": {
                 "strictSecurityMode": self.update_network.strict_security_mode(),
                 "caBundleFile": self.update_network.ca_bundle_file(),
                 "proxy": self.update_network.proxy().unwrap_or_default(),
                 "cdn": self.update_network.cdn().unwrap_or_default(),
-                "githubPrefix": self.update_network.github_prefix().unwrap_or_default(),
                 "urls": self.update_network.urls().iter().map(|(key, url)| (key, url.as_str())).collect::<std::collections::BTreeMap<_, _>>(),
             },
             "detachedReview": self.detached_review,
@@ -578,7 +561,7 @@ impl Section {
                     id: "settings-download-network",
                     glyph: "globe",
                     labels: ("下载网络", "Download Network"),
-                    terms: "代理 CDN 加速源 镜像 下载网络 gh-proxy GitHub proxy CDN mirror accelerator",
+                    terms: "代理 CDN 镜像 下载网络 proxy CDN mirror",
                 },
             ],
         ),
@@ -629,13 +612,6 @@ impl Section {
                     glyph: "terminal-square",
                     labels: ("工具与 MCP", "Tools & MCP"),
                     terms: "桌面工具 Desktop Tools desktop-tools 桌面内置 工具启用 停用 内置动作 workbench actions",
-                },
-                SectionLink {
-                    section: Self::ChatIntegrations,
-                    id: "settings-chat-integrations",
-                    glyph: "message-circle",
-                    labels: ("聊天机器人", "Chatbots"),
-                    terms: "接入聊天软件 Chat Integrations 飞书 企业微信 机器人 feishu lark wecom rpi-im-message",
                 },
                 SectionLink {
                     section: Self::About,
@@ -1101,16 +1077,6 @@ settings_fields! {
         terms: "通知 权限 测试 notification permission test",
         control: "settings-test-notification",
     },
-    UpdateNotices {
-        section: Notifications,
-        labels: ("显示更新提示", "Show update notices"),
-        description: (
-            "有应用或 rpi 宿主更新时，在侧栏的 ParaPi 名称旁显示提示。",
-            "Show an arrow beside ParaPi in the sidebar when the app or rpi host has an update.",
-        ),
-        terms: "更新提醒 桌面更新通知 update alert notification",
-        control: "settings-show-update-notices",
-    },
     SettingsFile {
         section: General,
         labels: ("高级编辑", "Advanced Edit"),
@@ -1128,8 +1094,8 @@ settings_fields! {
             "后台检查并下载稳定版更新，重启前由你确认。",
             "Check for and download stable updates. Confirm before restarting.",
         ),
-        terms: "自动更新 更新日志 检查 下载 安装 重启 版本 update version changelog",
-        control: "settings-changelog",
+        terms: "自动更新 检查 下载 安装 重启 版本 update version",
+        control: "settings-check-update",
     },
     HostUpdate {
         section: About,
@@ -2001,7 +1967,6 @@ impl Shell {
             "openSessionsInNewTabs",
             "closeToTray",
             "automaticUpdates",
-            "showUpdateNotices",
             "detachedReview",
             "notifyFinish",
         ];
@@ -2501,39 +2466,6 @@ impl Shell {
             .focus(|button| button.border_color(palette.strong_line))
     }
 
-    fn about_settings(&self) -> impl IntoElement {
-        let palette = self.palette;
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .border_t_1()
-            .border_color(palette.line)
-            .py_3()
-            .child(
-                self.text(self.tr("项目链接", "Project links"), 14.0, palette.text)
-                    .font_weight(FontWeight::MEDIUM),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(
-                        ABOUT_LINKS
-                            .into_iter()
-                            .filter_map(|(id, chinese, english, key)| {
-                                let url = self.configured_link(key)?;
-                                Some(
-                                    self.setting_choice(id, self.tr(chinese, english), false)
-                                        .child(icon("arrow-up-right", 13.0, palette.muted))
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                                )
-                            }),
-                    ),
-            )
-    }
-
     fn active_settings_modal_focus(&self) -> Option<&FocusHandle> {
         if self.quick_resources_open() {
             return Some(&self.settings.title_focus);
@@ -2848,6 +2780,9 @@ impl Shell {
                     self.agent_cli_path_setting(cx),
                     self.settings_row(Field::RpiHost, self.rpi_host_limits_control(cx)),
                 ],
+                // Chatbots is no longer reachable from settings navigation; keep
+                // the branch so the existing integration module stays compiled
+                // for upstream compatibility without exposing it.
                 Section::ChatIntegrations => vec![SettingsRow(
                     None,
                     self.chat_integration_settings(cx).into_any_element(),
@@ -2866,7 +2801,6 @@ impl Shell {
                         Some(Field::HostUpdate),
                         self.host_update_settings(cx).into_any_element(),
                     ),
-                    SettingsRow(None, self.about_settings().into_any_element()),
                 ],
             }
         };
@@ -3843,14 +3777,6 @@ impl Shell {
                             )),
                         )
                     },
-                )
-                .child(
-                    self.setting_choice(
-                        "settings-changelog",
-                        self.tr("更新日志", "Changelog"),
-                        false,
-                    )
-                    .on_click(cx.listener(|shell, _, window, cx| shell.open_changelog(window, cx))),
                 );
         SettingsRow(
             Some(Field::AppUpdate),
@@ -3929,7 +3855,7 @@ impl Shell {
     }
 
     pub(super) fn sidebar_update_button(&self, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
-        if !self.preferences.show_update_notices || !self.navigation_keyboard_enabled() {
+        if !self.navigation_keyboard_enabled() {
             return None;
         }
         let update = cx.global::<Updates>();
@@ -4858,18 +4784,6 @@ impl Shell {
                         control
                     }),
             ),
-            self.settings_row(
-                Field::UpdateNotices,
-                self.setting_switch(
-                    "settings-show-update-notices",
-                    self.preferences.show_update_notices,
-                )
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.preferences.show_update_notices = !shell.preferences.show_update_notices;
-                    shell.save_device_preferences();
-                    cx.notify();
-                })),
-            ),
         ]
     }
 
@@ -5293,7 +5207,7 @@ mod tests {
         assert!(
             visible
                 .windows(2)
-                .any(|pair| pair == [Section::DesktopTools, Section::ChatIntegrations])
+                .any(|pair| pair == [Section::DesktopTools, Section::About])
         );
         assert!(!visible.contains(&Section::Skills));
     }
@@ -5440,7 +5354,7 @@ mod tests {
 
     #[test]
     fn extension_guides_return_to_the_same_page_as_a_package_search() {
-        for guide in [Integration::Goal, Integration::Mcp, Integration::Chat] {
+        for guide in [Integration::Goal, Integration::Mcp] {
             let destination = guide.destination();
             let results = search_destinations(guide.package());
             assert!(
@@ -5611,10 +5525,7 @@ mod tests {
             ("settings.json", Section::General, Some(Field::SettingsFile)),
             ("自动更新", Section::About, Some(Field::AppUpdate)),
             ("下载网络", Section::DownloadNetwork, None),
-            ("gh-proxy", Section::DownloadNetwork, None),
             ("App updates", Section::About, Some(Field::AppUpdate)),
-            ("飞书", Section::ChatIntegrations, None),
-            ("wecom", Section::ChatIntegrations, None),
             ("native-host", Section::Agents, Some(Field::RpiHost)),
             ("最大会话数", Section::Agents, Some(Field::RpiHost)),
             ("闲置超时", Section::Agents, Some(Field::RpiHost)),
@@ -5629,8 +5540,6 @@ mod tests {
             ),
             ("rpi-goal", Section::General, Some(Field::GoalShortcut)),
             ("Git 快捷操作", Section::General, Some(Field::GitShortcut)),
-            ("接入聊天软件", Section::ChatIntegrations, None),
-            ("rpi-im-message", Section::ChatIntegrations, None),
             ("关于", Section::About, None),
             ("ABOUT", Section::About, None),
         ];
@@ -5643,11 +5552,57 @@ mod tests {
                 "unexpected first result for {query}"
             );
         }
-        for query in ["font missingword", "代码审查", "审查结果呈现方式", "review"] {
+        for query in [
+            "font missingword",
+            "代码审查",
+            "审查结果呈现方式",
+            "review",
+            "gh-proxy",
+            "飞书",
+            "wecom",
+            "接入聊天软件",
+            "rpi-im-message",
+        ] {
             assert!(
                 search_destinations(query).is_empty(),
                 "unexpected result for {query}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod removed_controls_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn removed_settings_controls_are_not_searchable_or_navigable() {
+        for query in [
+            "更新日志",
+            "项目链接",
+            "聊天机器人",
+            "显示更新提示",
+            "GitHub 加速源",
+            "gh-proxy",
+            "飞书",
+            "接入聊天软件",
+            "rpi-im-message",
+        ] {
+            assert!(
+                search_destinations(query).is_empty(),
+                "unexpected settings search result for {query}"
+            );
+        }
+        let visible: Vec<_> = Section::NAVIGATION
+            .iter()
+            .flat_map(|(_, links)| *links)
+            .filter(|entry| entry.section.visible())
+            .map(|entry| entry.section)
+            .collect();
+        assert!(!visible.contains(&Section::ChatIntegrations));
+        assert!(!visible.contains(&Section::Skills));
+        let prefs = Preferences::from_value(&json!({"showUpdateNotices": false}));
+        assert!(prefs.value().get("showUpdateNotices").is_none());
     }
 }

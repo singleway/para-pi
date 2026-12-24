@@ -18,7 +18,7 @@
 
 桌面「设置 → 下载网络 → 下载与资源地址」可分别设置应用更新元数据和发布目录、APK 下载链接、rpi 宿主元数据和发布目录、资源目录、三类资源目录覆盖、资源发布源、扩展镜像、桌面插件索引及发布 API、Agent 安装 npm 源。留空使用默认值。Android 在「应用更新 → 更新地址」保存本机的版本元数据、发布目录、CDN 根地址和 GitHub 加速地址。桌面帮助、项目和下载页链接也在同一组设置中。
 
-默认先请求 `assets.bigfisharc.cn` 上的 ParaPi 更新元数据、签名清单与归档，失败后用 GitHub。文件下载可经 `gh-proxy.org` 加速后再访问 GitHub；加速地址可改成 `gh-proxy.com` 或自定义 HTTPS 地址。桌面上的「直连」跳过 GitHub 加速。托管 rpi 的版本元数据也会先尝试 CDN，国内目录缺少 `latest.json` 时由 GitHub 提供版本和摘要。Agent 下载先试配置的 npm 源，再试 `registry.npmmirror.com` 和 `registry.npmjs.org`。
+默认先请求 `assets.bigfisharc.cn` 上的 ParaPi 更新元数据、签名清单与归档，失败后用 GitHub。GitHub 文件下载固定使用源码编译默认的 `https://gh-proxy.org/` 加速源，更改需重新编译。托管 rpi 的版本元数据也会先尝试 CDN，国内目录缺少 `latest.json` 时由 GitHub 提供版本和摘要。Agent 下载先试配置的 npm 源，再试 `registry.npmmirror.com` 和 `registry.npmjs.org`。
 
 资源目录默认由 `rpi.bigfisharc.cn` 提供，归档优先尝试国内镜像。桌面插件会用发布 API 补齐国内索引缺少的插件。桌面代理支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。对于远程节点，资源目录和原生资源安装读取目标节点的设置，桌面应用和 Android 的软件更新使用各自的设置。
 

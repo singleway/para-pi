@@ -133,6 +133,9 @@ impl Shell {
                 (ModelFilter::Favorites, self.tr("收藏", "Favorites")),
             ]
             .into_iter()
+            .filter(|(filter, _)| {
+                PROVIDER_MANAGEMENT_VISIBLE || !matches!(filter, ModelFilter::Favorites)
+            })
             .enumerate()
             .map(|(index, (filter, title))| {
                 let key = provider.to_owned();
@@ -670,7 +673,12 @@ impl Shell {
         providers: &[ProviderEntry],
         cx: &mut Context<Self>,
     ) -> Div {
-        let query = self.provider_settings.search_query(ProviderSearch::Models);
+        // Gateway-only mode has a single provider and no provider search box.
+        let query = if PROVIDER_MANAGEMENT_VISIBLE {
+            self.provider_settings.search_query(ProviderSearch::Models)
+        } else {
+            "".to_owned()
+        };
         let mut matching: Vec<_> = providers
             .iter()
             .filter(|provider| {
@@ -813,7 +821,7 @@ impl Shell {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate(),
                         )
-                        .when_some(host, |col, host| {
+                        .when_some(host.filter(|_| PROVIDER_MANAGEMENT_VISIBLE), |col, host| {
                             col.child(self.text(host, 12.0, palette.muted).truncate())
                         }),
                 )
@@ -1144,11 +1152,13 @@ impl Shell {
             .flex_col()
             .gap_1()
             .child(self.text(protocol, 13.0, palette.text))
-            .child(
-                self.text(definition.base_url.clone(), 12.0, palette.muted)
-                    .font_family(crate::shell::rich_text::CODE_FONT)
-                    .truncate(),
-            )
+            .when(PROVIDER_MANAGEMENT_VISIBLE, |summary| {
+                summary.child(
+                    self.text(definition.base_url.clone(), 12.0, palette.muted)
+                        .font_family(crate::shell::rich_text::CODE_FONT)
+                        .truncate(),
+                )
+            })
     }
 
     pub(super) fn provider_models(
@@ -1270,7 +1280,9 @@ impl Shell {
                                 };
                                 row.child(self.text(status, 11.0, palette.muted).flex_none())
                             })
-                            .child(self.favorite_button(&provider.id, &model.id, index, cx))
+                            .when(PROVIDER_MANAGEMENT_VISIBLE, |row| {
+                                row.child(self.favorite_button(&provider.id, &model.id, index, cx))
+                            })
                             .when(
                                 !self.provider_settings.editing()
                                     && provider.definition.as_ref().is_some_and(|d| {
@@ -1304,27 +1316,29 @@ impl Shell {
                                     cx,
                                 ))
                             })
-                            .child(
-                                self.provider_icon_action(
-                                    SharedString::from(format!(
-                                        "copy-provider-model-{}-{index}",
-                                        provider.id
+                            .when(PROVIDER_MANAGEMENT_VISIBLE, |row| {
+                                row.child(
+                                    self.provider_icon_action(
+                                        SharedString::from(format!(
+                                            "copy-provider-model-{}-{index}",
+                                            provider.id
+                                        )),
+                                        "copy",
+                                        format!(
+                                            "{} · {}",
+                                            self.tr("复制模型 ID", "Copy model ID"),
+                                            model.id
+                                        ),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                copy_id.clone(),
+                                            ));
+                                        },
                                     )),
-                                    "copy",
-                                    format!(
-                                        "{} · {}",
-                                        self.tr("复制模型 ID", "Copy model ID"),
-                                        model.id
-                                    ),
                                 )
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy_id.clone(),
-                                        ));
-                                    },
-                                )),
-                            );
+                            });
                         self.provider_focus_region(
                             SharedString::from(format!(
                                 "provider-model-region-{}-{index}",

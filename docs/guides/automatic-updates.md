@@ -18,7 +18,7 @@ Check from pairing or Workbench Settings → App Updates. The client verifies SH
 
 In desktop download network settings override metadata and release URLs, APK, host, catalogs by resource type, release sources, extension mirrors, plugin index and API, agent npm registry and help links. Blank fields use defaults. On Android save metadata, release directory, CDN root and GitHub accelerator under app update addresses.
 
-Metadata, manifests and archives try `assets.bigfisharc.cn` then GitHub. Choose `gh-proxy.org`, `gh-proxy.com`, custom HTTPS or direct GitHub. Managed rpi uses GitHub for version and digest when CDN `latest.json` is missing. Agent downloads try the configured registry, `registry.npmmirror.com` and `registry.npmjs.org`.
+Metadata, manifests and archives try `assets.bigfisharc.cn` then GitHub. GitHub downloads use the compile-time source default `https://gh-proxy.org/`; changing it requires rebuilding. Managed rpi uses GitHub for version and digest when CDN `latest.json` is missing. Agent downloads try the configured registry, `registry.npmmirror.com` and `registry.npmjs.org`.
 
 Catalogs default to `rpi.bigfisharc.cn` and archives prefer the regional mirror. The release API fills plugin index gaps. Desktop supports HTTP, HTTPS, SOCKS5 and SOCKS5H proxies. Resources use destination node settings. Apps use their own update settings.
 

@@ -19,7 +19,6 @@ Managed local Pi supports its own login or a supported local custom provider. Co
 
 - Turn on **General → Quick Access → Goal Mode** to check for `rpi-goal`. Git actions and the Collaboration shortcut are in the same group.
 - Open **Tools & MCP → MCP Servers** to check for `rpi-mcp-adapter` and add a server on the computer running the node. The **Desktop Tools** tab manages built-in actions.
-- Open **Chatbots** on the bot computer to check for `rpi-im-message`. Save a Feishu or WeCom profile and run the copied start command in a local terminal.
 
 Click **Install Extension** to review the release. Check its source, choose the node and scope, then click **Trust and Install**. After the download, return to the feature to recheck installation. Alternatively, copy the install command, run it on the execution node and click **Recheck**. For Goal Mode and MCP, enable the extension in **Resource Configuration** and test in a new RPI chat.
 
@@ -31,7 +30,7 @@ Enable the matching `rpi-codemode` extension to combine several authorized tools
 
 RPI gets its models from the gateway. Sign in with the account and password the administrator gave you. The gateway registers the provider and sets the first model as the global default. The model list is read-only — you select models but do not add providers or edit model parameters yourself.
 
-In **Settings → Models**, search by provider, model ID or display name. Click the count to expand a provider. Each provider shows up to 5 models per page. Filter by **Recent** or **Favorites**.
+In **Settings → Models**, the provider is fixed as **WSCIF LLM**. Its card does not show a provider address; the page has no search box, favorite model control or copy-model-ID action. Click the count to expand the provider; models show up to 5 per page.
 
 To change the default model for new conversations, click **Change** beside **Global Default Model** and pick a model. To use a different model in the current conversation, open the model picker from the input bar. **Log Out** forgets the local key, clears the gateway provider and brings the sign-in gate back.
 
@@ -146,7 +145,7 @@ Open **Settings → General → Background Mode** in the local workbench on macO
 | Symptom | What to check |
 | --- | --- |
 | Check versions | Settings → About lists app and local host updates separately. New sessions use an updated host immediately. Restart idle sessions to migrate them. |
-| Slow downloads | In download network settings, choose `gh-proxy.org` (default), `gh-proxy.com`, direct or a custom HTTPS accelerator. You can also set a proxy. The target node downloads resources. |
+| Slow downloads | Set a proxy or CDN mirror root in **Settings → Download Network**. The GitHub accelerator stays at the compile-time default `gh-proxy.org` and is changed only in source. The target node downloads resources. |
 | Session still uses the old model | Wait for idle. The session picks up the new default automatically. Reload idle hosts if necessary. |
 | Resource installed but missing | Verify node, project scope and the session's resource selection. |
 | Unsupported `rpi-node` after launching v0.1.39 from Finder | Quit and launch the bundle's `Contents/MacOS/work-gpui` from your home directory in Terminal. Refresh Collaboration. Check the host path and version in About if it persists. |

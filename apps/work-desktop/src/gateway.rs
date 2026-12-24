@@ -8,9 +8,9 @@
 //! sessions where the keyring is unavailable.
 //!
 //! A successful login also registers the gateway as the node's default
-//! provider so all model traffic flows through it. The provider id and name
-//! are storage/wire tokens for the user's llm-gateway service and stay
-//! unbranded on purpose.
+//! provider so all model traffic flows through it. The provider id remains the
+//! storage/wire token `llm-gateway`; the displayed provider name is the
+//! fork's product label `WSCIF LLM`.
 
 use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -28,6 +28,9 @@ use zeroize::Zeroizing;
 /// The provider id stored in the node's model catalog. This is a wire token
 /// for the user's llm-gateway service, not a ParaPi brand surface.
 pub(super) const PROVIDER_ID: &str = "llm-gateway";
+
+/// Display name for the gateway provider in settings and model pickers.
+pub(super) const PROVIDER_NAME: &str = "WSCIF LLM";
 
 /// Fork design decision: users do not configure model providers themselves.
 /// After the gateway login gate every model comes from the llm-gateway
@@ -467,7 +470,7 @@ fn provider_model_input(modalities: &[String]) -> Option<Vec<String>> {
 fn provider_definition(base_url: &str, models: &[GatewayModel]) -> ProviderDefinition {
     ProviderDefinition {
         id: PROVIDER_ID.to_owned(),
-        name: PROVIDER_ID.to_owned(),
+        name: PROVIDER_NAME.to_owned(),
         api: ProviderApi::OpenaiResponses,
         base_url: base_url.to_owned(),
         models: models
@@ -807,11 +810,23 @@ pub(super) fn observed_provider_is_gateway(runtime: Option<&work_client::Runtime
     runtime.and_then(|runtime| runtime.provider.as_deref()) == Some(PROVIDER_ID)
 }
 
+fn gateway_gate_visible(passed: bool, node_connected: bool, startup_available: bool) -> bool {
+    !passed && (node_connected || startup_available)
+}
+
 impl Shell {
-    /// True while the login gate must cover the workbench: no account yet,
-    /// runtime setup finished, and a node connected to register against.
+    /// True while the login gate must cover the workbench: no account yet and
+    /// either a node is connected or startup is still automatically bringing
+    /// up the local runtime. Showing the gate from the first frame avoids a
+    /// workbench flash before login.
     pub(super) fn gateway_gate_active(&self) -> bool {
-        !self.gateway.passed() && self.startup.is_none() && self.node.is_some()
+        gateway_gate_visible(
+            self.gateway.passed(),
+            self.node.is_some(),
+            self.startup
+                .as_ref()
+                .is_some_and(|setup| setup.automatic_gate_available()),
+        )
     }
 
     /// True when the current session runs against the gateway provider.
@@ -854,6 +869,10 @@ impl Shell {
             self.gateway.password_input = Some(input);
         }
         let submitting = self.gateway.submitting;
+        // The gate can appear from the first startup frame before the local
+        // node has finished connecting. Keep the form disabled until the
+        // replacement shell has a node so early input is never discarded.
+        let ready = self.node.is_some();
         let field = |label: &str, input: &Option<Entity<InputState>>| {
             div()
                 .flex()
@@ -862,7 +881,11 @@ impl Shell {
                 .child(self.text(label.to_owned(), 12.0, palette.muted))
                 .child(input.as_ref().map_or_else(
                     || self.text("—", 13.0, palette.muted).into_any_element(),
-                    |input| Input::new(input).disabled(submitting).into_any_element(),
+                    |input| {
+                        Input::new(input)
+                            .disabled(submitting || !ready)
+                            .into_any_element()
+                    },
                 ))
         };
         div()
@@ -911,8 +934,10 @@ impl Shell {
                     })
                     .child(
                         self.button("gateway-login", self.tr("登录", "Sign in"))
-                            .when(submitting, |button| button.opacity(0.55).cursor_default())
-                            .when(!submitting, |button| {
+                            .when(submitting || !ready, |button| {
+                                button.opacity(0.55).cursor_default()
+                            })
+                            .when(!submitting && ready, |button| {
                                 button.on_click(cx.listener(|shell, _, _, cx| {
                                     shell.gateway_login(cx);
                                 }))
@@ -1286,8 +1311,10 @@ mod tests {
             cost: None,
         };
         let definition = provider_definition("https://gw.test/v1", &[fast, smart, bare]);
+        assert_eq!(PROVIDER_ID.to_owned(), "llm-gateway".to_owned());
+        assert_eq!(PROVIDER_NAME.to_owned(), "WSCIF LLM".to_owned());
         assert_eq!(definition.id, PROVIDER_ID);
-        assert_eq!(definition.name, PROVIDER_ID);
+        assert_eq!(definition.name, PROVIDER_NAME);
         // Responses API: rpi sends prompt_cache_key (= session id) on this
         // path, enabling the gateway's session-affinity routing.
         assert_eq!(definition.api, ProviderApi::OpenaiResponses);
@@ -1557,6 +1584,14 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(!cx.update(|_, cx| shell.read(cx).gateway_gate_active()));
+    }
+
+    #[test]
+    fn gate_shows_from_the_first_startup_frame_until_login() {
+        assert!(gateway_gate_visible(false, true, false));
+        assert!(gateway_gate_visible(false, false, true));
+        assert!(!gateway_gate_visible(true, false, true));
+        assert!(!gateway_gate_visible(false, false, false));
     }
 
     #[tokio::test]

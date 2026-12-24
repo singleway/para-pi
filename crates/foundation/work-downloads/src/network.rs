@@ -88,20 +88,19 @@ impl NetworkSettings {
             None => Ok(fallback),
         };
         let cdn = address("cdn", "")?;
-        let mut settings = Self::parse(
-            address("proxy", "")?,
-            cdn,
-            address("githubPrefix", DEFAULT_GITHUB_PREFIX)?,
-        )
-        .map_err(|field| -> String {
-            match field {
-                NetworkField::Proxy => "updateNetwork.proxy 必须是有效的代理地址。".into(),
-                NetworkField::Cdn => "updateNetwork.cdn 必须是有效的 HTTPS 下载根地址。".into(),
-                NetworkField::GitHubPrefix => {
-                    "updateNetwork.githubPrefix 必须是有效的 HTTPS 加速地址。".into()
+        // The GitHub accelerator is a compile-time source default now, not a
+        // user preference: ignore any legacy `githubPrefix` value in the file.
+        let mut settings = Self::parse(address("proxy", "")?, cdn, DEFAULT_GITHUB_PREFIX).map_err(
+            |field| -> String {
+                match field {
+                    NetworkField::Proxy => "updateNetwork.proxy 必须是有效的代理地址。".into(),
+                    NetworkField::Cdn => "updateNetwork.cdn 必须是有效的 HTTPS 下载根地址。".into(),
+                    NetworkField::GitHubPrefix => {
+                        "updateNetwork.githubPrefix 必须是有效的 HTTPS 加速地址。".into()
+                    }
                 }
-            }
-        })?;
+            },
+        )?;
         if let Some(enabled) = object.get("strictSecurityMode") {
             settings.strict_security_mode = enabled
                 .as_bool()
@@ -420,12 +419,20 @@ mod tests {
         let env: Vec<_> = settings.command_env().collect();
         assert!(env.contains(&("HTTPS_PROXY", "socks5h://127.0.0.1:1080")));
         assert!(env.contains(&("RPI_GITHUB_DOWNLOAD_PREFIX", DEFAULT_GITHUB_PREFIX)));
-        let direct = NetworkSettings::from_json(Some(&json!({"githubPrefix": ""}))).unwrap();
-        assert_eq!(direct, NetworkSettings::direct());
+        // Legacy settings cannot change the source-defined accelerator.
+        let legacy_direct = NetworkSettings::from_json(Some(&json!({"githubPrefix": ""}))).unwrap();
+        assert_eq!(legacy_direct.github_prefix(), Some(DEFAULT_GITHUB_PREFIX));
+        let legacy_custom =
+            NetworkSettings::from_json(Some(&json!({"githubPrefix": "https://gh-proxy.com/"})))
+                .unwrap();
+        assert_eq!(legacy_custom.github_prefix(), Some(DEFAULT_GITHUB_PREFIX));
         assert_eq!(
-            direct.command_env().collect::<Vec<_>>(),
-            [("RPI_GITHUB_DOWNLOAD_PREFIX", "")]
+            legacy_custom.command_env().collect::<Vec<_>>(),
+            [("RPI_GITHUB_DOWNLOAD_PREFIX", DEFAULT_GITHUB_PREFIX)]
         );
+        let legacy_invalid =
+            NetworkSettings::from_json(Some(&json!({"githubPrefix": "not a url"}))).unwrap();
+        assert_eq!(legacy_invalid.github_prefix(), Some(DEFAULT_GITHUB_PREFIX));
     }
 
     #[test]

@@ -63,8 +63,8 @@ pub(super) struct CrashReportDialog {
 }
 
 /// Fork design decision: launching/updating the app must not automatically
-/// pop up the changelog. The bundled notes remain readable offline from
-/// Settings → About → Changelog; crash-report prompts still appear.
+/// pop up the changelog, and the About entry is removed in this fork;
+/// crash-report prompts still appear.
 pub(super) const AUTO_OPEN_CHANGELOG: bool = false;
 
 fn startup_changelog_auto_opens() -> bool {
@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn startup_does_not_auto_open_the_changelog() {
         // Fork design: after an update/launch the changelog must not pop up on
-        // its own; it stays reachable from Settings → About → Changelog.
+        // its own, and the About entry is removed in this fork.
         assert!(
             !startup_changelog_auto_opens(),
             "AUTO_OPEN_CHANGELOG must stay false so updates do not pop up the changelog"
