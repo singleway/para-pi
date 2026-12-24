@@ -12,7 +12,6 @@ use std::{
 const DIRECTORY: &str = "crash-reports";
 const PENDING: &str = "pending.log";
 const MAX_REPORT: usize = 24 * 1024;
-const ISSUE_URL: &str = "https://github.com/singleway/para-pi/issues/new";
 static INSTALL: Once = Once::new();
 
 fn path() -> Option<PathBuf> {
@@ -106,43 +105,9 @@ pub(crate) fn clear_pending() {
     }
 }
 
-fn percent_encode(value: &str) -> String {
-    let mut output = String::new();
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            output.push(byte as char);
-        } else {
-            output.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    output
-}
-
-pub(crate) fn feedback_url(report: &str) -> String {
-    let title = format!("ParaPi crash report v{}", env!("CARGO_PKG_VERSION"));
-    let excerpt = truncate(report, 6 * 1024);
-    let body = format!(
-        "ParaPi crashed. Please remove any sensitive information before submitting this issue. The full report remains in the local crash log.\n\n```text\n{excerpt}\n```"
-    );
-    format!(
-        "{ISSUE_URL}?title={}&body={}",
-        percent_encode(&title),
-        percent_encode(&body)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn feedback_url_encodes_the_report_without_plain_newlines() {
-        let url = feedback_url("panic: hello\npath=/private/example");
-        assert!(url.starts_with(ISSUE_URL));
-        assert!(url.contains("%0A"));
-        assert!(!url.contains('\n'));
-        assert!(!url.contains("/private/example"));
-    }
 
     #[test]
     fn report_is_bounded_at_a_utf8_boundary() {
@@ -150,6 +115,13 @@ mod tests {
         assert!(report.len() <= MAX_REPORT + 32);
         assert!(report.is_char_boundary(report.len()));
         assert!(report.ends_with("[report truncated]"));
+    }
+
+    #[test]
+    fn dialog_report_keeps_the_complete_error_under_the_cap() {
+        let report =
+            "{\"panic\":\"full error text\",\"backtrace\":\"frame 1\\nframe 2\"}".to_owned();
+        assert_eq!(trim_report(report.clone()), report.clone());
     }
 
     #[test]

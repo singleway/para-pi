@@ -18,6 +18,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use super::Shell;
 use super::settings::Preferences;
 use crate::data::Node;
+use tokio::task::JoinHandle;
 use work_core::api::{
     CredentialLocation, ProviderAction, ProviderApi, ProviderDefinition, ProviderModel,
     ProviderMutation,
@@ -281,12 +282,12 @@ pub(super) fn login_error_text(error: LoginError) -> (&'static str, &'static str
             "Cannot reach the login server. Check your network and retry.",
         ),
         LoginError::Unauthorized => (
-            "登录端点拒绝了请求（401）：网关可能是旧版本，或前置 WAF 未放行 POST /v1/login。",
+            "登录端点拒绝了请求（401）：联邦网关可能是旧版本，或前置 WAF 未放行 POST /v1/login。",
             "The login endpoint demanded a key (401): the gateway may be an older build, or its WAF has not whitelisted POST /v1/login.",
         ),
         LoginError::Forbidden => ("账号或密码错误。", "Incorrect account or password."),
         LoginError::Unavailable => (
-            "网关服务暂时不可用（503），请稍后重试。",
+            "联邦网关服务暂时不可用（503），请稍后重试。",
             "The gateway service is temporarily unavailable (503). Try again later.",
         ),
         LoginError::Storage => (
@@ -298,15 +299,15 @@ pub(super) fn login_error_text(error: LoginError) -> (&'static str, &'static str
             "Signed in, but the provider could not be registered. Retry.",
         ),
         LoginError::NoAllowedModels => (
-            "网关未提供可用模型（均不在允许列表中），请联系管理员。",
+            "联邦网关未提供可用模型（均不在允许列表中），请联系管理员。",
             "The gateway returned no usable models (none are in the allowed list). Contact your administrator.",
         ),
         LoginError::DefaultModelMissing => (
-            "网关未提供配置的默认模型，请联系管理员。",
+            "联邦网关未提供配置的默认模型，请联系管理员。",
             "The gateway does not provide the configured default model. Contact your administrator.",
         ),
         LoginError::Invalid => (
-            "网关返回了异常响应，请重试。",
+            "联邦网关返回了异常响应，请重试。",
             "The gateway returned an unexpected response. Retry.",
         ),
     }
@@ -488,6 +489,33 @@ fn provider_definition(base_url: &str, models: &[GatewayModel]) -> ProviderDefin
             })
             .collect(),
     }
+}
+
+/// Schedule the whole login flow inside the node's Tokio runtime. Request
+/// timeouts in `reqwest` schedule `tokio::time::sleep`, which panics with
+/// "there is no reactor running" when called from a GPUI callback thread;
+/// running the task on `node.provider_request_runtime()` keeps the HTTP and
+/// provider RPC work inside a Tokio reactor and returns the result to the UI.
+fn gateway_login_task(
+    node: &Node,
+    login_target: &str,
+    id: &str,
+    password: &str,
+    base_target: &str,
+) -> JoinHandle<Result<GatewayAccount, LoginError>> {
+    let node_ref = node.clone();
+    let runtime_owner = node.clone();
+    let runtime = runtime_owner.provider_request_runtime();
+    let login_url = login_target.to_owned();
+    let user_id = id.to_owned();
+    let secret = password.to_owned();
+    let api_base = base_target.to_owned();
+    runtime.spawn(async move {
+        let account = login(&login_url, &user_id, &secret).await?;
+        save_account(&account).map_err(|_| LoginError::Storage)?;
+        register_provider(&node_ref, &account, &api_base).await?;
+        Ok::<GatewayAccount, LoginError>(account)
+    })
 }
 
 /// Register (or refresh) the gateway provider on the node and make the
@@ -860,7 +888,7 @@ impl Shell {
                     .child(
                         self.text(
                             self.tr(
-                                "登录网关账号以开始使用",
+                                "登录联邦网关账号以开始使用",
                                 "Sign in with your gateway account",
                             )
                             .to_owned(),
@@ -928,20 +956,21 @@ impl Shell {
             cx.notify();
             return;
         };
-        let node = self.node.clone();
+        let Some(node) = self.node.clone() else {
+            self.gateway.error = Some(LoginError::Unavailable);
+            cx.notify();
+            return;
+        };
         self.gateway.submitting = true;
         self.gateway.error = None;
         cx.notify();
+        let task = gateway_login_task(&node, &login_target, &id, &password, &base_target);
         cx.spawn(async move |this, cx| {
-            let result = async {
-                let account = login(&login_target, &id, &password).await?;
-                save_account(&account).map_err(|_| LoginError::Storage)?;
-                if let Some(node) = node.as_ref() {
-                    register_provider(node, &account, &base_target).await?;
-                }
-                Ok::<GatewayAccount, LoginError>(account)
-            }
-            .await;
+            let result = match task.await {
+                Ok(Ok(account)) => Ok(account),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(LoginError::Network),
+            };
             let _ = this.update(cx, |shell, cx| {
                 shell.gateway.submitting = false;
                 match result {
@@ -1353,6 +1382,25 @@ mod tests {
         };
         assert!(!observed_provider_is_gateway(Some(&other)));
         assert!(!observed_provider_is_gateway(None));
+    }
+
+    #[test]
+    fn login_error_text_uses_federated_gateway_wording() {
+        for error in [
+            LoginError::Unauthorized,
+            LoginError::Unavailable,
+            LoginError::NoAllowedModels,
+            LoginError::DefaultModelMissing,
+            LoginError::Invalid,
+        ] {
+            let (chinese, english) = login_error_text(error);
+            assert!(chinese.contains("联邦网关"), "{chinese}");
+            assert!(
+                !chinese.contains("登录网关") && !chinese.contains("的网关 "),
+                "{chinese}"
+            );
+            assert!(!english.is_empty());
+        }
     }
 
     #[test]

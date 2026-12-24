@@ -2,12 +2,14 @@
 
 use std::sync::LazyLock;
 
-use gpui::{
-    Context, Div, FocusHandle, FontWeight, PromptButton, PromptLevel, Window, div, prelude::*, px,
-};
+use gpui::{ClipboardItem, Context, Div, FocusHandle, FontWeight, Window, div, prelude::*, px};
 use work_viewmodel::conversation::markdown;
 
-use super::{Shell, project_management::trap_dialog_focus, rich_text::ReadingScroll};
+use super::{
+    Shell,
+    project_management::trap_dialog_focus,
+    rich_text::{CODE_FONT, ReadingScroll, selectable_plain},
+};
 
 struct Notes {
     body: markdown::MarkdownView,
@@ -51,6 +53,15 @@ pub(super) struct Dialog {
     back: Option<FocusHandle>,
 }
 
+/// Local crash-report modal: shows the complete persisted panic report with
+/// selectable text, a Copy action and an Ignore action. No GitHub feedback.
+pub(super) struct CrashReportDialog {
+    focus: FocusHandle,
+    reading: FocusHandle,
+    back: Option<FocusHandle>,
+    report: String,
+}
+
 /// Fork design decision: launching/updating the app must not automatically
 /// pop up the changelog. The bundled notes remain readable offline from
 /// Settings → About → Changelog; crash-report prompts still appear.
@@ -63,40 +74,38 @@ fn startup_changelog_auto_opens() -> bool {
 impl Shell {
     pub(crate) fn show_startup_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(report) = crate::crash_report::pending() {
-            self.show_crash_report(report, window, cx);
+            self.open_crash_report(report, window, cx);
         } else if startup_changelog_auto_opens() {
             self.open_changelog(window, cx);
         }
     }
 
-    fn show_crash_report(&mut self, report: String, window: &mut Window, cx: &mut Context<Self>) {
-        let detail = format!(
-            "{}\n\n{}",
-            self.tr(
-                "ParaPi 上次启动时发生了崩溃。以下信息只保存在本机，点击反馈后会打开 GitHub Issue 页面，你可以在提交前检查并删除敏感内容。",
-                "ParaPi crashed during the previous launch. The report is stored locally. Feedback opens a GitHub Issue page where you can review and remove sensitive information before submitting.",
-            ),
+    fn open_crash_report(&mut self, report: String, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = CrashReportDialog {
+            focus: cx.focus_handle(),
+            reading: cx.focus_handle().tab_stop(true),
+            back: window.focused(cx),
             report,
-        );
-        let url = crate::crash_report::feedback_url(&report);
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            self.tr("发现上次崩溃日志", "Previous crash report found"),
-            Some(&detail),
-            &[
-                PromptButton::ok(self.tr("反馈到 GitHub", "Report on GitHub")),
-                PromptButton::cancel(self.tr("忽略", "Ignore")),
-            ],
-            cx,
-        );
-        cx.spawn(async move |_, cx| {
-            let feedback = answer.await == Ok(0);
-            crate::crash_report::clear_pending();
-            if feedback {
-                let _ = cx.update(|cx| cx.open_url(&url));
-            }
-        })
-        .detach();
+        };
+        dialog.reading.focus(window);
+        self.crash_report = Some(dialog);
+        cx.notify();
+    }
+
+    fn close_crash_report(&mut self, copy: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.crash_report.take() else {
+            return;
+        };
+        if copy {
+            cx.write_to_clipboard(ClipboardItem::new_string(dialog.report.clone()));
+        }
+        crate::crash_report::clear_pending();
+        if let Some(back) = dialog.back {
+            back.focus(window);
+        } else {
+            self.focus_composer(window);
+        }
+        cx.notify();
     }
 
     pub(super) fn open_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,6 +232,127 @@ impl Shell {
                                     true,
                                 )),
                         }),
+                ),
+        )
+    }
+
+    pub(super) fn crash_report_dialog(&self, height: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let dialog = self.crash_report.as_ref()?;
+        let palette = self.palette;
+        let report = dialog.report.clone();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .bg(gpui::rgba(if self.dark { 0x00000088 } else { 0x00000040 }))
+                .child(
+                    div()
+                        .id("crash-report-dialog")
+                        .track_focus(&dialog.focus)
+                        .map(|content| trap_dialog_focus(content, &dialog.focus))
+                        .tab_group()
+                        .w_full()
+                        .max_w(px(680.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .rounded(px(14.0))
+                        .border_1()
+                        .border_color(palette.line)
+                        .shadow_lg()
+                        .bg(palette.bg)
+                        .capture_key_down(cx.listener(
+                            |shell, event: &gpui::KeyDownEvent, window, cx| {
+                                let keys = &event.keystroke;
+                                if keys.key == "escape" && !keys.modifiers.modified() {
+                                    shell.close_crash_report(false, window, cx);
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            },
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(48.0))
+                                .flex_none()
+                                .pl_5()
+                                .pr_2()
+                                .border_b_1()
+                                .border_color(palette.line)
+                                .child(
+                                    self.text(
+                                        self.tr("发现上次崩溃日志", "Previous crash report found"),
+                                        17.0,
+                                        palette.text,
+                                    )
+                                        .flex_1()
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .px_5()
+                                .py_3()
+                                .flex_none()
+                                .child(
+                                    self.text(
+                                        self.tr(
+                                            "ParaPi 上次启动时发生了崩溃。完整错误信息如下（只保存在本机）：",
+                                            "ParaPi crashed during the previous launch. Full error details (stored locally only):",
+                                        ),
+                                        13.0,
+                                        palette.muted,
+                                    ),
+                                ),
+                        )
+                        .child(ReadingScroll {
+                            id: "crash-report-body",
+                            keyboard: true,
+                            click_to_scroll: false,
+                            focus: palette.strong_line,
+                            viewport: div()
+                                .track_focus(&dialog.reading)
+                                .max_h(px((height - 182.0).clamp(160.0, 520.0)))
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .px_5()
+                                .py_3()
+                                .font_family(CODE_FONT)
+                                .text_size(px(12.0))
+                                .line_height(px(18.0))
+                                .text_color(palette.text)
+                                .child(selectable_plain(&report, palette)),
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .justify_end()
+                                .gap_2()
+                                .pt_2()
+                                .pb_2()
+                                .px_5()
+                                .child(
+                                    self.button("crash-report-copy", self.tr("复制错误", "Copy error"))
+                                        .on_click(cx.listener(|shell, _, window, cx| {
+                                            shell.close_crash_report(true, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    self.button("crash-report-ignore", self.tr("忽略", "Ignore"))
+                                        .on_click(cx.listener(|shell, _, window, cx| {
+                                            shell.close_crash_report(false, window, cx);
+                                        })),
+                                ),
+                        ),
                 ),
         )
     }

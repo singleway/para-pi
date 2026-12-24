@@ -114,6 +114,7 @@ impl Shell {
             cx,
         );
         if self.changelog.is_some()
+            || self.crash_report.is_some()
             || self.search_input_open()
             || self.session_context.open
             || self.comment.is_some()
@@ -803,6 +804,9 @@ impl Shell {
             })
             .when_some(self.changelog_dialog(height, cx), |body, dialog| {
                 body.child(gpui::deferred(dialog).with_priority(140))
+            })
+            .when_some(self.crash_report_dialog(height, cx), |body, dialog| {
+                body.child(gpui::deferred(dialog).with_priority(150))
             })
             .when_some(self.saved_conversations_dialog(cx), |body, dialog| {
                 body.child(gpui::deferred(dialog).with_priority(100))
