@@ -59,6 +59,9 @@ for (const [mode, error] of [
 const bundledGuide = 'apps/work-desktop/agent-extension/src/desktop-docs.zh-CN.md';
 const phoneGuide = 'apps/work-mobile/README.zh-CN.md';
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const providerManagement = /PROVIDER_MANAGEMENT_VISIBLE\s*:\s*bool\s*=\s*true\s*;/.test(
+  read('apps/work-desktop/src/gateway.rs'),
+);
 
 test('product docs accept CRLF and ignore commented or historical examples', () => {
   const result = checkProductDocs(file => {
@@ -70,10 +73,19 @@ test('product docs accept CRLF and ignore commented or historical examples', () 
   assert.match(result, /PASS product docs/);
 });
 
+const renameScenario = providerManagement
+  ? ['renamed action despite a comment', 'apps/work-desktop/src/provider_definition.rs',
+      'self.tr("加入草稿", "Add to Draft")', 'self.tr("暂存", "Stage") /* self.tr("加入草稿", "Add to Draft") */',
+      /provider_definition\.rs: control 「加入草稿」/]
+  : ['renamed action despite a comment', 'apps/work-desktop/src/provider_definition.rs',
+      'self.tr("退出登录", "Log Out")', 'self.tr("注销", "Sign out") /* self.tr("退出登录", "Log Out") */',
+      /provider_definition\.rs: control 「退出登录」/];
+const pageSizeScenario = providerManagement
+  ? [['stale model page size', 'apps/work-desktop/src/provider_cards.rs', 'MODEL_PAGE: usize = 5;', 'MODEL_PAGE: usize = 6;',
+      /expected MODEL_PAGE = 6/]]
+  : [];
 for (const [scenario, file, from, to, error] of [
-  ['renamed action despite a comment', 'apps/work-desktop/src/provider_definition.rs',
-    'self.tr("加入草稿", "Add to Draft")', 'self.tr("暂存", "Stage") /* self.tr("加入草稿", "Add to Draft") */',
-    /provider_definition\.rs: control 「加入草稿」/],
+  renameScenario,
   ['wrong menu order', bundledGuide, '设置 → 工作协同 → 通过浏览器访问', '设置 → 通过浏览器访问 → 工作协同',
     /desktop-docs\.zh-CN\.md: missing menu path .*通过浏览器访问/],
   ['outdated queue name', bundledGuide, '「已发送 · 等待处理」', '「引导本轮」', /obsolete control 「引导本轮」/],
@@ -84,8 +96,7 @@ for (const [scenario, file, from, to, error] of [
   ['missing attachment directory', bundledGuide, 'rpi-attachments/', 'another-directory/', /local attachment directory/],
   ['missing unified QR entry', phoneGuide, '「显示本机二维码」', '打开二维码', /missing 「显示本机二维码」/],
   ['missing mobile pairing action', phoneGuide, '「确认绑定并登录」', '确认', /work-mobile\/README\.zh-CN\.md: missing 「确认绑定并登录」/],
-  ['stale model page size', 'apps/work-desktop/src/provider_cards.rs', 'MODEL_PAGE: usize = 5;', 'MODEL_PAGE: usize = 6;',
-    /expected MODEL_PAGE = 6/],
+  ...pageSizeScenario,
   ['stale mobile queue limit', phoneGuide, '每个会话最多 8 条', '每个会话最多 9 条', /expected maxLocalFollowUps = 8/],
   ['obsolete installation tip', 'apps/work-desktop/src/resource_portal.rs',
     '「已安装 → 技能」', '「技能 → 已安装」', /resource_portal\.rs: obsolete control/],
