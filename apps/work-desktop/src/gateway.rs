@@ -57,16 +57,66 @@ static MODEL_CONFIG: std::sync::LazyLock<GatewayModelConfig> = std::sync::LazyLo
         .expect("gateway-models.json must be valid JSON with allowed_models and default_model")
 });
 
+/// One model reported by the gateway `GET /v1/models` endpoint.
+///
+/// `id` is the external name users may address; capability metadata is
+/// optional (older gateways omit it). `default_thinking_mode` is the
+/// gateway-declared default strength for when the client has no explicit
+/// selection (rpi would otherwise clamp a declared list to its first item).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct GatewayModel {
+    pub(super) id: String,
+    pub(super) context_length: Option<u64>,
+    pub(super) thinking_modes: Vec<String>,
+    pub(super) default_thinking_mode: Option<String>,
+}
+
+/// Canonical rpi ThinkingLevel order (ascending effort).
+fn thinking_order() -> Vec<String> {
+    vec![
+        "off".to_owned(),
+        "minimal".to_owned(),
+        "low".to_owned(),
+        "medium".to_owned(),
+        "high".to_owned(),
+        "xhigh".to_owned(),
+        "max".to_owned(),
+    ]
+}
+
+/// Sort the advertised thinking levels ascending in rpi's canonical
+/// ThinkingLevel order; unknown provider labels follow in their original
+/// order.
+fn sort_thinking_modes(modes: &[String]) -> Vec<String> {
+    let order = thinking_order();
+    let mut ordered: Vec<String> = Vec::new();
+    for known in &order {
+        for mode in modes {
+            if mode == known && !ordered.iter().any(|existing| existing == mode) {
+                ordered.push(mode.clone());
+            }
+        }
+    }
+    for mode in modes {
+        if !order.iter().any(|known| known == mode)
+            && !ordered.iter().any(|existing| existing == mode)
+        {
+            ordered.push(mode.clone());
+        }
+    }
+    ordered
+}
+
 /// Filter `models` to only those whose id case-insensitively matches an entry
 /// in the compile-time allowlist, preserving the original order and casing of
 /// the backend response. Returns `None` when the filtered list would be empty
 /// (login should fail) or when the configured default is absent.
-fn filter_models(models: &[String]) -> Result<Vec<String>, LoginError> {
+fn filter_models(models: &[GatewayModel]) -> Result<Vec<GatewayModel>, LoginError> {
     let config = &MODEL_CONFIG;
     let allowed: Vec<&str> = config.allowed_models.iter().map(|s| s.as_str()).collect();
-    let filtered: Vec<String> = models
+    let filtered: Vec<GatewayModel> = models
         .iter()
-        .filter(|id| allowed.iter().any(|a| a.eq_ignore_ascii_case(id)))
+        .filter(|model| allowed.iter().any(|a| a.eq_ignore_ascii_case(&model.id)))
         .cloned()
         .collect();
     if filtered.is_empty() {
@@ -74,7 +124,7 @@ fn filter_models(models: &[String]) -> Result<Vec<String>, LoginError> {
     }
     let default_present = filtered
         .iter()
-        .any(|id| id.eq_ignore_ascii_case(&config.default_model));
+        .any(|model| model.id.eq_ignore_ascii_case(&config.default_model));
     if !default_present {
         return Err(LoginError::DefaultModelMissing);
     }
@@ -84,6 +134,15 @@ fn filter_models(models: &[String]) -> Result<Vec<String>, LoginError> {
 /// The configured default model id (from the compile-time config).
 fn configured_default_model() -> String {
     MODEL_CONFIG.default_model.clone()
+}
+
+/// The default thinking mode advertised for the configured default model,
+/// or `None` when the gateway did not advertise one.
+fn default_thinking_level(models: &[GatewayModel]) -> Option<String> {
+    models
+        .iter()
+        .find(|model| model.id.eq_ignore_ascii_case(&configured_default_model()))
+        .and_then(|model| model.default_thinking_mode.clone())
 }
 
 /// A logged-in gateway account: the user id and its stable API key.
@@ -233,7 +292,7 @@ fn parse_login_response(status: u16, body: &[u8]) -> Result<GatewayAccount, Logi
 pub(super) async fn fetch_models(
     base_url: &str,
     api_key: &str,
-) -> Result<Vec<String>, ModelsError> {
+) -> Result<Vec<GatewayModel>, ModelsError> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let response = http_client()
         .map_err(|_| ModelsError::Invalid)?
@@ -247,7 +306,7 @@ pub(super) async fn fetch_models(
     parse_models_response(status, body.as_ref())
 }
 
-fn parse_models_response(status: u16, body: &[u8]) -> Result<Vec<String>, ModelsError> {
+fn parse_models_response(status: u16, body: &[u8]) -> Result<Vec<GatewayModel>, ModelsError> {
     match status {
         200 => {}
         401 => return Err(ModelsError::Unauthorized),
@@ -256,24 +315,61 @@ fn parse_models_response(status: u16, body: &[u8]) -> Result<Vec<String>, Models
     let value: serde_json::Value =
         serde_json::from_slice(body).map_err(|_| ModelsError::Invalid)?;
     let data = value["data"].as_array().ok_or(ModelsError::Invalid)?;
-    let mut ids: Vec<String> = Vec::new();
+    let mut models: Vec<GatewayModel> = Vec::new();
     for item in data {
         let id = item["id"]
             .as_str()
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .ok_or(ModelsError::Invalid)?;
-        if !ids.iter().any(|existing| existing == id) {
-            ids.push(id.to_owned());
+        if models.iter().any(|existing| existing.id == id) {
+            continue;
         }
+        let context_length = item["top_provider"]["context_length"]
+            .as_u64()
+            .filter(|length| *length >= 1);
+        let mut thinking_modes: Vec<String> = Vec::new();
+        if let Some(advertised) = item["thinking_modes"].as_array() {
+            for raw_mode in advertised {
+                if let Some(mode) = raw_mode.as_str() {
+                    let trimmed = mode.trim();
+                    if !trimmed.is_empty()
+                        && !thinking_modes.iter().any(|existing| existing == trimmed)
+                    {
+                        thinking_modes.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+        let default_thinking_mode = item["default_thinking_mode"]
+            .as_str()
+            .map(str::trim)
+            .filter(|mode| !mode.is_empty())
+            .map(str::to_owned);
+        models.push(GatewayModel {
+            id: id.to_owned(),
+            context_length,
+            thinking_modes,
+            default_thinking_mode,
+        });
     }
-    Ok(ids)
+    Ok(models)
+}
+
+/// Capability mapping for one advertised model's thinking modes: `None` when
+/// the gateway advertises none, otherwise the sorted ascending list.
+fn thinking_level_capability(modes: &[String]) -> Option<Vec<String>> {
+    if modes.is_empty() {
+        return None;
+    }
+    Some(sort_thinking_modes(modes))
 }
 
 /// The gateway provider definition for the node catalog: OpenAI-compatible,
 /// pointed at the configured base URL, carrying the models the gateway just
-/// reported. Capability fields stay absent — the node probe can refine them.
-fn provider_definition(base_url: &str, models: &[String]) -> ProviderDefinition {
+/// reported together with their advertised capabilities (context window,
+/// reasoning support and sorted thinking levels).
+fn provider_definition(base_url: &str, models: &[GatewayModel]) -> ProviderDefinition {
     ProviderDefinition {
         id: PROVIDER_ID.to_owned(),
         name: PROVIDER_ID.to_owned(),
@@ -281,13 +377,18 @@ fn provider_definition(base_url: &str, models: &[String]) -> ProviderDefinition 
         base_url: base_url.to_owned(),
         models: models
             .iter()
-            .map(|id| ProviderModel {
-                id: id.clone(),
+            .map(|model| ProviderModel {
+                id: model.id.clone(),
                 name: String::new(),
-                reasoning: None,
-                supported_thinking_levels: None,
+                reasoning: Some(
+                    model
+                        .thinking_modes
+                        .iter()
+                        .any(|mode| !mode.eq_ignore_ascii_case("off")),
+                ),
+                supported_thinking_levels: thinking_level_capability(&model.thinking_modes),
                 input: None,
-                context_window: None,
+                context_window: model.context_length,
                 max_tokens: None,
             })
             .collect(),
@@ -295,12 +396,13 @@ fn provider_definition(base_url: &str, models: &[String]) -> ProviderDefinition 
 }
 
 /// Register (or refresh) the gateway provider on the node and make the
-/// configured default model the session default. The model list is filtered
-/// against the compile-time allowlist in `gateway-models.json`; if no models
-/// survive filtering or the configured default is absent, login fails. Model
-/// listing failures downgrade to an empty definition — the provider still
-/// routes traffic — while catalog or write failures fail the whole step so
-/// the login can be retried.
+/// configured default model the session default, with the gateway-declared
+/// default thinking strength when one was advertised. The model list is
+/// filtered against the compile-time allowlist in `gateway-models.json`; if
+/// no models survive filtering or the configured default is absent, login
+/// fails. Model listing failures downgrade to an empty definition — the
+/// provider still routes traffic — while catalog or write failures fail the
+/// whole step so the login can be retried.
 pub(super) async fn register_provider(
     node: &Node,
     account: &GatewayAccount,
@@ -336,13 +438,14 @@ pub(super) async fn register_provider(
     let receipt = write.receipt.ok_or(LoginError::Registration)?;
     if !allowed.is_empty() {
         let default_model = configured_default_model();
+        let thinking_level = default_thinking_level(&allowed);
         let default = node
             .mutate_provider(ProviderMutation {
                 expected_revision: receipt.catalog.revision,
                 action: ProviderAction::SetDefaultModel {
                     id: PROVIDER_ID.to_owned(),
                     model: default_model,
-                    thinking_level: None,
+                    thinking_level: thinking_level.clone(),
                 },
             })
             .await;
@@ -791,6 +894,15 @@ impl Shell {
 mod tests {
     use super::*;
 
+    fn gateway_model(id: &str) -> GatewayModel {
+        GatewayModel {
+            id: id.to_owned(),
+            context_length: None,
+            thinking_modes: Vec::new(),
+            default_thinking_mode: None,
+        }
+    }
+
     #[test]
     fn provider_management_is_hidden_by_fork_design() {
         // Fork design: users do not configure model providers themselves.
@@ -844,10 +956,17 @@ mod tests {
     #[test]
     fn model_lists_keep_order_and_drop_duplicates() {
         let body = br#"{"object":"list","data":[{"id":"fast"},{"id":"gpt-x"},{"id":"fast"}]}"#;
+        let models = parse_models_response(200, body).unwrap();
         assert_eq!(
-            parse_models_response(200, body).unwrap(),
-            ["fast", "gpt-x"].map(String::from)
+            models
+                .iter()
+                .map(|model| model.id.clone())
+                .collect::<Vec<String>>(),
+            vec!["fast".to_owned(), "gpt-x".to_owned()]
         );
+        assert!(models[0].context_length.is_none());
+        assert!(models[0].thinking_modes.is_empty());
+        assert!(models[0].default_thinking_mode.is_none());
         assert_eq!(parse_models_response(200, b"{}"), Err(ModelsError::Invalid));
         assert_eq!(
             parse_models_response(200, br#"{"data":[{"nope":1}]}"#),
@@ -858,6 +977,67 @@ mod tests {
             Err(ModelsError::Unauthorized)
         );
         assert_eq!(parse_models_response(429, body), Err(ModelsError::Invalid));
+    }
+
+    #[test]
+    fn model_lists_parse_capability_metadata() {
+        let body = br#"{"object":"list","data":[
+            {"id":"Fast","reference_name":"qwen3.8-27b","top_provider":{"context_length":524288},
+             "thinking_modes":["xhigh","high","low"],"default_thinking_mode":"high"},
+            {"id":"Smart","top_provider":{"context_length":1048576},
+             "thinking_modes":["max","high","low"]},
+            {"id":"Broken","top_provider":{"context_length":0},
+             "thinking_modes":["", " high ", "high"]}
+        ]}"#;
+        let models = parse_models_response(200, body).unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.clone())
+                .collect::<Vec<String>>(),
+            vec!["Fast".to_owned(), "Smart".to_owned(), "Broken".to_owned()]
+        );
+        assert_eq!(models[0].context_length, Some(524288));
+        assert_eq!(
+            models[0].thinking_modes,
+            vec!["xhigh".to_owned(), "high".to_owned(), "low".to_owned()]
+        );
+        assert_eq!(models[0].default_thinking_mode.as_deref(), Some("high"));
+        assert_eq!(models[1].context_length, Some(1048576));
+        assert_eq!(
+            models[1].thinking_modes,
+            vec!["max".to_owned(), "high".to_owned(), "low".to_owned()]
+        );
+        assert!(models[1].default_thinking_mode.is_none());
+        assert!(models[2].context_length.is_none());
+        assert_eq!(models[2].thinking_modes, vec!["high".to_owned()]);
+    }
+
+    #[test]
+    fn thinking_modes_sort_ascending_in_rpi_order() {
+        assert_eq!(
+            sort_thinking_modes(&["xhigh".to_owned(), "low".to_owned(), "high".to_owned()]),
+            vec!["low".to_owned(), "high".to_owned(), "xhigh".to_owned()]
+        );
+        assert_eq!(
+            sort_thinking_modes(&["max".to_owned(), "high".to_owned(), "low".to_owned()]),
+            vec!["low".to_owned(), "high".to_owned(), "max".to_owned()]
+        );
+        // Unknown provider labels follow the known levels in original order.
+        assert_eq!(
+            sort_thinking_modes(&[
+                "ultra".to_owned(),
+                "high".to_owned(),
+                "persistent".to_owned(),
+                "low".to_owned(),
+            ]),
+            vec![
+                "low".to_owned(),
+                "high".to_owned(),
+                "ultra".to_owned(),
+                "persistent".to_owned(),
+            ]
+        );
     }
 
     #[test]
@@ -888,15 +1068,83 @@ mod tests {
     }
 
     #[test]
-    fn provider_definition_carries_models_and_wire_identity() {
-        let definition = provider_definition("https://gw.test/v1", &["fast".to_owned()]);
+    fn provider_definition_carries_models_and_capabilities() {
+        let fast = GatewayModel {
+            id: "fast".to_owned(),
+            context_length: Some(524288),
+            thinking_modes: vec!["xhigh".to_owned(), "high".to_owned(), "low".to_owned()],
+            default_thinking_mode: Some("high".to_owned()),
+        };
+        let smart = GatewayModel {
+            id: "smart".to_owned(),
+            context_length: Some(1048576),
+            thinking_modes: vec!["max".to_owned(), "high".to_owned(), "low".to_owned()],
+            default_thinking_mode: Some("high".to_owned()),
+        };
+        let bare = GatewayModel {
+            id: "bare".to_owned(),
+            context_length: None,
+            thinking_modes: vec![],
+            default_thinking_mode: None,
+        };
+        let definition = provider_definition("https://gw.test/v1", &[fast, smart, bare]);
         assert_eq!(definition.id, PROVIDER_ID);
         assert_eq!(definition.name, PROVIDER_ID);
         assert_eq!(definition.api, ProviderApi::OpenaiCompletions);
         assert_eq!(definition.base_url, "https://gw.test/v1");
-        assert_eq!(definition.models.len(), 1);
+        assert_eq!(definition.models.len(), 3);
+        // Fast: capabilities mapped, thinking levels sorted ascending (A).
         assert_eq!(definition.models[0].id, "fast");
-        assert!(definition.models[0].reasoning.is_none());
+        assert_eq!(definition.models[0].reasoning, Some(true));
+        assert_eq!(
+            definition.models[0]
+                .supported_thinking_levels
+                .clone()
+                .unwrap(),
+            vec!["low".to_owned(), "high".to_owned(), "xhigh".to_owned()]
+        );
+        assert_eq!(definition.models[0].context_window, Some(524288));
+        assert!(definition.models[0].max_tokens.is_none());
+        // Smart: max stays last in ascending order.
+        assert_eq!(
+            definition.models[1]
+                .supported_thinking_levels
+                .clone()
+                .unwrap(),
+            vec!["low".to_owned(), "high".to_owned(), "max".to_owned()]
+        );
+        assert_eq!(definition.models[1].context_window, Some(1048576));
+        // No advertised thinking modes → not a reasoning model.
+        assert_eq!(definition.models[2].reasoning, Some(false));
+        assert!(definition.models[2].supported_thinking_levels.is_none());
+        assert!(definition.models[2].context_window.is_none());
+    }
+
+    #[test]
+    fn default_thinking_level_comes_from_the_default_model() {
+        let fast = GatewayModel {
+            id: "fast".to_owned(),
+            context_length: None,
+            thinking_modes: vec!["low".to_owned(), "high".to_owned()],
+            default_thinking_mode: Some("high".to_owned()),
+        };
+        let smart = GatewayModel {
+            id: "smart".to_owned(),
+            context_length: None,
+            thinking_modes: vec!["low".to_owned(), "max".to_owned()],
+            default_thinking_mode: Some("max".to_owned()),
+        };
+        assert_eq!(
+            default_thinking_level(&[fast, smart]),
+            Some("high".to_owned())
+        );
+        let without_default = GatewayModel {
+            id: "Fast".to_owned(),
+            context_length: None,
+            thinking_modes: vec!["low".to_owned(), "high".to_owned()],
+            default_thinking_mode: None,
+        };
+        assert!(default_thinking_level(&[without_default]).is_none());
     }
 
     #[test]
@@ -939,24 +1187,30 @@ mod tests {
         // The compile-time config allows "Fast" and "Smart", default is "Fast".
         // Test case-insensitive matching and default model validation.
         let models = vec![
-            "fast".to_string(),
-            "unknown-model".to_string(),
-            "SMART".to_string(),
+            gateway_model("fast"),
+            gateway_model("unknown-model"),
+            gateway_model("SMART"),
         ];
         let filtered = filter_models(&models).unwrap();
-        assert_eq!(filtered, vec!["fast".to_string(), "SMART".to_string()]);
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|model| model.id.clone())
+                .collect::<Vec<String>>(),
+            vec!["fast".to_owned(), "SMART".to_owned()]
+        );
 
         // Default model "Fast" is present (case-insensitive match with "fast").
         assert!(
             filtered
                 .iter()
-                .any(|m| m.eq_ignore_ascii_case(&configured_default_model()))
+                .any(|model| model.id.eq_ignore_ascii_case(&configured_default_model()))
         );
     }
 
     #[test]
     fn filter_models_fails_when_no_models_are_allowed() {
-        let models = vec!["gpt-4".to_string(), "claude-3".to_string()];
+        let models = vec![gateway_model("gpt-4"), gateway_model("claude-3")];
         let result = filter_models(&models);
         assert_eq!(result, Err(LoginError::NoAllowedModels));
     }
@@ -964,7 +1218,7 @@ mod tests {
     #[test]
     fn filter_models_fails_when_default_is_missing() {
         // Only "Smart" is allowed, but the configured default is "Fast".
-        let models = vec!["smart".to_string()];
+        let models = vec![gateway_model("smart")];
         let result = filter_models(&models);
         assert_eq!(result, Err(LoginError::DefaultModelMissing));
     }
@@ -1005,7 +1259,13 @@ mod tests {
         let models = fetch_models(&format!("http://{}/v1", address), "sk-test")
             .await
             .unwrap();
-        assert_eq!(models, ["m1", "m2"].map(String::from));
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.clone())
+                .collect::<Vec<String>>(),
+            vec!["m1".to_owned(), "m2".to_owned()]
+        );
         let headers = endpoint.await.unwrap();
         assert!(headers.starts_with("GET /v1/models"), "{headers}");
         assert!(
