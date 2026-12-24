@@ -614,6 +614,7 @@ fn new_model(id: String) -> ProviderModel {
         supported_thinking_levels: None,
         context_window: None,
         max_tokens: None,
+        cost: None,
     }
 }
 
@@ -2710,6 +2711,7 @@ mod tests {
                     supported_thinking_levels: None,
                     context_window: Some(8192),
                     max_tokens: Some(1024),
+                    cost: None,
                 })
                 .to_vec(),
         }

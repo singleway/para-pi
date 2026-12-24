@@ -393,6 +393,7 @@ impl Panel {
                 supported_thinking_levels: None,
                 context_window: None,
                 max_tokens: None,
+                cost: None,
             })
             .collect();
         std::borrow::Cow::Owned(models)
@@ -1360,6 +1361,7 @@ mod tests {
             supported_thinking_levels: None,
             context_window: None,
             max_tokens: None,
+            cost: None,
         };
         assert_eq!(model_labels(&model), ("auto/gpt-6.2-sol", None));
         model.name = "  ".into();
@@ -1404,6 +1406,7 @@ mod tests {
             supported_thinking_levels: None,
             context_window: None,
             max_tokens: None,
+            cost: None,
         };
         assert!(matches_model(&model, "group/cheap"));
         assert!(matches_model(&model, "快速模型"));

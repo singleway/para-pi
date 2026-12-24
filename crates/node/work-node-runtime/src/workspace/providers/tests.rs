@@ -71,6 +71,7 @@ fn def() -> ProviderDefinition {
             input: None,
             context_window: Some(32768),
             max_tokens: Some(2048),
+            cost: None,
         }],
     }
 }
@@ -832,6 +833,70 @@ fn invalid_native_efforts_stay_private_and_invalid_updates_leave_the_file_intact
         );
         assert_eq!(raw(&s, "models.json"), original);
     }
+}
+
+#[test]
+fn model_cost_round_trips_preserves_tiers_and_rejects_invalid_rates() {
+    let temp = tempdir();
+    let s = store(temp.path());
+    let mut definition = def();
+    let cost = json!({"input": 2, "output": 8, "cacheRead": 0.2, "cacheWrite": 2.5});
+    definition.models[0].cost = Some(cost.clone());
+    change(
+        &s,
+        ProviderAction::Upsert {
+            definition: definition.clone(),
+        },
+    )
+    .unwrap();
+    let entry = &raw(&s, "models.json")["providers"][&definition.id]["models"][0];
+    assert_eq!(entry["cost"], cost);
+    let projected = catalog(&snapshot(&s).unwrap()).providers[0]
+        .definition
+        .clone()
+        .unwrap();
+    assert_eq!(projected.models[0].cost.clone().unwrap(), cost.clone());
+
+    // Existing rpi cost.tiers are preserved when the four managed rates update.
+    let mut original = raw(&s, "models.json").clone();
+    let existing = &mut original["providers"][&definition.id]["models"][0]["cost"];
+    let tiers = json!([{"inputTokensAbove": 1000, "input": 3, "output": 12, "cacheRead": 0.3, "cacheWrite": 3}]);
+    existing["tiers"] = tiers.clone();
+    std::fs::write(
+        s.root().unwrap().join("models.json"),
+        serde_json::to_vec(&original).unwrap(),
+    )
+    .unwrap();
+    let mut updated = def();
+    updated.models[0].cost =
+        Some(json!({"input": 4, "output": 16, "cacheRead": 0.4, "cacheWrite": 4}));
+    change(
+        &s,
+        ProviderAction::Upsert {
+            definition: updated.clone(),
+        },
+    )
+    .unwrap();
+    let after = &raw(&s, "models.json")["providers"][&updated.id]["models"][0]["cost"];
+    assert_eq!(after["input"], json!(4));
+    assert_eq!(after["output"], json!(16));
+    assert_eq!(after["cacheRead"], json!(0.4));
+    assert_eq!(after["tiers"], tiers);
+
+    // Invalid cost rates are rejected and leave the raw settings file intact.
+    let before_invalid = raw(&s, "models.json");
+    let mut invalid = def();
+    invalid.models[0].cost = Some(json!({"input": -1, "output": 2}));
+    assert!(
+        change(
+            &s,
+            ProviderAction::Upsert {
+                definition: invalid.clone(),
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(raw(&s, "models.json"), before_invalid.clone());
 }
 
 fn tempdir() -> tempfile::TempDir {

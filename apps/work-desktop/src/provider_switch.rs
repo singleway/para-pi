@@ -770,6 +770,7 @@ mod tests {
                 supported_thinking_levels: None,
                 context_window: None,
                 max_tokens: None,
+                cost: None,
             }],
         });
         let catalog = ProviderCatalog {

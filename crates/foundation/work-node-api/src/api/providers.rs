@@ -26,6 +26,12 @@ pub struct ProviderModel {
     pub input: Option<Vec<String>>,
     pub context_window: Option<u64>,
     pub max_tokens: Option<u64>,
+    /// Optional model cost metadata in the rpi `settings.json` model `cost`
+    /// shape: USD per million tokens (`input`/`output` required,
+    /// `cacheRead`/`cacheWrite` optional default 0; extra fields such as
+    /// `tiers` are preserved). `None` = no pricing metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,7 +4,7 @@ use super::{
     LocalWorkspace, Target, WorkspaceError, conflict, id_ok, invalid, project_definition, snapshot,
     target,
 };
-use crate::provider_probe::{credential_header, endpoint};
+use crate::provider_probe::{MAX_MODEL_COST_PER_MILLION, credential_header, endpoint};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -44,7 +44,7 @@ struct Budget {
 fn price(raw: &Value) -> Option<(u64, u64)> {
     let rate = |name: &str| {
         let value = raw[name].as_f64()?;
-        if !(0.0..=1_000_000.0).contains(&value) {
+        if !(0.0..=MAX_MODEL_COST_PER_MILLION).contains(&value) {
             return None;
         }
         // Millionths of a dollar per million tokens, rounded up.

@@ -69,6 +69,79 @@ pub(super) struct GatewayModel {
     pub(super) context_length: Option<u64>,
     pub(super) thinking_modes: Vec<String>,
     pub(super) default_thinking_mode: Option<String>,
+    pub(super) input_modalities: Vec<String>,
+    pub(super) max_output_tokens: Option<u64>,
+    /// Normalized rpi `model.cost` wire object (`input`/`output` required,
+    /// `cacheRead`/`cacheWrite` default 0); `None` when absent/invalid.
+    pub(super) cost: Option<serde_json::Value>,
+}
+
+/// Normalize a gateway `input_modalities` array to the canonical rpi/node
+/// values (`text`/`image`), dropping unknown/blank/duplicate entries.
+fn normalize_input_modalities(raw: &serde_json::Value) -> Vec<String> {
+    let mut modes: Vec<String> = Vec::new();
+    let Some(items) = raw.as_array() else {
+        return modes;
+    };
+    for item in items.iter() {
+        let Some(mode) = item.as_str() else {
+            continue;
+        };
+        let trimmed = mode.trim();
+        let canonical = if trimmed.eq_ignore_ascii_case("text") {
+            Some("text")
+        } else if trimmed.eq_ignore_ascii_case("image") {
+            Some("image")
+        } else {
+            None
+        };
+        let Some(kind) = canonical else {
+            continue;
+        };
+        if !modes.iter().any(|existing| existing == kind) {
+            modes.push(kind.to_owned());
+        }
+    }
+    modes
+}
+
+/// Upper bound for a per-million-token model cost rate (USD), mirroring the
+/// node's `provider_probe::MAX_MODEL_COST_PER_MILLION` / llm-gateway's
+/// `cost_*_per_million` validation.
+const MAX_MODEL_COST_PER_MILLION: f64 = 1_000_000.0;
+
+/// Parse a gateway `cost` object into the rpi wire shape (USD per million
+/// tokens). `input`/`output` must be numeric in [0, MAX_MODEL_COST_PER_MILLION];
+/// cache rates default to 0; invalid shapes are ignored (`None`) so a malformed
+/// optional field never blocks login.
+fn gateway_cost_rate(value: &serde_json::Value) -> Option<f64> {
+    value
+        .as_f64()
+        .filter(|rate| rate.is_finite() && (0.0..=MAX_MODEL_COST_PER_MILLION).contains(rate))
+}
+
+fn parse_gateway_cost(raw: &serde_json::Value) -> Option<serde_json::Value> {
+    let _ = raw.as_object()?;
+    let input = gateway_cost_rate(&raw["input"])?;
+    let output = gateway_cost_rate(&raw["output"])?;
+    let cache_read = if raw.get("cacheRead").is_none() {
+        Some(0.0)
+    } else {
+        gateway_cost_rate(&raw["cacheRead"])
+    };
+    let cache_read_rate = cache_read?;
+    let cache_write = if raw.get("cacheWrite").is_none() {
+        Some(0.0)
+    } else {
+        gateway_cost_rate(&raw["cacheWrite"])
+    };
+    let cache_write_rate = cache_write?;
+    Some(serde_json::json!({
+        "input": input,
+        "output": output,
+        "cacheRead": cache_read_rate,
+        "cacheWrite": cache_write_rate,
+    }))
 }
 
 /// Canonical rpi ThinkingLevel order (ascending effort).
@@ -346,11 +419,20 @@ fn parse_models_response(status: u16, body: &[u8]) -> Result<Vec<GatewayModel>, 
             .map(str::trim)
             .filter(|mode| !mode.is_empty())
             .map(str::to_owned);
+        let input_modalities = normalize_input_modalities(&item["input_modalities"]);
+        let max_output_tokens = item["max_output_tokens"]
+            .as_u64()
+            .filter(|value| *value >= 1)
+            .filter(|value| context_length.is_none_or(|window| *value <= window));
+        let cost = parse_gateway_cost(&item["cost"]);
         models.push(GatewayModel {
             id: id.to_owned(),
             context_length,
             thinking_modes,
             default_thinking_mode,
+            input_modalities,
+            max_output_tokens,
+            cost,
         });
     }
     Ok(models)
@@ -363,6 +445,14 @@ fn thinking_level_capability(modes: &[String]) -> Option<Vec<String>> {
         return None;
     }
     Some(sort_thinking_modes(modes))
+}
+
+fn provider_model_input(modalities: &[String]) -> Option<Vec<String>> {
+    if modalities.is_empty() {
+        None
+    } else {
+        Some(modalities.to_vec())
+    }
 }
 
 /// The gateway provider definition for the node catalog: OpenAI **Responses**
@@ -391,9 +481,10 @@ fn provider_definition(base_url: &str, models: &[GatewayModel]) -> ProviderDefin
                         .any(|mode| !mode.eq_ignore_ascii_case("off")),
                 ),
                 supported_thinking_levels: thinking_level_capability(&model.thinking_modes),
-                input: None,
+                input: provider_model_input(&model.input_modalities),
                 context_window: model.context_length,
-                max_tokens: None,
+                max_tokens: model.max_output_tokens,
+                cost: model.cost.clone(),
             })
             .collect(),
     }
@@ -904,6 +995,9 @@ mod tests {
             context_length: None,
             thinking_modes: Vec::new(),
             default_thinking_mode: None,
+            input_modalities: Vec::new(),
+            max_output_tokens: None,
+            cost: None,
         }
     }
 
@@ -971,6 +1065,9 @@ mod tests {
         assert!(models[0].context_length.is_none());
         assert!(models[0].thinking_modes.is_empty());
         assert!(models[0].default_thinking_mode.is_none());
+        assert!(models[0].input_modalities.is_empty());
+        assert!(models[0].max_output_tokens.is_none());
+        assert!(models[0].cost.is_none());
         assert_eq!(parse_models_response(200, b"{}"), Err(ModelsError::Invalid));
         assert_eq!(
             parse_models_response(200, br#"{"data":[{"nope":1}]}"#),
@@ -987,7 +1084,9 @@ mod tests {
     fn model_lists_parse_capability_metadata() {
         let body = br#"{"object":"list","data":[
             {"id":"Fast","reference_name":"qwen3.8-27b","top_provider":{"context_length":524288},
-             "thinking_modes":["xhigh","high","low"],"default_thinking_mode":"high"},
+             "thinking_modes":["xhigh","high","low"],"default_thinking_mode":"high",
+             "input_modalities":["text","image"],"max_output_tokens":32768,
+             "cost":{"input":0.3,"output":1.2,"cacheRead":0.03,"cacheWrite":0.6}},
             {"id":"Smart","top_provider":{"context_length":1048576},
              "thinking_modes":["max","high","low"]},
             {"id":"Broken","top_provider":{"context_length":0},
@@ -1007,6 +1106,19 @@ mod tests {
             vec!["xhigh".to_owned(), "high".to_owned(), "low".to_owned()]
         );
         assert_eq!(models[0].default_thinking_mode.as_deref(), Some("high"));
+        assert_eq!(
+            models[0].input_modalities,
+            vec!["text".to_owned(), "image".to_owned()]
+        );
+        assert_eq!(models[0].max_output_tokens, Some(32768));
+        let cost = models[0].cost.clone().unwrap();
+        assert_eq!(cost["input"].as_f64(), Some(0.3));
+        assert_eq!(cost["output"].as_f64(), Some(1.2));
+        assert_eq!(cost["cacheRead"].as_f64(), Some(0.03));
+        assert_eq!(cost["cacheWrite"].as_f64(), Some(0.6));
+        assert!(models[1].input_modalities.is_empty());
+        assert!(models[1].max_output_tokens.is_none());
+        assert!(models[1].cost.is_none());
         assert_eq!(models[1].context_length, Some(1048576));
         assert_eq!(
             models[1].thinking_modes,
@@ -1015,6 +1127,45 @@ mod tests {
         assert!(models[1].default_thinking_mode.is_none());
         assert!(models[2].context_length.is_none());
         assert_eq!(models[2].thinking_modes, vec!["high".to_owned()]);
+    }
+
+    #[test]
+    fn model_lists_parse_extra_capabilities_defensively() {
+        let body = br#"{"data":[
+            {"id":"Mixed","top_provider":{"context_length":1024},
+             "input_modalities":["TEXT","image","image","audio"],
+             "max_output_tokens":2048,
+             "cost":{"input":2,"output":8,"cacheRead":0.2}},
+            {"id":"BadCost","cost":{"input":"free","output":8}},
+            {"id":"BadCache","cost":{"input":1,"output":2,"cacheWrite":-1}},
+            {"id":"GoodCost","input_modalities":[],"max_output_tokens":1000,
+             "cost":{"input":2,"output":8}}
+        ]}"#;
+        let models = parse_models_response(200, body).unwrap();
+        // Mixed: unknown/duplicate modalities dropped; max > context dropped;
+        // missing cacheWrite defaults to 0.
+        assert_eq!(
+            models[0].input_modalities,
+            vec!["text".to_owned(), "image".to_owned()]
+        );
+        assert!(models[0].max_output_tokens.is_none());
+        let mixed_cost = models[0].cost.clone().unwrap();
+        assert_eq!(mixed_cost["input"].as_f64(), Some(2.0));
+        assert_eq!(mixed_cost["output"].as_f64(), Some(8.0));
+        assert_eq!(mixed_cost["cacheRead"].as_f64(), Some(0.2));
+        assert_eq!(mixed_cost["cacheWrite"].as_f64(), Some(0.0));
+        // Invalid required rate / invalid optional cache rate drops the whole cost.
+        assert!(models[1].cost.is_none());
+        assert!(models[2].cost.is_none());
+        // GoodCost: empty modalities stays empty; no context means 1000 is kept;
+        // both cache rates default to 0.
+        assert!(models[3].input_modalities.is_empty());
+        assert_eq!(models[3].max_output_tokens, Some(1000));
+        let good_cost = models[3].cost.clone().unwrap();
+        assert_eq!(good_cost["input"].as_f64(), Some(2.0));
+        assert_eq!(good_cost["output"].as_f64(), Some(8.0));
+        assert_eq!(good_cost["cacheRead"].as_f64(), Some(0.0));
+        assert_eq!(good_cost["cacheWrite"].as_f64(), Some(0.0));
     }
 
     #[test]
@@ -1078,18 +1229,32 @@ mod tests {
             context_length: Some(524288),
             thinking_modes: vec!["xhigh".to_owned(), "high".to_owned(), "low".to_owned()],
             default_thinking_mode: Some("high".to_owned()),
+            input_modalities: vec!["text".to_owned(), "image".to_owned()],
+            max_output_tokens: Some(32768),
+            cost: Some(serde_json::json!({
+                "input": 0.3,
+                "output": 1.2,
+                "cacheRead": 0.03,
+                "cacheWrite": 0.6,
+            })),
         };
         let smart = GatewayModel {
             id: "smart".to_owned(),
             context_length: Some(1048576),
             thinking_modes: vec!["max".to_owned(), "high".to_owned(), "low".to_owned()],
             default_thinking_mode: Some("high".to_owned()),
+            input_modalities: vec!["text".to_owned()],
+            max_output_tokens: None,
+            cost: None,
         };
         let bare = GatewayModel {
             id: "bare".to_owned(),
             context_length: None,
             thinking_modes: vec![],
             default_thinking_mode: None,
+            input_modalities: vec![],
+            max_output_tokens: None,
+            cost: None,
         };
         let definition = provider_definition("https://gw.test/v1", &[fast, smart, bare]);
         assert_eq!(definition.id, PROVIDER_ID);
@@ -1110,7 +1275,16 @@ mod tests {
             vec!["low".to_owned(), "high".to_owned(), "xhigh".to_owned()]
         );
         assert_eq!(definition.models[0].context_window, Some(524288));
-        assert!(definition.models[0].max_tokens.is_none());
+        assert_eq!(definition.models[0].max_tokens, Some(32768));
+        assert_eq!(
+            definition.models[0].input.clone().unwrap(),
+            vec!["text".to_owned(), "image".to_owned()]
+        );
+        let fast_cost = definition.models[0].cost.clone().unwrap();
+        assert_eq!(fast_cost["input"].as_f64(), Some(0.3));
+        assert_eq!(fast_cost["output"].as_f64(), Some(1.2));
+        assert_eq!(fast_cost["cacheRead"].as_f64(), Some(0.03));
+        assert_eq!(fast_cost["cacheWrite"].as_f64(), Some(0.6));
         // Smart: max stays last in ascending order.
         assert_eq!(
             definition.models[1]
@@ -1124,6 +1298,9 @@ mod tests {
         assert_eq!(definition.models[2].reasoning, Some(false));
         assert!(definition.models[2].supported_thinking_levels.is_none());
         assert!(definition.models[2].context_window.is_none());
+        assert!(definition.models[2].input.is_none());
+        assert!(definition.models[2].max_tokens.is_none());
+        assert!(definition.models[2].cost.is_none());
     }
 
     #[test]
@@ -1133,12 +1310,18 @@ mod tests {
             context_length: None,
             thinking_modes: vec!["low".to_owned(), "high".to_owned()],
             default_thinking_mode: Some("high".to_owned()),
+            input_modalities: Vec::new(),
+            max_output_tokens: None,
+            cost: None,
         };
         let smart = GatewayModel {
             id: "smart".to_owned(),
             context_length: None,
             thinking_modes: vec!["low".to_owned(), "max".to_owned()],
             default_thinking_mode: Some("max".to_owned()),
+            input_modalities: Vec::new(),
+            max_output_tokens: None,
+            cost: None,
         };
         assert_eq!(
             default_thinking_level(&[fast, smart]),
@@ -1149,6 +1332,9 @@ mod tests {
             context_length: None,
             thinking_modes: vec!["low".to_owned(), "high".to_owned()],
             default_thinking_mode: None,
+            input_modalities: Vec::new(),
+            max_output_tokens: None,
+            cost: None,
         };
         assert!(default_thinking_level(&[without_default]).is_none());
     }

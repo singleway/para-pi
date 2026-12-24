@@ -1,7 +1,7 @@
 //! Native provider configuration and discovery through the node’s rpi executable.
 use super::resources::{conflict, invalid, plain_directory};
 use super::{LocalError, LocalWorkspace, Path, PathBuf, WorkspaceError, WorkspaceFileLock};
-use crate::provider_probe::{CapabilityList, MAX_TOKEN_LIMIT};
+use crate::provider_probe::{CapabilityList, MAX_MODEL_COST_PER_MILLION, MAX_TOKEN_LIMIT};
 use fs2::FileExt;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -293,6 +293,28 @@ fn valid_list(values: &[String], kind: CapabilityList, secrets: &[&str]) -> bool
             .all(|(i, value)| kind.accepts(value, secrets) && !values[..i].contains(value))
 }
 
+fn valid_cost_rate(rate: &Value) -> bool {
+    rate.as_f64()
+        .is_some_and(|value| (0.0..=MAX_MODEL_COST_PER_MILLION).contains(&value))
+}
+
+/// Validate the rpi model `cost` object: numeric `input`/`output` rates are
+/// required; `cacheRead`/`cacheWrite` are optional but must be valid rates
+/// when present. Extra fields (e.g. `tiers`) are passed through for rpi.
+fn valid_model_cost(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    obj.get("input").is_some_and(valid_cost_rate)
+        && obj.get("output").is_some_and(valid_cost_rate)
+        && obj
+            .get("cacheRead")
+            .is_none_or(|rate| rate.is_null() || valid_cost_rate(rate))
+        && obj
+            .get("cacheWrite")
+            .is_none_or(|rate| rate.is_null() || valid_cost_rate(rate))
+}
+
 fn validate(d: &ProviderDefinition) -> Result<(), WorkspaceError> {
     if !id_ok(&d.id) || !text_ok(&d.name, 160) || d.models.len() > 128 || d.base_url.len() > 2048 {
         return Err(invalid(
@@ -335,6 +357,7 @@ fn validate(d: &ProviderDefinition) -> Result<(), WorkspaceError> {
             || m.context_window
                 .zip(m.max_tokens)
                 .is_some_and(|(c, t)| t > c)
+            || m.cost.as_ref().is_some_and(|cost| !valid_model_cost(cost))
         {
             return Err(invalid(
                 "invalid or duplicate provider model; token bounds are 1..100000000 and maxTokens <= contextWindow",
@@ -413,6 +436,7 @@ fn project_definition(id: &str, raw: &Value, auth: &Value) -> Option<ProviderDef
             || !optional_type(m, "reasoning", Value::is_boolean)
             || !optional_type(m, "contextWindow", Value::is_u64)
             || !optional_type(m, "maxTokens", Value::is_u64)
+            || !optional_type(m, "cost", Value::is_object)
         {
             return None;
         }
@@ -432,6 +456,7 @@ fn project_definition(id: &str, raw: &Value, auth: &Value) -> Option<ProviderDef
             ),
             context_window: m.get("contextWindow").and_then(Value::as_u64),
             max_tokens: m.get("maxTokens").and_then(Value::as_u64),
+            cost: m.get("cost").cloned(),
         });
     }
     let d = ProviderDefinition {
@@ -540,11 +565,29 @@ fn merge_definition(
                 {
                     continue;
                 }
+                if k == "cost" && v.is_object() {
+                    // Preserve extra fields of an existing rpi `cost` block
+                    // (notably `tiers`) when replacing the four rates we manage.
+                    let mut cost_value = v.clone();
+                    if let Some(old_cost) = raw_model.get("cost").filter(|cost| cost.is_object()) {
+                        if cost_value.get("tiers").is_none() && old_cost.get("tiers").is_some() {
+                            cost_value["tiers"] = old_cost["tiers"].clone();
+                        }
+                    }
+                    raw_model[k] = cost_value.clone();
+                    continue;
+                }
                 if v.is_null() || (k == "name" && v == "") {
                     raw_model.as_object_mut().expect("model object").remove(k);
                 } else {
                     raw_model[k] = v.clone();
                 }
+            }
+            if model.cost.is_none() && raw_model.get("cost").is_some() {
+                raw_model
+                    .as_object_mut()
+                    .expect("model object")
+                    .remove("cost");
             }
             raw_model
         })

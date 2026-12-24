@@ -305,6 +305,10 @@ fn model_list(value: &Value, secrets: &[&str], request: &Request) -> Result<Outp
 }
 
 pub(crate) const MAX_TOKEN_LIMIT: u64 = 100_000_000;
+/// Upper bound for a per-million-token model cost rate (USD), matching
+/// `workspace/providers/probe/generation.rs`'s budget rate validation and
+/// llm-gateway's `cost_*_per_million` validation.
+pub(crate) const MAX_MODEL_COST_PER_MILLION: f64 = 1_000_000.0;
 
 #[derive(Clone, Copy)]
 pub(super) enum CapabilityList {
