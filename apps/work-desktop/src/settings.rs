@@ -2996,10 +2996,18 @@ impl Shell {
                             )
                             .child(self.text(
                                 self.tr(
-                                    "基于 rpi 的开源 AI 编程工作台，支持本机和远程节点。",
-                                    "An open-source AI coding workspace built on rpi for local and remote nodes.",
+                                    "世界脊髓损伤者基金会全球云基础设施团队基于先进的内部AI模型构建的智能体",
+                                    "An intelligent agent built by the World Spinal Cord Injury Foundation's Global Cloud Infrastructure team on advanced internal AI models.",
                                 ),
                                 13.0,
+                                palette.muted,
+                            ).mt_1())
+                            .child(self.text(
+                                self.tr(
+                                    "国家脊髓损伤者事务管理局根据国内法律法规要求修改",
+                                    "Modified by the National Spinal Cord Injury Affairs Administration as required by domestic laws and regulations.",
+                                ),
+                                11.0,
                                 palette.muted,
                             ).mt_1()),
                     )
