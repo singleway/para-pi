@@ -131,7 +131,7 @@ pub const PORTAL_WHITELIST: PortalWhitelist = PortalWhitelist {
                 "rpi-web",
                 "rpi-voice",
                 "rpi-ask-user",
-                "rpi-im-message",
+                // "rpi-im-message",
                 "rpi-ui-adapter",
                 // 社区资源（official: false）
                 "rpi-webui",
@@ -149,7 +149,7 @@ pub const PORTAL_WHITELIST: PortalWhitelist = PortalWhitelist {
         },
         WhitelistedCategory {
             category: "other",
-            names: &["rpi-help"],
+            names: &[],
         },
         WhitelistedCategory {
             category: "runtime",
@@ -193,7 +193,7 @@ pub const PORTAL_WHITELIST: PortalWhitelist = PortalWhitelist {
                 "rpi-optchat",
                 "rpi-devflow",
                 "rpi-skills-rust",
-                "rpi-skills-rpi",
+                // "rpi-skills-rpi",
                 "rpi-skills-blogs",
                 "rpi-skills-writing",
                 // 社区资源（official: false）
