@@ -429,20 +429,18 @@ jobs:
             printf '%s\t%s\tuploaded\n' "$asset" "$size"
           done)
 
-          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
-            [[ "$draft" == 'true' ]] || {
-              printf 'Release %s is already published\n' "$tag" >&2
-              exit 1
-            }
-          else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          # A force-moved tag reissues the same version: update an existing
+          # draft or published release in place instead of refusing to publish.
+          if ! gh release view "$tag" --repo $GITHUB_REPOSITORY --json isDraft --jq .isDraft; then
+            gh release create "$tag" --repo $GITHUB_REPOSITORY --verify-tag --draft \
               --title "ParaPi $tag" --notes-file ../../apps/work-desktop/RELEASE.md
           fi
-          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
-          uploaded_assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+          gh release upload "$tag" --repo $GITHUB_REPOSITORY --clobber "${assets[@]}"
+          uploaded_assets=$(gh release view "$tag" --repo $GITHUB_REPOSITORY --json assets \
             --jq '.assets[] | [.name, .size, .state] | @tsv')
           diff -u <(printf '%s\n' "$expected_assets" | sort) <(printf '%s\n' "$uploaded_assets" | sort)
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release edit "$tag" --repo $GITHUB_REPOSITORY --draft=false --latest \
+            --title "ParaPi $tag" --notes-file ../../apps/work-desktop/RELEASE.md
 
   cdn:
     name: Publish and verify the CDN mirror
