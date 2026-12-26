@@ -38,7 +38,7 @@ mod lookup;
 mod review_cache;
 #[path = "source_editor.rs"]
 mod source_editor;
-pub(super) use file_preview::local_file;
+pub(super) use file_preview::{answer_image_path, local_file};
 use source_editor::DocumentId;
 pub(super) use source_editor::{Edit, Save};
 

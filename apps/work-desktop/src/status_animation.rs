@@ -346,6 +346,7 @@ fn tool_ticks_reuse_the_transcript(cx: &mut gpui::TestAppContext) {
                     tool_call_id: Some("call".into()),
                     thinking_boundary: None,
                     compaction_active: None,
+                    output_tokens: None,
                     observed_at: Instant::now() - Duration::from_secs(4),
                 },
                 cx,

@@ -244,6 +244,16 @@ fn parse_node_code(raw: &str, now: u64) -> Result<NodeCode, String> {
                     expires_at: Some(expires_at),
                     certificate_pin,
                     invitation: None,
+                    pairing: matches!(version, Some(4 | 5)) && value["allowRelay"] == true,
+                    bridge: if version == Some(5) {
+                        let bridge = serde_json::from_value(value["bridge"].clone())
+                            .map_err(|_| "无效的跨网配对二维码。")?;
+                        work_host::node_client::validate_invitation_bridge(&bridge)?;
+                        Some(bridge)
+                    } else {
+                        None
+                    },
+                    remember: false,
                 },
             ))
         }
@@ -311,6 +321,9 @@ fn parse_invitation(payload: &str, now: u64) -> Result<(String, NodeAuthorizatio
             expires_at,
             certificate_pin: Some(certificate_pin),
             invitation: Some(bridge),
+            pairing: true,
+            bridge: None,
+            remember: false,
         },
     ))
 }
@@ -488,6 +501,9 @@ impl Shell {
     }
 
     pub(super) fn open_share_invitations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.relay_available() {
+            return;
+        }
         self.show_node_share(window, cx);
         self.select_share_invitations(true, window, cx);
     }
@@ -649,10 +665,11 @@ impl Shell {
         let ready = share.ready.is_some();
         let background = share.is_background();
         let configurable = !background && self.is_local_workbench();
+        let invitations_available = configurable && self.relay_available();
         let invitations = share
             .invitations
             .as_ref()
-            .filter(|state| configurable && state.visible);
+            .filter(|state| invitations_available && state.visible);
         let target = self.app_authorization_target();
         let can_issue = target.is_some() && !busy;
         let qr_side = if background {
@@ -661,7 +678,7 @@ impl Shell {
             LOGIN_QR_SIDE as f32
         };
         let summary = if share.redeemed.is_some() {
-            self.tr("本次二维码已使用。", "This code has been redeemed.")
+            self.tr("扫码授权成功。", "QR sign-in authorized.")
         } else if background {
             if cfg!(target_os = "windows") {
                 self.tr(
@@ -701,7 +718,9 @@ impl Shell {
             .flex_col()
             .min_w_0()
             .gap_3()
-            .child(self.text(summary, 13.0, palette.muted))
+            .child(div().flex().items_center().gap_2()
+                .when(share.redeemed.is_some(), |row| row.child(crate::icons::icon("check", 16., palette.success)))
+                .child(self.text(summary, 13.0, if share.redeemed.is_some() { palette.success } else { palette.muted }).min_w_0()))
             .when_some(share.redeemed.as_ref(), |dialog, receipt| {
                 if let Some(id) = &receipt.binding_id {
                     dialog.child(self.text(format!("{} · {}",self.tr("已签发设备凭据","Device credential issued"), id.get(..8).unwrap_or(id)),15.,palette.text))
@@ -902,30 +921,33 @@ impl Shell {
                     .flex_none(),
             )
             .when(configurable, |dialog| {
-                dialog.child(
-                    div().flex().flex_wrap().flex_none().gap_2().children(
-                        [
-                            (
-                                "tab-legacy-pairing",
-                                self.tr("两分钟二维码", "Two-Minute QR Code"),
-                                false,
-                            ),
-                            (
-                                "tab-configurable-pairing",
-                                self.tr("分享邀请", "Share Invitations"),
-                                true,
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(id, label, show)| {
-                            self.dialog_button(id, label, true, show == invitations.is_some())
-                                .tab_index(0)
-                                .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.select_share_invitations(show, window, cx)
-                                }))
-                        }),
-                    ),
-                )
+                let mut tabs = vec![
+                    self.dialog_button(
+                        "tab-legacy-pairing",
+                        self.tr("两分钟二维码", "Two-Minute QR Code"),
+                        true,
+                        invitations.is_none(),
+                    )
+                    .tab_index(0)
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.select_share_invitations(false, window, cx)
+                    })),
+                ];
+                if invitations_available {
+                    tabs.push(
+                        self.dialog_button(
+                            "tab-configurable-pairing",
+                            self.tr("分享邀请", "Share Invitations"),
+                            true,
+                            invitations.is_some(),
+                        )
+                        .tab_index(0)
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.select_share_invitations(true, window, cx)
+                        })),
+                    );
+                }
+                dialog.child(div().flex().flex_wrap().flex_none().gap_2().children(tabs))
             })
             .child(
                 div()
@@ -1233,6 +1255,7 @@ mod tests {
             );
             assert_eq!(code.node_id, "node-a");
             assert_eq!(code.expires_at, Some(120));
+            assert!(!code.pairing && !code.remember);
             assert!(parse_node_code(raw, 120).is_err());
         }
         let mut remote = grant("node-a", 120);
@@ -1245,7 +1268,7 @@ mod tests {
         assert!(binding.get("easyTier").is_none());
         assert!(matches!(
             parse_node_code(&bound, 60),
-            Ok(NodeCode::Authorization(..))
+            Ok(NodeCode::Authorization(_, code)) if code.pairing && !code.remember
         ));
         let node_id = "e".repeat(64);
         let mut paired = grant(&node_id, 120);
@@ -1264,7 +1287,7 @@ mod tests {
         assert_eq!(fields["bridge"]["channel"], "d".repeat(64));
         assert!(matches!(
             parse_node_code(&v5, 60),
-            Ok(NodeCode::Authorization(..))
+            Ok(NodeCode::Authorization(_, code)) if code.pairing && code.bridge.is_some() && !code.remember
         ));
         assert!((Qr::encode(&v5).unwrap().0.size() as u32 + 8) * 2 <= super::LOGIN_QR_SIDE);
         check_scannable(&v5, &[super::LOGIN_QR_SIDE, super::LOGIN_QR_SIDE * 2]);

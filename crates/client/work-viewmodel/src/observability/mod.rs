@@ -2,3 +2,4 @@
 
 pub mod footer;
 pub mod metrics;
+pub mod run_stats;

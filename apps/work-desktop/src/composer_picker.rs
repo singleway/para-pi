@@ -1,6 +1,6 @@
 //! The composer has a single picker. Browsing another Agent must never
 //! change the binding, start a process, or send the current draft.
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc};
 
 use gpui::{
     Bounds, Context, Div, Entity, EntityInputHandler, Focusable, Pixels, ScrollStrategy, Task,
@@ -10,11 +10,7 @@ use gpui_component::input::{self, Input, InputEvent, InputState};
 use work_core::api::AgentBackendOption;
 
 use super::{Choice, Choices, ConfigField, Menu, RuntimeState, Shell, acp, field_index};
-use crate::{
-    data::AbortRead,
-    icons::icon,
-    shell::settings::{agent_name, local_agents},
-};
+use crate::{data::AbortRead, icons::icon, shell::settings::local_agents};
 
 type Options = Option<Result<Choices, String>>;
 
@@ -25,6 +21,8 @@ pub(super) struct Picker {
     pending_model: Option<Choice>,
     agents: Vec<AgentBackendOption>,
     models: Options,
+    configured: Choices,
+    catalog_read: Option<Task<()>>,
     pub(super) levels: Menu,
     pub(super) defaults: RuntimeState,
     rows: Vec<Row>,
@@ -118,6 +116,25 @@ fn rows(query: &str, agents: &[AgentBackendOption], models: &[(Choice, String)])
             .map(|(i, _)| Row::Model(i)),
     );
     results
+}
+
+// Keep the live host's ordering, including built-ins and project models. Only
+// append saved choices that this particular host hasn't loaded yet.
+fn session_models(mut runtime: Options, configured: &[(Choice, String)]) -> Options {
+    if configured.is_empty() {
+        return runtime;
+    }
+    let Some(Ok(models)) = &mut runtime else {
+        return Some(Ok(configured.to_vec()));
+    };
+    let known: HashSet<_> = models.iter().map(|(key, _)| key.clone()).collect();
+    models.extend(
+        configured
+            .iter()
+            .filter(|(key, _)| !known.contains(key))
+            .cloned(),
+    );
+    runtime
 }
 
 impl Picker {
@@ -251,6 +268,8 @@ impl Shell {
             tab: active.clone(),
             agents: agent_list(None, &active),
             models: Some(Ok(vec![])),
+            configured: vec![],
+            catalog_read: None,
             levels: Menu {
                 field: ConfigField::Thinking,
                 choices: Some(Ok(vec![])),
@@ -357,6 +376,69 @@ impl Shell {
         }));
     }
 
+    pub(in crate::shell) fn refresh_saved_picker_models(&mut self, cx: &Context<Self>) {
+        if self.session.is_none() || self.composer_backend() != "rpi" {
+            return;
+        }
+        let Some(catalog) = self
+            .provider_settings
+            .saved_catalog(&self.navigation_node_key())
+        else {
+            return;
+        };
+        let panel = &mut self.composer.config;
+        let Some(menu) = panel.menu.as_mut() else {
+            return;
+        };
+        // A read begun before this write cannot supersede its confirmed result.
+        menu.catalog_read = None;
+        menu.configured = super::welcome::configured_models(catalog);
+        menu.models = session_models(
+            panel.cached_choices[field_index(ConfigField::Model)]
+                .clone()
+                .map(Ok),
+            &menu.configured,
+        );
+        menu.filter(cx);
+    }
+
+    fn load_configured_models(&self, picker: &mut Picker, cx: &mut Context<Self>) {
+        let Some(node) = &self.node else { return };
+        let origin = self.navigation_node_key();
+        if let Some(catalog) = self.provider_settings.saved_catalog(&origin) {
+            picker.configured = super::welcome::configured_models(catalog);
+            picker.models = session_models(picker.models.take(), &picker.configured);
+        }
+        // Another window may have saved new models. Refresh independently so a
+        // slow or unsupported provider catalog cannot delay the runtime list.
+        let read = node.read_provider_catalog();
+        let abort = AbortRead(read.abort_handle());
+        let input = picker.input.clone();
+        picker.catalog_read = Some(cx.spawn(async move |this, cx| {
+            let _abort = abort;
+            let Ok(Ok(catalog)) = read.await else { return };
+            let _ = this.update(cx, |shell, cx| {
+                if shell.navigation_node_key() != origin {
+                    return;
+                }
+                let panel = &mut shell.composer.config;
+                let Some(menu) = panel.menu.as_mut().filter(|p| p.input == input) else {
+                    return;
+                };
+                let configured = super::welcome::configured_models(&catalog);
+                if configured != menu.configured {
+                    menu.configured = configured;
+                    let live = panel.cached_choices[field_index(ConfigField::Model)]
+                        .clone()
+                        .map(Ok);
+                    menu.models = session_models(live, &menu.configured);
+                    menu.filter(cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn load_picker_field(&self, picker: &mut Picker, field: ConfigField, cx: &mut Context<Self>) {
         let panel = &self.composer.config;
         let target = if field == ConfigField::Model {
@@ -372,6 +454,9 @@ impl Shell {
             return;
         }
         *target = panel.cached_choices[field_index(field)].clone().map(Ok);
+        if field == ConfigField::Model {
+            self.load_configured_models(picker, cx);
+        }
         let Some((node, id)) = self.config_observation_target() else {
             return;
         };
@@ -394,7 +479,7 @@ impl Shell {
                 }
                 let options = Some(result.or_else(|e| cached.clone().ok_or(e)));
                 if field == ConfigField::Model {
-                    menu.models = options;
+                    menu.models = session_models(options, &menu.configured);
                     menu.filter(cx);
                 } else {
                     menu.levels.dragging_level = None;
@@ -504,7 +589,11 @@ impl Shell {
         let active = self.composer_backend();
         let preview = menu.tab != active || (self.session.is_none() && active != "rpi");
         let backend = if searching { active } else { menu.tab.as_str() };
-        let name = agent_name(backend);
+        let name = menu
+            .agents
+            .iter()
+            .find(|a| a.id == backend)
+            .map_or(backend, |a| a.name.as_str());
         let rail = div()
             .id("picker-agents")
             .flex()
@@ -658,7 +747,11 @@ impl Shell {
     fn agent_preview(&self, menu: &Picker, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let id = menu.tab.clone();
-        let name = agent_name(&id);
+        let name = menu
+            .agents
+            .iter()
+            .find(|a| a.id == id)
+            .map_or(id.as_str(), |a| a.name.as_str());
         let available = menu.agents.iter().any(|b| b.id == id && b.available);
         let retry = self.creation.readback_project().is_some();
         let can_create = self.can_create_session() && !retry;
@@ -859,7 +952,7 @@ impl Shell {
             let text = match &menu.levels.choices {
                 None => self.tr("正在读取思考等级…", "Loading thinking levels…"),
                 Some(Err(_)) => self.tr("思考等级读取失败", "Could not load thinking levels"),
-                _ => agent_name(self.composer_backend()),
+                _ => self.agent_display_name(self.composer_backend()),
             };
             return body.child(self.text(text.to_owned(), 12., p.muted).truncate());
         }
@@ -913,6 +1006,34 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn saved_models_survive_a_stale_runtime_response_and_are_searchable() {
+        let catalog = serde_json::from_value(serde_json::json!({
+            "revision":"saved", "providers":[{
+                "id":"first", "configured":true, "configKeyPresent":false, "storedCredential":"none",
+                "definition":{"id":"first", "api":"openai-responses", "baseUrl":"https://example.invalid",
+                    "models":[{"id":"group/alpha-beta"}, {"id":"new/chat", "name":"新增模型"}]}
+            }]
+        })).unwrap();
+        let saved = super::super::welcome::configured_models(&catalog);
+        for runtime in [None, Some(Err("unavailable".into())), Some(Ok(models()))] {
+            let merged = session_models(runtime, &saved).unwrap().unwrap();
+            assert_eq!(rows("first 新增", &[], &merged).len(), 1);
+            assert_eq!(rows("new/chat", &[], &merged).len(), 1);
+        }
+        let mut live = models();
+        live[0].0 = Choice::Model {
+            provider: "second".into(),
+            id: "new/chat".into(),
+        };
+        let merged = session_models(Some(Ok(live)), &saved).unwrap().unwrap();
+        assert_eq!(rows("new/chat", &[], &merged).len(), 2);
+        let merged = session_models(Some(Ok(models())), &saved).unwrap().unwrap();
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].1, "Alpha Pro");
+        assert_eq!(rows("second alpha", &[], &merged), [Row::Model(1)]);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 mod detail;
 
 use super::{
-    Shell, desktop_plugins::Input as PluginInput, rich_text, tool_activity::tool_glyph, tool_files,
+    Shell, desktop_plugins::Input as PluginInput, tool_activity::tool_glyph, tool_files,
     tool_progress, tool_result, tool_timing,
 };
 use crate::icons::icon;
@@ -109,10 +109,12 @@ impl Shell {
         let open = self.transcript.reading.is_open(
             self.session,
             key,
-            block.skill_name.is_none()
+            !self.preferences.minimal_activity
+                && block.skill_name.is_none()
                 && (tool_result::show_read_preview(block)
                     || group.is_none()
-                    || result.prefers_open()),
+                    // Todo history already has a visible checklist above the calls.
+                    || result.prefers_open() && !super::tool_activity::is_todo_tool(name)),
         );
         let timing = context
             .is_none()
@@ -161,28 +163,33 @@ impl Shell {
             .border_1()
             .border_color(palette.line)
             .bg(palette.bg)
+            .debug_selector(|| format!("tool-card-{key}"))
             .child(self.tool_summary(summary, name, title, &result, cx))
-            .children(detail)
-            .when(matches!(*status, "completed" | "failed"), |card| {
-                card.children(self.plugin_items(
-                    UiSlot::ToolRenderer,
-                    PluginInput {
-                        instance: Some(key),
-                        tool: Some(name),
-                        message: Some(result.raw_text(block)),
-                    },
-                    cx,
-                ))
-                .children(self.plugin_items(
-                    UiSlot::ConversationToolResult,
-                    PluginInput {
-                        instance: Some(key),
-                        tool: Some(name),
-                        message: None,
-                    },
-                    cx,
-                ))
-            })
+            .children(detail.map(|panel| panel.debug_selector(|| format!("tool-detail-{key}"))))
+            .when(
+                (!self.preferences.minimal_activity || open)
+                    && matches!(*status, "completed" | "failed"),
+                |card| {
+                    card.children(self.plugin_items(
+                        UiSlot::ToolRenderer,
+                        PluginInput {
+                            instance: Some(key),
+                            tool: Some(name),
+                            message: Some(result.raw_text(block)),
+                        },
+                        cx,
+                    ))
+                    .children(self.plugin_items(
+                        UiSlot::ConversationToolResult,
+                        PluginInput {
+                            instance: Some(key),
+                            tool: Some(name),
+                            message: None,
+                        },
+                        cx,
+                    ))
+                },
+            )
             .into_any_element()
     }
 
@@ -199,7 +206,14 @@ impl Shell {
         let compact_file = read_tool || edit_tool;
         let captured_text = read_tool.then(|| result.captured_text(block)).flatten();
         let preview_button = file.and_then(|file| {
-            if let Some(text) = captured_text {
+            if result.image_result && tool_result::show_read_preview(block) {
+                self.tool_file_button(
+                    "tool-read-image",
+                    file,
+                    FileButton::ReadImage(&block.id),
+                    cx,
+                )
+            } else if let Some(text) = captured_text {
                 self.tool_file_button(
                     "tool-read-snapshot",
                     file,
@@ -258,13 +272,17 @@ impl Shell {
                 },
             );
             format!("{action} · {skill}")
+        } else if self.preferences.minimal_activity
+            && let Some(kind) = super::tool_activity::ToolCategory::of(name)
+        {
+            self.activity_name(kind).to_owned()
         } else {
             tool_key.to_owned()
         };
         let label = self.navigation_tooltip(
             self.text(title, size, palette.text)
                 .id("tool-name")
-                .font_family(rich_text::CODE_FONT)
+                .font(self.preferences.code_font())
                 .line_clamp(1)
                 .truncate(),
             name.to_owned(),
@@ -304,7 +322,7 @@ impl Shell {
                             .id("tool-target")
                             .flex_1()
                             .min_w_0()
-                            .font_family(rich_text::CODE_FONT)
+                            .font(self.preferences.code_font())
                             .line_clamp(1)
                             .truncate(),
                         tooltip,
@@ -332,6 +350,7 @@ impl Shell {
         let palette = &self.palette;
         let size = self.preferences.activity_size();
         self.button("tool-summary", "")
+            .debug_selector(|| format!("tool-summary-{key}"))
             .w_full()
             .min_w_0()
             .justify_start()
@@ -371,27 +390,20 @@ impl Shell {
                 )
             })
             .when_some(elapsed, |row, elapsed| {
-                row.child(elapsed.font_family(rich_text::CODE_FONT).flex_none())
+                row.child(elapsed.font(self.preferences.code_font()).flex_none())
             })
             .when(expandable, |row| {
-                row.child(
-                    icon(
-                        if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        },
-                        11.0,
-                        palette.muted,
-                    )
-                    .flex_none(),
-                )
+                row.child(self.activity_arrow(key, open, 11.0))
             })
             .when(expandable, |row| {
                 row.on_click(cx.listener({
                     let group = group.map(str::to_owned);
                     let key = key.to_owned();
                     move |shell, _, _, cx| {
+                        if shell.preferences.minimal_activity {
+                            shell.preserve_activity_position();
+                            shell.transcript.reading.start_transition(&key);
+                        }
                         shell
                             .transcript
                             .reading

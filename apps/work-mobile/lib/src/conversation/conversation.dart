@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, listEquals, precisionErrorTolerance;
 // Keep the framework Material theme shared with the Markdown renderer.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -17,7 +18,6 @@ import '../node/work_node.dart';
 import '../runtime_defaults.dart';
 import '../session_status.dart';
 import '../work_controls.dart';
-import '../work_code_view.dart';
 import '../work_content_actions.dart' show copyWorkContent;
 import '../work_language.dart';
 import '../work_notice.dart';
@@ -36,6 +36,7 @@ import 'execution_trace.dart';
 import 'history_rail.dart';
 import 'live_questions.dart';
 import 'message_queue.dart';
+import 'minimal_activity.dart';
 import 'question_history.dart';
 import 'read_aloud.dart';
 import 'runtime_panel.dart';
@@ -47,12 +48,16 @@ import 'transcript.dart';
 
 part 'btw.dart';
 part 'goal_strip.dart';
-part 'minimal_activity.dart';
+part 'timeline_navigation.dart';
 
 typedef _ConversationText = (String, String);
 typedef _ToolCardKey = (ChatMessage, ExecutionDuration?, WorkLanguage?);
 typedef _SessionShortcut = ({IconData icon, String label, VoidCallback? open});
 typedef _StatusAction = ({String label, IconData icon, VoidCallback run});
+
+const _initialHistoryLimit = 80;
+const _historyIncrement = 100;
+const _maxHistoryLimit = 2000;
 
 enum _AttachmentRead { empty, added, failed }
 
@@ -144,6 +149,10 @@ class SessionSubmission extends ChangeNotifier {
   bool? _expandActivities;
   final _activityOverrides = <String, bool>{};
   final _openTurns = <Object>{};
+  final _openGroups = <Key>{};
+  // Only stable row identities and their offsets survive a session switch.
+  ActivityAnchor? _readingPosition;
+  int _readingLimit = _initialHistoryLimit;
   Object _activityRevision = Object();
 
   void _setActivities(bool open, {String? id}) {
@@ -522,6 +531,10 @@ class ConversationScreen extends StatefulWidget {
   State<ConversationScreen> createState() => _ConversationScreenState();
 }
 
+class _TimelineRow extends KeyedSubtree {
+  const _TimelineRow({required super.key, required super.child});
+}
+
 class _TimelineItems {
   final items = <({Key key, WidgetBuilder builder})>[];
   final indices = <Key, int>{};
@@ -535,15 +548,31 @@ class _TimelineItems {
 }
 
 class _ConversationScreenState extends State<ConversationScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final _draft = WorkDraftController(text: _submission._editorText);
   final _draftFocus = FocusNode();
-  final _scroll = ScrollController(keepScrollOffset: false);
+  late final _scroll = ActivityScrollController(this);
   final _replyUpdates = ValueNotifier(0);
   final _toolUpdates = ValueNotifier(0);
   final _toolRowUpdates = <String, ValueNotifier<int>>{};
   bool _scrollScheduled = false;
-  bool _liveTurnOpen = false;
+  bool _manualReading = false;
+  bool _minimal = false;
+  int _followRevision = 0;
+  _TimelineItems? _dragLayout;
+  _TimelineItems? _lastLayout;
+  Key? _highlight;
+  Timer? _highlightTimer;
+  static const _highlightDuration = Duration(milliseconds: 1400);
+  static const _locationMarkerWidth = 3.0;
+  Key? _revealedReply;
+  HistoricalMessagePage? _readingWindow;
+  Transcript? _windowTranscript;
+  String? _windowLeaf;
+  Object? _locationRequest;
+  int _locationRevision = 0;
+  bool get _inWindow => _windowTranscript != null;
+  Object? _openLiveTurn;
   final _queueUpdates = ValueNotifier(0);
   final _goalUpdates = ValueNotifier(0);
   late final _trace = ExecutionTrace(timing: _submission._turnTiming);
@@ -615,7 +644,14 @@ class _ConversationScreenState extends State<ConversationScreen>
   bool _nodeSupportsFork = false;
   int? _firstPromptRevision;
   int _generation = 0;
-  int _limit = 80;
+  late int _limit = _submission._readingLimit;
+  ({String leaf, String before})? _historyCursor;
+  Set<Object?> _snapshotIds = const {};
+  HistoricalMessagePage? _prefix;
+  List<TranscriptRow> _earlierRows = const [];
+  Object? _pageRequest;
+  bool _restoreReading = true;
+  bool _rememberScheduled = false;
   int _targetSeq = 0;
 
   String get _id => widget.session.id;
@@ -635,8 +671,12 @@ class _ConversationScreenState extends State<ConversationScreen>
     _scheduleImageRecovery();
     _scroll.addListener(_updateLatestShortcut);
     unawaited(initializeReplyAutoRead());
-    if (widget.node.keepsHistory) unawaited(_restoreSnapshot());
-    unawaited(_sync());
+    if (widget.node.keepsHistory) {
+      unawaited(_restoreSnapshot());
+      unawaited(_startWithReadingPosition());
+    } else {
+      unawaited(_sync());
+    }
   }
 
   @override
@@ -646,6 +686,13 @@ class _ConversationScreenState extends State<ConversationScreen>
         widget.session.id != oldWidget.session.id ||
         widget.authorizationRevision != oldWidget.authorizationRevision) {
       _dismissBtw();
+      _resetPages(null);
+      _clearLocation();
+      _submission._readingPosition = null;
+      _submission._readingLimit = _initialHistoryLimit;
+      _historyLeaf = _historyBefore = null;
+      _olderQuestions.clear();
+      _historyUnavailable = _historyEnd = false;
     }
     if (widget.authorizationRevision != oldWidget.authorizationRevision) {
       _epoch = null;
@@ -664,9 +711,70 @@ class _ConversationScreenState extends State<ConversationScreen>
     }
   }
 
+  Future<void> _startWithReadingPosition() async {
+    final generation = _generation;
+    final revision = _followRevision;
+    if (_submission._readingPosition == null) {
+      ReadingPosition? saved;
+      try {
+        saved = await widget.node.cachedReadingPosition(_id);
+      } on Exception {
+        // Optional storage failures must never prevent the live connection.
+      }
+      if (!mounted || generation != _generation) return;
+      if (saved != null && revision == _followRevision && _restoreReading) {
+        _submission._readingPosition = (
+          key: ValueKey<(String, Object)>((saved.role, saved.id)),
+          top: saved.top,
+        );
+        _limit = _submission._readingLimit = saved.limit.clamp(
+          _initialHistoryLimit,
+          _maxHistoryLimit,
+        );
+        if (_showingCache) setState(() {});
+      }
+    }
+    await _sync();
+  }
+
+  void _storeReading(ActivityAnchor? anchor) {
+    final submission = _submission;
+    if (anchor == null && submission._readingPosition == null) return;
+    submission._readingPosition = anchor;
+    submission._readingLimit = anchor == null
+        ? _initialHistoryLimit
+        : (_limit + (_prefix?.messages.length ?? 0)).clamp(
+            _initialHistoryLimit,
+            _maxHistoryLimit,
+          );
+    if (!widget.node.keepsHistory) return;
+    ReadingPosition? saved;
+    if (anchor != null) {
+      final key = anchor.key;
+      if (key is! ValueKey<(String, Object)> || key.value.$2 is! String) return;
+      final (role, id) = key.value;
+      if (role != 'user' && role != 'assistant') return;
+      saved = (
+        role: role,
+        id: id as String,
+        top: anchor.top,
+        limit: submission._readingLimit,
+      );
+    }
+    widget.node.saveReadingPosition(_id, saved).ignore();
+  }
+
   Future<void> _restoreSnapshot() async {
-    final snapshot = await widget.node.cachedSnapshot(_id);
-    if (!mounted || _transcript != null || snapshot == null) return;
+    final node = widget.node;
+    final revision = widget.authorizationRevision;
+    final snapshot = await node.cachedSnapshot(_id);
+    if (!mounted ||
+        node != widget.node ||
+        revision != widget.authorizationRevision ||
+        _transcript != null ||
+        snapshot == null) {
+      return;
+    }
     final projection = Transcript.fromSnapshot(snapshot);
     setState(() {
       _transcript = projection;
@@ -731,6 +839,7 @@ class _ConversationScreenState extends State<ConversationScreen>
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _dismissBtw();
     final readingEntry = _readingEntry;
     if (readingEntry != null) {
@@ -1030,6 +1139,8 @@ class _ConversationScreenState extends State<ConversationScreen>
       return;
     }
     final generation = ++_generation;
+    _pageRequest = null;
+    _locationRequest = null;
     _receiptTimer?.cancel();
     _cancelSyncTimers();
     _incremental = resume && _canReplay;
@@ -1177,6 +1288,8 @@ class _ConversationScreenState extends State<ConversationScreen>
               : null);
       _rememberPromptPosition();
       setState(() {
+        _resetPages(snapshot);
+        if (_inWindow) _clearLocation();
         _transcript = projection;
         _showingCache = false;
         _lastSync = snapshot.syncedAt ?? DateTime.now();
@@ -1196,7 +1309,7 @@ class _ConversationScreenState extends State<ConversationScreen>
         }
         _settledThrough(snapshot);
         if (!projection.running) {
-          _liveTurnOpen = false;
+          _closeLiveTurn();
           _submission._settlements++;
           _submission._awaitingStop = false;
           _cancelRequested = false;
@@ -1483,10 +1596,25 @@ class _ConversationScreenState extends State<ConversationScreen>
     if (!_current(generation)) return;
     if (event.seq case final seq? when seq <= projection.cursor) return;
     final nearEnd = !_awayFromLatest;
+    // A reversed list measures from the newest reply. Once the user reads
+    // history, change its origin to the visible row before the live tail grows.
+    final pinReading =
+        !nearEnd &&
+        _historyAnchor == null &&
+        _scroll.anchor == null &&
+        _submission._readingPosition != null &&
+        _scroll.hasClients &&
+        !_scroll.position.isScrollingNotifier.value &&
+        WorkPreferences.of(context).minimalActivity;
+    if (pinReading) _scroll.anchor = _submission._readingPosition;
     final wasCaughtUp = _caughtUp;
     final live = wasCaughtUp && event.seq != null && event.seq! > _targetSeq;
     final canUpdateRow =
-        live && _submission._localPrompts.isEmpty && _connectionError == null;
+        live &&
+        _dragLayout == null &&
+        !pinReading &&
+        _submission._localPrompts.isEmpty &&
+        _connectionError == null;
     final previousReply = canUpdateRow && event.type == 'message_update'
         ? projection.streamingReply
         : null;
@@ -1547,7 +1675,7 @@ class _ConversationScreenState extends State<ConversationScreen>
           _runtimeStatus = projection.running ? 'running' : 'idle';
         }
         if (event.type == 'agent_settled') {
-          _liveTurnOpen = false;
+          _closeLiveTurn();
           _submission._settlements++;
           _submission._awaitingStop = false;
           _canReadState = true;
@@ -2607,7 +2735,10 @@ class _ConversationScreenState extends State<ConversationScreen>
         .._activePrompt = pending
         .._localPrompts.add(pending);
     });
-    _scrollToEnd();
+    _manualReading = false;
+    _pendingExpansion = null;
+    _dragLayout = null;
+    _scrollToEnd(force: true);
     return pending;
   }
 
@@ -2892,9 +3023,22 @@ class _ConversationScreenState extends State<ConversationScreen>
   }
 
   bool get _awayFromLatest {
-    if (_historyAnchor != null) return true;
-    return _scroll.hasClients &&
-        _scroll.position.extentBefore >= _latestDistance;
+    if (_historyAnchor != null ||
+        _manualReading ||
+        _inWindow ||
+        _locationRequest != null) {
+      return true;
+    }
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) {
+      return false;
+    }
+    final position = _scroll.position;
+    if (position.axisDirection == AxisDirection.down) {
+      return position.extentAfter > precisionErrorTolerance;
+    }
+    return _minimal
+        ? position.extentBefore > precisionErrorTolerance
+        : position.extentBefore >= _latestDistance;
   }
 
   void _updateLatestShortcut() {
@@ -2903,26 +3047,67 @@ class _ConversationScreenState extends State<ConversationScreen>
     if (showLatest != _showLatest) setState(() => _showLatest = showLatest);
   }
 
-  void _scrollToEnd() {
-    if (_scrollScheduled || _pendingExpansion != null) return;
+  void _scrollToEnd({bool force = false}) {
+    if (!force &&
+        (_scrollScheduled ||
+            _pendingExpansion != null ||
+            _manualReading ||
+            _dragLayout != null)) {
+      return;
+    }
+    final revision = _followRevision;
     _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollScheduled = false;
-      if (_pendingExpansion == null) _jumpToLatest();
+      if (!mounted ||
+          revision != _followRevision ||
+          _pendingExpansion != null) {
+        return;
+      }
+      if (force || (!_manualReading && _dragLayout == null)) _jumpToLatest();
     });
   }
 
   void _jumpToLatest() {
     if (!mounted || !_scroll.hasClients) return;
     _pendingExpansion = null;
-    if (_historyAnchor != null) {
-      setState(() {
-        _historyAnchor = null;
-        _showLatest = false;
-      });
+    _storeReading(null);
+    _restoreReading = false;
+    _manualReading = false;
+    _dragLayout = null;
+    if (_historyAnchor != null ||
+        _scroll.anchor != null ||
+        _inWindow ||
+        _locationRequest != null ||
+        _revealedReply != null) {
+      setState(_clearLocation);
     } else {
       _scroll.jumpTo(_scroll.position.minScrollExtent);
     }
+  }
+
+  void _updateLocation(VoidCallback update) {
+    setState(() {
+      update();
+      _cachedTimeline = null;
+    });
+  }
+
+  void _clearLocation() {
+    _followRevision++;
+    _locationRequest = null;
+    _readingWindow = null;
+    _windowTranscript = null;
+    _windowLeaf = null;
+    _dragLayout = null;
+    _lastLayout = null;
+    _scroll.anchor = null;
+    _historyAnchor = null;
+    _manualReading = false;
+    _highlightTimer?.cancel();
+    _highlight = _revealedReply = null;
+    _showLatest = false;
+    _cachedTimeline = null;
   }
 
   void _returnToLatest() {
@@ -2965,10 +3150,12 @@ class _ConversationScreenState extends State<ConversationScreen>
   }
 
   Future<void> _searchMessages() async {
-    final transcript = _transcript;
+    final transcript = _windowTranscript ?? _transcript;
     if (transcript == null) return;
+    final generation = _generation;
     final liveGoal = _visibleGoal(transcript);
-    final messages = transcript.messages.reversed
+    final messages = _displayRows(transcript).reversed
+        .map((row) => row.message)
         .where(
           (message) =>
               !message.isTool &&
@@ -2979,7 +3166,7 @@ class _ConversationScreenState extends State<ConversationScreen>
     String matchedQuery = '';
     final matches = <(ChatMessage, String)>[];
     ChatMessage? selected;
-    await showWorkPanel<void>(
+    final result = await showWorkPanel<ChatMessage>(
       context,
       title: '搜索消息',
       englishTitle: 'Search messages',
@@ -3071,6 +3258,10 @@ class _ConversationScreenState extends State<ConversationScreen>
                     },
                     onPressed: () {
                       FocusScope.of(context).unfocus();
+                      if (_minimal) {
+                        Navigator.pop(context, message);
+                        return;
+                      }
                       setPanelState(() => selected = message);
                       Scrollable.maybeOf(context)?.position.jumpTo(0);
                     },
@@ -3088,6 +3279,9 @@ class _ConversationScreenState extends State<ConversationScreen>
         },
       ),
     );
+    if (result != null && _current(generation)) {
+      _locateMessage(result);
+    }
   }
 
   static final _whitespace = RegExp(r'\s+');
@@ -3129,18 +3323,132 @@ class _ConversationScreenState extends State<ConversationScreen>
       }) ==
       true;
 
+  void _resetPages(SessionSnapshot? snapshot) {
+    _historyCursor = snapshot?.hasMore == true ? snapshot?.historyCursor : null;
+    _snapshotIds = _historyCursor == null
+        ? const {}
+        : snapshot!.messages.map((m) => m['entryId']).toSet();
+    _prefix = null;
+    _earlierRows = const [];
+    _pageRequest = null;
+    _cachedTimeline = null;
+  }
+
+  bool get _canPage =>
+      _hasNativeHistory && !_historyUnavailable && _historyCursor != null;
+  bool get _hasEarlier => _prefix == null
+      ? _transcript?.hasMore == true
+      : _prefix!.nextBeforeId != null;
   bool get _canOpenEarlierMessages =>
       !_loading &&
-      _limit < 2000 &&
-      _access?.snapshotLimit == true &&
-      _transcript?.hasMore == true;
+      _pageRequest == null &&
+      _hasEarlier &&
+      (_canPage || _limit < _maxHistoryLimit && _access?.snapshotLimit == true);
+
+  // Record the visible row, not the distance from a changing live tail.
+  void _rememberReading() {
+    if (_rememberScheduled) return;
+    _rememberScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _rememberScheduled = false;
+      if (!mounted || !_scroll.hasClients || _showingCache) return;
+      if (!_awayFromLatest) {
+        _storeReading(null);
+        return;
+      }
+      final origin = _scroll.position.context.notificationContext;
+      if (origin == null || !origin.mounted) return;
+      ActivityAnchor? best;
+      void visit(Element element) {
+        final key = element.widget.key;
+        if (element.widget is _TimelineRow) {
+          // Never traverse markdown, code editors or an inner scrollable.
+          if (key is! ValueKey<(String, Object)> ||
+              key.value.$2 is! String ||
+              (key.value.$1 != 'user' && key.value.$1 != 'assistant')) {
+            return;
+          }
+          final box = element.findRenderObject();
+          if (box is! RenderBox || !box.attached || !box.hasSize) return;
+          final point = activityAnchor(element, key);
+          if (point != null &&
+              point.top + box.size.height > 0 &&
+              point.top < _scroll.position.viewportDimension &&
+              (best == null || point.top < best!.top)) {
+            best = point;
+          }
+          return;
+        }
+        element.visitChildren(visit);
+      }
+
+      origin.visitChildElements(visit);
+      if (best != null) {
+        _storeReading(best);
+      }
+    });
+  }
 
   bool _onTimelineScroll(ScrollNotification notification) {
     if (notification.depth != 0 || _correctingExpansion) return false;
+    if (_minimal &&
+        notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _followRevision++;
+      _restoreReading = false;
+      _dragLayout = _lastLayout;
+      // A drag on live content supersedes a slow, pending location change.
+      if (!_inWindow && _locationRequest != null) {
+        setState(() => _locationRequest = null);
+      }
+    }
     if (notification is UserScrollNotification &&
         notification.direction != ScrollDirection.idle) {
       _link.liveActivity(_id, running: _transcript?.running == true);
       _pendingExpansion = null;
+    }
+    if (_minimal &&
+        notification is ScrollUpdateNotification &&
+        (notification.scrollDelta ?? 0) != 0) {
+      final metrics = notification.metrics;
+      final distance = metrics.axisDirection == AxisDirection.up
+          ? metrics.extentBefore
+          : metrics.extentAfter;
+      _manualReading = distance > precisionErrorTolerance;
+      // Keep the center sliver mounted until the gesture is over.
+      if (!_manualReading && !_inWindow && _dragLayout == null) {
+        _historyAnchor = null;
+      }
+    }
+    if (notification is ScrollEndNotification) {
+      _rememberReading();
+      if (_dragLayout != null) {
+        final frozen = _dragLayout;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || frozen != _dragLayout) return;
+          final changed = frozen != _lastLayout;
+          _dragLayout = null;
+          if (changed) {
+            setState(() {
+              if (_manualReading &&
+                  _scroll.anchor == null &&
+                  _historyAnchor == null) {
+                _scroll.anchor = _submission._readingPosition;
+              }
+            });
+          }
+          if (!_manualReading &&
+              !_inWindow &&
+              (_scroll.anchor != null || _historyAnchor != null)) {
+            _jumpToLatest();
+          }
+          _updateLatestShortcut();
+        });
+      }
+    }
+    if (_inWindow) {
+      _onWindowScroll(notification);
+      return false;
     }
     if (_earlierScheduled || !_canOpenEarlierMessages) {
       return false;
@@ -3154,8 +3462,10 @@ class _ConversationScreenState extends State<ConversationScreen>
     // The latest-first list is reversed. A timeline centered on a selected
     // question uses the opposite scroll direction for older messages.
     final approachingHistory = switch (metrics.axisDirection) {
-      AxisDirection.up => delta > 0 && metrics.extentAfter <= 48,
-      AxisDirection.down => delta < 0 && metrics.extentBefore <= 48,
+      AxisDirection.up =>
+        delta > 0 && metrics.extentAfter <= historyLoadDistance,
+      AxisDirection.down =>
+        delta < 0 && metrics.extentBefore <= historyLoadDistance,
       _ => false,
     };
     if (approachingHistory) {
@@ -3241,7 +3551,58 @@ class _ConversationScreenState extends State<ConversationScreen>
 
   Future<void> _openEarlierMessages() async {
     if (!_canOpenEarlierMessages) return;
-    _limit = (_limit + 100).clamp(80, 2000);
+    if (_canPage) {
+      final cursor = _historyCursor!;
+      final request = Object();
+      final generation = _generation;
+      setState(() => _pageRequest = request);
+      try {
+        final page = await widget.node.historicalMessages(
+          _id,
+          leafId: cursor.leaf,
+          beforeId: _prefix?.nextBeforeId ?? cursor.before,
+        );
+        if (!_current(generation) || _pageRequest != request) return;
+        page.checkDisjoint(_snapshotIds);
+        final prefix = _prefix?.extend(page, earlier: true) ?? page;
+        // Pagination is display-only. Keep the live event cursor, pending
+        // dialogs, local echoes and delivery checks on the original transcript.
+        final history = Transcript.fromSnapshot(
+          SessionSnapshot(
+            sessionId: _id,
+            lastSeq: 0,
+            messages: prefix.messages,
+            events: const [],
+            pendingDialogs: const [],
+            hasMore: prefix.nextBeforeId != null,
+          ),
+        );
+        setState(() {
+          _prefix = prefix;
+          _earlierRows = history.timelineRows;
+          _cachedTimeline = null;
+        });
+        _rememberReading();
+        return;
+      } on NodeException catch (error) {
+        if (!_current(generation) || _pageRequest != request) return;
+        if ((error.status != 404 && error.status != 501) ||
+            _access?.snapshotLimit != true) {
+          _actionFailed(error);
+          return;
+        }
+        _historyUnavailable = true;
+        _limit += _prefix?.messages.length ?? 0;
+      } finally {
+        if (mounted && _pageRequest == request) {
+          setState(() => _pageRequest = null);
+        }
+      }
+    }
+    _limit = (_limit + _historyIncrement).clamp(
+      _initialHistoryLimit,
+      _maxHistoryLimit,
+    );
     await _sync();
   }
 
@@ -3440,18 +3801,39 @@ class _ConversationScreenState extends State<ConversationScreen>
 
   Future<void> _showQuestionHistory({
     ({String entryId, String leafId})? initialQuestion,
-  }) => showQuestionHistory(
-    context,
-    node: widget.node,
-    sessionId: _id,
-    nativeHistory: _hasNativeHistory,
-    initialQuestion: initialQuestion,
-    onReturnToLatest: initialQuestion == null ? null : _returnToLatest,
-    messages: _transcript?.messages ?? const [],
-    authorizationLost: widget.authorizationLost,
-    openProjectLink: widget.openProjectLink,
-    forkFromQuestion: _canForkQuestion ? widget.forkFromQuestion : null,
-  );
+  }) async {
+    final generation = _generation;
+    if (_minimal && initialQuestion != null) {
+      await _locateQuestion((
+        message: null,
+        entryId: initialQuestion.entryId,
+        leafId: initialQuestion.leafId,
+      ));
+      return;
+    }
+    final transcript = _windowTranscript ?? _transcript;
+    await showQuestionHistory(
+      context,
+      node: widget.node,
+      sessionId: _id,
+      nativeHistory: _hasNativeHistory,
+      initialQuestion: initialQuestion,
+      onLocate: !_minimal
+          ? null
+          : (target) {
+              if (_current(generation)) unawaited(_locateQuestion(target));
+            },
+      onReturnToLatest: initialQuestion == null && !_minimal
+          ? null
+          : _returnToLatest,
+      messages: transcript == null
+          ? const []
+          : _displayRows(transcript).map((row) => row.message).toList(),
+      authorizationLost: widget.authorizationLost,
+      openProjectLink: widget.openProjectLink,
+      forkFromQuestion: _canForkQuestion ? widget.forkFromQuestion : null,
+    );
+  }
 
   bool get _canMutateQueue => mounted && _actions.mutateQueue;
 
@@ -4163,8 +4545,11 @@ class _ConversationScreenState extends State<ConversationScreen>
       '会话节点 ${widget.node.origin.authority}',
       'Session node ${widget.node.origin.authority}',
     );
+    final searchable = _windowTranscript ?? transcript;
     final canSearch =
-        transcript != null && transcript.messages.length > transcript.toolCount;
+        searchable != null &&
+        (searchable.messages.length > searchable.toolCount ||
+            _earlierRows.isNotEmpty);
     final hasTools = transcript != null && transcript.toolCount > 0;
     final hasQuestions =
         _hasNativeHistory || transcript?.hasUserMessages == true;
@@ -4175,6 +4560,12 @@ class _ConversationScreenState extends State<ConversationScreen>
       bool enabled = true,
     }) => (icon: icon, label: label, open: enabled ? open : null);
     final minimal = WorkPreferences.of(context).minimalActivity;
+    if (_minimal != minimal) {
+      _minimal = minimal;
+      _manualReading = false;
+      _dragLayout = null;
+      if (!minimal && _inWindow) _clearLocation();
+    }
     final changeDisplay = WorkPreferencesScope.maybeOf(context)?.update;
     final shortcuts = [
       if (nodeInMenu)
@@ -4611,16 +5002,20 @@ class _ConversationScreenState extends State<ConversationScreen>
                     !_reading &&
                     _connectionError == null &&
                     (stopping || running && dialogs.isEmpty);
-                final layout = transcript == null
+                final displayed = _windowTranscript ?? transcript;
+                final nextLayout = displayed == null
                     ? null
                     : _timelineItems(
-                        transcript,
+                        displayed,
                         dialogs,
                         tight: tight,
                         railVisible: !_reading && _showHistoryRail,
                         minimal: minimal,
                         stopping: stopping,
                       );
+                _lastLayout = nextLayout;
+                if (dialogs.isNotEmpty) _dragLayout = null;
+                final layout = _dragLayout ?? nextLayout;
                 return Column(
                   children: [
                     if (!showConnection && _loading && transcript != null)
@@ -4636,8 +5031,13 @@ class _ConversationScreenState extends State<ConversationScreen>
                               }
                               return false;
                             },
-                            child: _timeline(transcript, layout, tight: tight),
+                            child: _timeline(displayed, layout, tight: tight),
                           ),
+                          if (_locationRequest != null)
+                            const Align(
+                              alignment: Alignment.topCenter,
+                              child: LinearProgressIndicator(),
+                            ),
                           if (_showLatest &&
                               (_submission._localPrompts.isNotEmpty ||
                                   transcript?.messages.isNotEmpty == true ||
@@ -4831,7 +5231,8 @@ class _ConversationScreenState extends State<ConversationScreen>
             minimal,
             minimal && stopping,
             minimal && transcript.running,
-            minimal && _liveTurnOpen,
+            minimal && transcript.finishing,
+            minimal ? _openLiveTurn : null,
             _submission._activityRevision,
             tight,
             railVisible,
@@ -4844,37 +5245,38 @@ class _ConversationScreenState extends State<ConversationScreen>
     // A cached echo may hide the local bubble, but cannot acknowledge a write,
     // consume the draft or claim the echo before a live snapshot confirms it.
     final cachedEchoes = _showingCache ? <ChatMessage>{} : null;
-    for (final pending in _submission._localPrompts.reversed) {
-      if (cachedEchoes != null &&
-          transcript.cursor > pending.cursor &&
-          pending.takeEcho(transcript, cachedEchoes, preview: true)) {
-        continue;
+    if (!_inWindow) {
+      for (final pending in _submission._localPrompts.reversed) {
+        if (cachedEchoes != null &&
+            transcript.cursor > pending.cursor &&
+            pending.takeEcho(transcript, cachedEchoes, preview: true)) {
+          continue;
+        }
+        final position = pending.positionIn(
+          rows,
+          hasMore: transcript.hasMore,
+          active: identical(pending, _submission._activePrompt),
+        );
+        if (position == null) continue;
+        rows.insert(position, (
+          message: pending.message,
+          previousTodoUpdates: [],
+        ));
       }
-      final position = pending.positionIn(
-        rows,
-        hasMore: transcript.hasMore,
-        active: identical(pending, _submission._activePrompt),
-      );
-      if (position == null) continue;
-      rows.insert(position, (
-        message: pending.message,
-        previousTodoUpdates: [],
-      ));
+      _prependHistory(rows);
     }
-    final hasMore = transcript.hasMore;
+    final hasMore = _hasEarlier;
     final layout = _TimelineItems();
     void addRow(
       TranscriptRow row, {
       bool nested = false,
+      Key? parent,
       bool processOpen = false,
-      Widget? replyFooter,
+      WidgetBuilder? replyFooter,
     }) {
       final message = row.message;
       if (message.isAutoGoal && !identical(message, liveGoal)) return;
-      final key = ValueKey((
-        message.role,
-        message.role == 'compaction' ? message : message.id ?? message,
-      ));
+      final key = _rowKey(message);
       if (railVisible && message.role == 'user') {
         if (message.id case final id?) layout.loadedIds.add(id);
         layout.questions.add((
@@ -4888,8 +5290,10 @@ class _ConversationScreenState extends State<ConversationScreen>
           message: message,
           compact: tight,
           hideThinking: minimal && !processOpen,
-          replyFooter: replyFooter,
-          expandActivity: minimal ? processOpen : widget.expandToolDetails,
+          replyFooter: replyFooter?.call(context),
+          expandActivity: minimal ? false : widget.expandToolDetails,
+          collapseActivity: minimal,
+          progressReply: parent != null && message.role == 'assistant',
           onQuoteInComposer: _submission.sending ? null : _quoteInComposer,
           onRestoreInComposer:
               _submission.sending || _submission._readingAttachments
@@ -4917,8 +5321,15 @@ class _ConversationScreenState extends State<ConversationScreen>
               ?.elapsed
               .compactToolTime,
           earlierTodoUpdates: row.previousTodoUpdates,
-          onToolExpansionChanged: _revealExpansion,
+          onToolExpansionChanged: minimal
+              ? (_, _) => pinActivityRow(
+                  context,
+                  key,
+                  (anchor) => setState(() => _pinActivity(anchor)),
+                )
+              : _revealExpansion,
         );
+        if (parent != null) return _scroll.branch(parent, tile);
         return nested
             ? Padding(
                 padding: const EdgeInsetsDirectional.only(start: 12),
@@ -4931,8 +5342,12 @@ class _ConversationScreenState extends State<ConversationScreen>
         if (streaming) {
           return ListenableBuilder(
             listenable: _replyUpdates,
-            builder: (context, _) =>
-                buildTile(context, transcript.streamingReply ?? message),
+            builder: (context, _) => buildTile(
+              context,
+              _dragLayout == null
+                  ? transcript.streamingReply ?? message
+                  : message,
+            ),
           );
         }
         if (!message.isTool) return buildTile(context, message);
@@ -4950,15 +5365,17 @@ class _ConversationScreenState extends State<ConversationScreen>
       layout.add(key, buildRow);
     }
 
-    if (hasMore) {
+    if (hasMore && !_inWindow) {
       layout.add(
         const ValueKey('earlier-messages'),
         (context) => Align(
           child: TextButton.icon(
             onPressed: _canOpenEarlierMessages ? _openEarlierMessages : null,
-            icon: const Icon(LucideIcons300.history),
+            icon: _pageRequest == null
+                ? const Icon(LucideIcons300.history)
+                : const SizedBox.square(dimension: 16, child: WorkRunningDot()),
             label: Text(
-              _limit >= 2000
+              _limit >= _maxHistoryLimit && !_canPage
                   ? context.tr(
                       '已达可加载的历史上限',
                       'Reached the conversation history limit',
@@ -4970,23 +5387,66 @@ class _ConversationScreenState extends State<ConversationScreen>
       );
     }
     if (minimal) {
+      if (_submission._readingPosition?.key
+          case final ValueKey<(String, Object)> key
+          when _restoreReading && key.value.$1 == 'assistant') {
+        _revealedReply = key;
+      }
       for (final turn in MinimalTurn.split(rows, running: transcript.running)) {
-        _addMinimalTurn(layout, turn, stopping, dialogs.isNotEmpty, (
-          row,
-          open,
-        ) {
-          addRow(
+        final open = turn.live
+            ? _openLiveTurn == turn.key
+            : _submission._openTurns.contains(turn.key);
+        final entry = turn.answer?.entryId ?? turn.answer?.id;
+        addMinimalTurn(
+          turn,
+          scroll: _scroll,
+          open: open,
+          waiting: dialogs.isNotEmpty,
+          finishing: transcript.finishing,
+          stopping: stopping,
+          openFile: widget.openProjectLink,
+          finished: entry == null
+              ? null
+              : _submission._turnTiming.finishedFor(entry)?.elapsed,
+          clock: (style) => _ElapsedLabel(
+            running: true,
+            elapsed: () => _trace.runningDuration,
+            tenthsUntil: 1,
+            label: (_, elapsed) => elapsed == null
+                ? const SizedBox.shrink()
+                : Text(elapsed.compactToolTime, style: style),
+          ),
+          addItem: layout.add,
+          openGroups: _submission._openGroups,
+          revealReply: _revealedReply,
+          pin: (anchor) => setState(() {
+            _cachedTimeline = null;
+            _pinActivity(anchor);
+          }),
+          addMessage: (row, footer, parent) => addRow(
             row,
             processOpen: open,
-            nested: open && turn.hides(row.message),
-            replyFooter:
-                !turn.live &&
-                    turn.files.isNotEmpty &&
-                    identical(row.message, turn.answer)
-                ? _TurnChanges(turn: turn, openFile: widget.openProjectLink)
-                : null,
-          );
-        });
+            parent: parent,
+            replyFooter: footer,
+          ),
+          toggle: (anchor) => setState(() {
+            _pinActivity(anchor);
+            if (open &&
+                turn.rows.any(
+                  (row) => _rowKey(row.message) == _revealedReply,
+                )) {
+              _revealedReply = null;
+            }
+            if (turn.live) {
+              _openLiveTurn = open ? null : turn.key;
+            } else if (open) {
+              _submission._openTurns.remove(turn.key);
+            } else {
+              _submission._openTurns.add(turn.key);
+            }
+            _cachedTimeline = null;
+          }),
+        );
       }
     } else if (widget.aggregateTools) {
       for (final group in transcriptActivityGroups(rows)) {
@@ -5048,68 +5508,36 @@ class _ConversationScreenState extends State<ConversationScreen>
     return layout;
   }
 
-  void _addMinimalTurn(
-    _TimelineItems layout,
-    MinimalTurn turn,
-    bool stopping,
-    bool waiting,
-    void Function(TranscriptRow, bool) addRow,
-  ) {
-    final open = turn.live
-        ? _liveTurnOpen
-        : _submission._openTurns.contains(turn.key);
-    void toggle() {
-      setState(() {
-        if (turn.live) {
-          _liveTurnOpen = !open;
-        } else if (open) {
-          _submission._openTurns.remove(turn.key);
-        } else {
-          _submission._openTurns.add(turn.key);
-        }
-        _cachedTimeline = null;
-      });
+  void _closeLiveTurn() {
+    if (_openLiveTurn != null &&
+        _historyAnchor == null &&
+        !_inWindow &&
+        _scroll.hasClients &&
+        _scroll.position.hasContentDimensions &&
+        _scroll.position.extentAfter <= precisionErrorTolerance) {
+      _manualReading = false;
     }
+    _openLiveTurn = null;
+  }
 
-    void addHeader() {
-      final entry = turn.answer?.entryId ?? turn.answer?.id;
-      layout.add(
-        ValueKey(('process', turn.key)),
-        (_) => Builder(
-          builder: (context) => _MinimalActivity(
-            turn: turn,
-            trace: _trace,
-            stopping: stopping,
-            waiting: waiting,
-            open: open,
-            finished: entry == null
-                ? null
-                : _submission._turnTiming.finishedFor(entry)?.elapsed,
-            toggle: () {
-              _revealExpansion(context, !open, groupRows: turn.rows.length);
-              toggle();
-            },
-          ),
-        ),
-      );
-    }
-
-    var needsHeader = turn.live || turn.hasProcess;
-    for (final row in turn.rows) {
-      final message = row.message;
-      if (needsHeader && (message.role == 'assistant' || message.isTool)) {
-        needsHeader = false;
-        addHeader();
+  void _pinActivity(ActivityAnchor? anchor) {
+    if (anchor == null) return;
+    _followRevision++;
+    _dragLayout = null;
+    _manualReading = true;
+    _scroll.anchor = anchor;
+    final pending = _pendingExpansion = Object();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingExpansion != pending) return;
+      _pendingExpansion = null;
+      if (!_inWindow && _historyAnchor == null && _scroll.hasClients) {
+        _manualReading =
+            _openLiveTurn != null ||
+            _scroll.position.extentAfter > precisionErrorTolerance;
       }
-      if (open || !turn.hides(message)) addRow(row, open);
-    }
-    if (needsHeader) addHeader();
-    if (!turn.live && turn.answer == null && turn.files.isNotEmpty) {
-      layout.add(
-        ValueKey(('turn-files', turn.key)),
-        (context) => _TurnChanges(turn: turn, openFile: widget.openProjectLink),
-      );
-    }
+      _updateLatestShortcut();
+      _rememberReading();
+    });
   }
 
   Widget _timeline(
@@ -5144,11 +5572,45 @@ class _ConversationScreenState extends State<ConversationScreen>
         ),
       );
     }
-    final hasMore = transcript.hasMore;
+    final hasMore = _inWindow || _hasEarlier;
     final questions = layout.questions;
     final loadedIds = layout.loadedIds;
     final indices = layout.indices;
-    final anchor = indices[_historyAnchor];
+    final minimal = WorkPreferences.of(context).minimalActivity;
+    if (_restoreReading) {
+      if (!_showingCache) _restoreReading = false;
+      final saved = _submission._readingPosition;
+      if (saved != null && indices.containsKey(saved.key)) {
+        _scroll.anchor = saved;
+        _manualReading = _minimal;
+        _showLatest = true;
+      } else if (saved != null && !_showingCache) {
+        final key = saved.key;
+        if (_canPage &&
+            key is ValueKey<(String, Object)> &&
+            key.value.$2 is String &&
+            (key.value.$1 == 'user' || key.value.$1 == 'assistant')) {
+          final revision = _followRevision;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && revision == _followRevision && _canPage) {
+              unawaited(
+                _readWindow(
+                  _historyCursor!.leaf,
+                  anchor: key.value.$2 as String,
+                  restore: saved,
+                ),
+              );
+            }
+          });
+        } else {
+          _storeReading(null);
+        }
+      }
+    }
+    final activity = _scroll.anchor;
+    final activityIndex = indices[activity?.key];
+    if (activityIndex == null) _scroll.anchor = null;
+    final anchor = activityIndex ?? indices[_historyAnchor];
     final marks = !railVisible || _olderQuestions.isEmpty
         ? questions
         : [
@@ -5164,10 +5626,11 @@ class _ConversationScreenState extends State<ConversationScreen>
             ...questions,
           ];
     final canLoadEarlier =
+        !_inWindow &&
         hasMore &&
         (_hasNativeHistory && !_historyUnavailable
             ? !_historyEnd
-            : _limit < 2000 && _access?.snapshotLimit == true);
+            : _limit < _maxHistoryLimit && _access?.snapshotLimit == true);
     final showRail = railVisible && (marks.isNotEmpty || canLoadEarlier);
     final padding = EdgeInsetsDirectional.fromSTEB(
       showRail ? ConversationHistoryRail.width : 18,
@@ -5177,18 +5640,44 @@ class _ConversationScreenState extends State<ConversationScreen>
     );
     Widget row(BuildContext context, int index) {
       final item = items[index];
-      return KeyedSubtree(key: item.key, child: item.builder(context));
+      return _TimelineRow(
+        key: item.key,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Builder(builder: item.builder),
+            if (_highlight == item.key)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    key: const ValueKey('timeline-highlight'),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.06),
+                      border: BorderDirectional(
+                        start: BorderSide(
+                          color: Theme.of(context).colorScheme.primary,
+                          width: _locationMarkerWidth,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
     }
 
     const center = ValueKey('conversation-history-anchor');
     final historyPhysics = hasMore
         ? const AlwaysScrollableScrollPhysics()
         : null;
-    final timeline = anchor == null
+    Widget timeline(double height) => anchor == null
         ? ListView.builder(
             controller: _scroll,
             reverse: true,
-            shrinkWrap: !hasMore,
+            shrinkWrap: !hasMore && !minimal,
             physics: historyPhysics,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: padding,
@@ -5201,7 +5690,15 @@ class _ConversationScreenState extends State<ConversationScreen>
                 row(context, items.length - 1 - index),
           )
         : CustomScrollView(
+            key: ValueKey((
+              activityIndex == null ? null : activity,
+              _historyAnchor,
+              _locationRevision,
+            )),
             controller: _scroll,
+            anchor: activityIndex == null || height <= 0
+                ? 0
+                : (activity!.top / height).clamp(0.0, 1.0),
             center: center,
             physics: historyPhysics,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -5243,7 +5740,7 @@ class _ConversationScreenState extends State<ConversationScreen>
               builder: (_, bounds) => ToolDetailBounds(
                 timelineHeight: bounds.maxHeight,
                 showLatest: _showLatest,
-                child: timeline,
+                child: timeline(bounds.maxHeight),
               ),
             ),
           ),
@@ -5251,19 +5748,17 @@ class _ConversationScreenState extends State<ConversationScreen>
         if (showRail)
           ConversationHistoryRail(
             marks: marks,
-            active: anchor == null ? questions.lastOrNull?.id : _historyAnchor,
-            followingLatest: anchor == null,
+            active: _historyAnchor ?? questions.lastOrNull?.id,
+            followingLatest:
+                _historyAnchor == null &&
+                (activityIndex == null || !_showLatest),
             latestRevision: _historyLatestRevision,
             loadEarlier: canLoadEarlier
                 ? () => _loadHistoryMarks(loadedIds.firstOrNull)
                 : null,
             onSelect: (mark) {
               if (mark.id case final Key key) {
-                if (_scroll.hasClients) _scroll.jumpTo(0);
-                setState(() {
-                  _historyAnchor = key;
-                  _showLatest = true;
-                });
+                _locateKey(key);
               } else if (_historyLeaf case final leaf?) {
                 unawaited(
                   _showQuestionHistory(

@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:work_mobile/src/conversation/draft_attachment.dart';
+import 'package:work_mobile/src/conversation/minimal_activity.dart';
 import 'package:work_mobile/src/conversation/transcript.dart';
+import 'package:work_mobile/src/work_controls.dart';
 import 'package:work_mobile/src/node/work_node.dart';
 import 'package:work_mobile/src/work_preferences.dart';
 
@@ -11,6 +13,201 @@ import 'content_actions_test.dart'
     show captureCopies, chooseMessageAction, message, showContent;
 
 void main() {
+  testWidgets('minimal menu preserves Markdown copy and edit actions', (
+    t,
+  ) async {
+    final copies = captureCopies(t);
+    String? edited;
+    const source = '**Hello** `world`';
+    await showContent(
+      t,
+      Column(
+        children: [
+          ChatMessageTile(
+            message: message({'role': 'user', 'content': 'prompt'}),
+            collapseActivity: true,
+            onEditInComposer: (v) => edited = v,
+          ),
+          ChatMessageTile(
+            message: message({'role': 'assistant', 'content': source}),
+            collapseActivity: true,
+          ),
+        ],
+      ),
+      preferences: const WorkPreferences(minimalActivity: true),
+    );
+    expect(find.byTooltip('Copy reply as Markdown'), findsNothing);
+    expect(find.byTooltip('Edit in composer'), findsNothing);
+    await t.tap(find.byTooltip('Message actions'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Edit in composer'));
+    await t.pumpAndSettle();
+    expect(edited, 'prompt');
+    await t.tap(find.byTooltip('Reply actions'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Copy reply as Markdown'));
+    await t.pumpAndSettle();
+    expect(copies, [source]);
+  });
+
+  testWidgets(
+    'minimal stream holds unfinished table and fence markers until complete',
+    (t) async {
+      final tr = Transcript.fromSnapshot(
+        const SessionSnapshot(
+          sessionId: 'chat',
+          lastSeq: 0,
+          status: 'running',
+          messages: [],
+          events: [],
+          pendingDialogs: [],
+          hasMore: false,
+        ),
+      );
+      var seq = 0;
+      Future<String> append(String delta) async {
+        tr.apply(
+          WireEvent(
+            type: 'message_update',
+            seq: ++seq,
+            data: {'eventType': 'text_delta', 'delta': delta},
+          ),
+        );
+        await showContent(
+          t,
+          SingleChildScrollView(
+            child: ChatMessageTile(
+              message: tr.streamingReply!,
+              collapseActivity: true,
+            ),
+          ),
+          preferences: const WorkPreferences(minimalActivity: true),
+        );
+        return t.widget<MarkdownBody>(find.byType(MarkdownBody)).data;
+      }
+
+      const header = '| Name | Result |\n';
+      expect(await append('$header| -'), header);
+      expect(await append('-- | --- |'), header);
+      expect(
+        await append('\n| a | ok |\n\n```text\n| a | b |\n| --- | --- |'),
+        endsWith('| --- | --- |'),
+      );
+      expect(await append('\n``'), endsWith('| --- | --- |\n'));
+      expect(tr.streamingReply!.text, endsWith('``'));
+      expect(await append('`\n\ncomplete'), tr.streamingReply!.text);
+      expect(find.text('complete'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'minimal groups count distinct known paths and fall back for failures',
+    (t) async {
+      await showContent(t, const SizedBox());
+      final context = t.element(find.byType(Scaffold));
+      TranscriptRow call(
+        String id,
+        String name,
+        String path, {
+        bool failed = false,
+        bool redacted = false,
+      }) => (
+        message: message({
+          'role': 'toolResult',
+          'toolCallId': id,
+          'toolName': name,
+          'arguments': {'path': path, if (redacted) 'redacted': true},
+          'isError': failed,
+          'content': 'done',
+        }),
+        previousTodoUpdates: const <ChatMessage>[],
+      );
+      final a = call('a', 'read', 'lib/a.dart');
+      final b = call('b', 'read', 'lib/a.dart');
+      expect(minimalGroupSummary(context, [a, b]), 'Read 1 file');
+      expect(
+        minimalGroupSummary(context, [a, call('space', 'read', 'lib/a.dart ')]),
+        'Read 2 files',
+      );
+      for (final uncertain in [
+        call('masked', 'read', 'lib/a.dart', redacted: true),
+        call('control', 'read', 'lib/\na.dart'),
+        call('empty', 'read', ''),
+      ]) {
+        expect(minimalGroupSummary(context, [a, uncertain]), 'Read files ×2');
+      }
+      expect(
+        minimalGroupSummary(context, [a, b, call('c', 'read', 'test/a.dart')]),
+        'Read 2 files',
+      );
+      expect(
+        minimalGroupSummary(context, [
+          a,
+          call('d', 'read', 'lib/a.dart', failed: true),
+        ]),
+        'Read files ×2',
+      );
+      expect(
+        minimalGroupSummary(context, [
+          call('1', 'bash', ''),
+          call('2', 'bash', ''),
+        ]),
+        'Ran 2 commands',
+      );
+    },
+  );
+
+  testWidgets(
+    'minimal branches fade without moving and honor disabled animations',
+    (t) async {
+      final opacityValue = AnimationController(
+        vsync: t,
+        duration: workDisclosureDuration,
+      );
+      addTearDown(opacityValue.dispose);
+      Future<void> render(bool reduce) async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(disableAnimations: reduce),
+              child: Scaffold(
+                body: ActivityBranch(
+                  opacity: opacityValue,
+                  child: const WorkDisclosureChevron(
+                    expanded: true,
+                    animate: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await render(false);
+      final branch = find.byType(ActivityBranch);
+      final opacity = find.descendant(
+        of: branch,
+        matching: find.byType(FadeTransition),
+      );
+      final y = t.getTopLeft(branch).dy;
+      opacityValue.forward();
+      await t.pump();
+      await t.pump(workDisclosureDuration ~/ 2);
+      expect(
+        t.widget<FadeTransition>(opacity).opacity.value,
+        inExclusiveRange(0, 1),
+      );
+      expect(t.getTopLeft(branch).dy, y);
+      await t.pumpAndSettle();
+      expect(t.widget<FadeTransition>(opacity).opacity.value, 1);
+      expect(find.byType(AnimatedRotation), findsOneWidget);
+      await render(true);
+      expect(opacity, findsNothing);
+      expect(find.byType(AnimatedRotation), findsNothing);
+    },
+  );
+
   test(
     'restore keeps over-limit text intact and accepts eight files',
     () async {

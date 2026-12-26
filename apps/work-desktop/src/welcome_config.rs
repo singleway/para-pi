@@ -6,6 +6,21 @@ use work_core::api::ProviderCatalog;
 use super::{Choice, Choices, ConfigField, Panel, Shell, field_index};
 use crate::shell::provider_settings::configured_model_options;
 
+pub(super) fn configured_models(catalog: &ProviderCatalog) -> Choices {
+    configured_model_options(catalog)
+        .into_iter()
+        .map(|((provider, id), label)| {
+            (
+                Choice::Model {
+                    provider: provider.into(),
+                    id: id.into(),
+                },
+                label.into(),
+            )
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct Welcome {
     projects: HashMap<usize, [Option<Choice>; 2]>,
@@ -40,18 +55,7 @@ impl Welcome {
         field: ConfigField,
     ) -> Choices {
         if field == ConfigField::Model {
-            return configured_model_options(catalog)
-                .into_iter()
-                .map(|((provider, id), label)| {
-                    (
-                        Choice::Model {
-                            provider: provider.into(),
-                            id: id.into(),
-                        },
-                        label.into(),
-                    )
-                })
-                .collect();
+            return configured_models(catalog);
         }
         let target = match self.choice(Some(project), ConfigField::Model) {
             Some(Choice::Model { provider, id }) => Some((provider.as_str(), id.as_str())),

@@ -1358,22 +1358,19 @@ impl WorkspaceClient {
         }
     }
 
-    pub(crate) async fn snapshot_stream(
-        &self,
-        session_id: &str,
-    ) -> Result<(Snapshot, EventStream, crate::SessionAccess), ClientError> {
-        let access = self.session_access(session_id).await?;
-        let (snapshot, stream) = self
-            .snapshot_stream_with_access(session_id, &access)
-            .await?;
-        Ok((snapshot, stream, access))
+    pub(super) fn remote_client(&self) -> Option<&WorkClient> {
+        match self {
+            Self::Remote(client) => Some(client),
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            Self::Local(_) => None,
+        }
     }
 
     async fn snapshot_stream_with_access(
         &self,
         session_id: &str,
         access: &crate::SessionAccess,
-    ) -> Result<(Snapshot, EventStream), ClientError> {
+    ) -> Result<(Snapshot, crate::SessionStream), ClientError> {
         let in_process_stream: Option<EventStream> = match self {
             // HTTP clients, including local control, subscribe at the snapshot
             // cursor to keep covered history out of the bounded WebSocket queue.
@@ -1389,7 +1386,9 @@ impl WorkspaceClient {
         };
         let after = snapshot.last_seq;
         let Some(stream) = in_process_stream else {
-            return Ok((snapshot, self.subscribe(session_id, after).await?));
+            let client = self.remote_client().expect("remote subscription");
+            let stream = crate::realtime_subscribe(client, session_id, after).await?;
+            return Ok((snapshot, stream));
         };
         let stream = stream.filter_map(move |event| async move {
             match &event {
@@ -1405,7 +1404,13 @@ impl WorkspaceClient {
                 _ => Some(event),
             }
         });
-        Ok((snapshot, Box::pin(stream)))
+        Ok((
+            snapshot,
+            crate::SessionStream {
+                events: Box::pin(stream),
+                origin: None,
+            },
+        ))
     }
     pub async fn connect_session(
         &self,
@@ -1414,13 +1419,13 @@ impl WorkspaceClient {
         let session_id = session_id.into();
         self.open_session(&session_id).await?;
         let access = self.session_access(&session_id).await?;
-        self.connection_from_access(session_id, &access).await
+        self.subscribe_open_session(session_id, &access).await
     }
 
     /// Reuse the access observed for this exact session during the current open.
     /// The caller must discard it on a session/node generation change. This is
     /// capability negotiation, not authorization; all owner checks still apply.
-    /// Reconnects independently refresh access through `snapshot_stream`.
+    /// Reconnects independently refresh access through the session access endpoint.
     pub async fn connect_session_with_access(
         &self,
         session_id: impl Into<String>,
@@ -1428,19 +1433,53 @@ impl WorkspaceClient {
     ) -> Result<SessionConnection, ClientError> {
         let session_id = session_id.into();
         self.open_session(&session_id).await?;
-        self.connection_from_access(session_id, access).await
+        self.subscribe_open_session(session_id, access).await
     }
 
-    async fn connection_from_access(
+    /// Read and subscribe to an explicitly opened session. Access must come
+    /// from this session on this connection. Repeating this read never replays
+    /// the open command or any user submission.
+    pub async fn subscribe_open_session(
         &self,
         session_id: String,
         access: &crate::SessionAccess,
     ) -> Result<SessionConnection, ClientError> {
-        let (mut snapshot, stream) = self
+        let (snapshot, stream) = self
             .snapshot_stream_with_access(&session_id, access)
             .await?;
+        self.bind_session_stream(session_id, access, snapshot, stream)
+            .await
+    }
+
+    pub(super) async fn bind_session_stream(
+        &self,
+        session_id: String,
+        access: &crate::SessionAccess,
+        mut snapshot: Snapshot,
+        stream: crate::SessionStream,
+    ) -> Result<SessionConnection, ClientError> {
+        if snapshot.session_id != session_id {
+            return Err(ClientError::ProtocolMismatch("snapshot session".into()));
+        }
+        let event_epoch = snapshot
+            .event_epoch
+            .take()
+            .filter(|epoch| !epoch.is_empty());
+        let mut events = stream.events.peekable();
+        if stream.origin.is_some()
+            && !self.is_local()
+            && let Some(epoch) = event_epoch.as_deref()
+        {
+            // Verify the first frame before publishing a snapshot. Keep ready
+            // in the stream for consumers of the existing connection API.
+            crate::session_sync::verify_ready(&mut events, epoch).await?;
+        }
         let pending_dialogs = snapshot_dialogs(&snapshot);
         let message_page_info = MessagePageInfo::from_snapshot(&snapshot);
+        let persisted_tail = message_page_info
+            .first_id
+            .as_ref()
+            .and(snapshot.last_id.clone());
         let (messages, projection, identity) = connection_snapshot(&mut snapshot)?;
         let reconnecting = projection.connection != work_core::ConnectionState::Online;
         Ok(SessionConnection {
@@ -1448,7 +1487,10 @@ impl WorkspaceClient {
             session_id,
             projection,
             settlement: super::SessionSettlement::from_snapshot(&snapshot),
-            stream: stream.peekable(),
+            stream: events,
+            origin: stream.origin,
+            event_epoch,
+            persisted_tail,
             access: access.clone(),
             message_page_info,
             history_len: messages.len(),

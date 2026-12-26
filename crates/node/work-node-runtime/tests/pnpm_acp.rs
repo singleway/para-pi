@@ -95,3 +95,80 @@ done
         fs::remove_file(node).unwrap();
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn custom_agent_probes_preserve_argument_boundaries_and_legacy_paths() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use work_node_runtime::managed_acp::{AgentProfile, Check, check_connection, check_custom};
+    const CHILD: &str = "WORK_TEST_CUSTOM_ACP_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let workspace = work_node_runtime::workspace::LocalWorkspace::new(
+            std::env::current_exe().unwrap(),
+            std::path::PathBuf::from(root).join("data"),
+        )
+        .unwrap();
+        let catalog = workspace.agent_backends().await.unwrap();
+        let demo = catalog.iter().find(|a| a.id == "demo").unwrap();
+        assert_eq!(demo.name, "测试 Agent");
+        assert!(demo.available);
+        let id = workspace
+            .create_session_with_backend(None, "demo")
+            .await
+            .unwrap();
+        let binding = workspace.session_agent_binding(&id).await.unwrap();
+        assert_eq!(binding.backend, "demo");
+        assert_eq!(binding.external_session_id.as_deref(), Some("fixture"));
+        workspace.shutdown().await;
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("agent with spaces");
+    let settings = dir.path().join("settings.json");
+    fs::write(&program, r#"#!/bin/sh
+if [ "${0##*/}" != legacy ]; then
+    [ "$#" -eq 3 ] && [ "$1" = '--acp' ] && [ "$2" = '中文 a b' ] && [ "$3" = '--acp' ] || exit 2
+fi
+while read -r line; do
+  case "$line" in
+    *initialize*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}' ;;
+    *session/new*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}' ;;
+    *session/prompt*) exit 3 ;;
+  esac
+done
+"#).unwrap();
+    let profile = AgentProfile {
+        name: "测试 Agent".into(),
+        args: vec!["--acp".into(), "中文 a b".into(), "--acp".into()],
+    };
+    assert_eq!(check_custom(&program, &profile).await, Check::Failed);
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(check_custom(&program, &profile).await, Check::Ready);
+    assert!(!settings.exists());
+    let legacy = dir.path().join("legacy");
+    fs::copy(&program, &legacy).unwrap();
+    let config = serde_json::json!({
+        "agentCliPaths":{"demo":program,"legacy":legacy},
+        "agentProfiles":{"demo":profile}
+    });
+    fs::write(&settings, config.to_string()).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "custom_agent_probes_preserve_argument_boundaries_and_legacy_paths",
+            "--nocapture",
+        ])
+        .env(CHILD, dir.path())
+        .env(work_downloads::DESKTOP_SETTINGS_ENV, &settings)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    for id in ["demo", "legacy"] {
+        assert_eq!(check_connection(&settings, id).await, Check::Ready);
+    }
+    assert_eq!(check_connection(&settings, "unknown").await, Check::Failed);
+}

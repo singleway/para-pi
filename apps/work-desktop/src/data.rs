@@ -23,10 +23,14 @@ use work_viewmodel::observability::metrics::{Context, MessageUsage, Metrics};
 #[cfg(feature = "agent-flow-preview")]
 pub(crate) mod agent_flow;
 pub(crate) mod goal;
+pub(crate) mod node_login;
 pub(crate) mod plugin_project;
 pub(crate) mod plugin_sessions;
 pub(crate) mod project_session;
 mod project_task;
+pub(crate) mod remote_pages;
+mod session_open;
+pub(crate) use session_open::{SessionLoad, SessionSync};
 #[path = "resource_skill_files.rs"]
 mod resource_skill_files;
 #[cfg(unix)]
@@ -452,6 +456,9 @@ pub(crate) struct NodeAuthorization {
     pub(crate) expires_at: Option<u64>,
     pub(crate) certificate_pin: Option<String>,
     pub(crate) invitation: Option<InvitationBridge>,
+    pub(crate) pairing: bool,
+    pub(crate) bridge: Option<InvitationBridge>,
+    pub(crate) remember: bool,
 }
 
 impl NodeAuthorization {
@@ -464,52 +471,10 @@ impl NodeAuthorization {
     }
 }
 
-async fn redeem_node_invitation(
-    origin: &str,
-    pin: &str,
-    code: &NodeAuthorization,
-    bridge: &InvitationBridge,
-) -> Result<(work_client::WorkClient, work_host::node_client::Connection), String> {
-    use ring::{
-        rand::SystemRandom,
-        signature::{Ed25519KeyPair, KeyPair},
-    };
-    use work_viewmodel::connection::with_timeout;
-
-    if code.expired() {
-        return Err("邀请已过期，请获取新的邀请。".into());
-    }
-    let client = work_client::WorkClient::new_with_certificate_pin(origin, pin)
-        .map_err(|_| "邀请的节点地址或证书指纹无效。")?;
-    let (client, _temporary) =
-        work_host::node_client::connect_invitation(client, origin, bridge).await?;
-    if with_timeout(client.qr_authorization_node())
-        .await?
-        .ok()
-        .flatten()
-        .as_deref()
-        != Some(code.node_id.as_str())
-    {
-        return Err("无法核对受邀节点的身份，请检查连接和邀请。".into());
-    }
-    let document =
-        Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| "无法生成设备凭据。")?;
-    let key = Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|_| "无法读取设备凭据。")?;
-    let public_key = key
-        .public_key()
-        .as_ref()
-        .try_into()
-        .map_err(|_| "设备公钥无效。")?;
-    if code.expired() {
-        return Err("邀请已过期，请获取新的邀请。".into());
-    }
-    let stable = with_timeout(client.redeem_device_invitation(&code.ticket, public_key))
-        .await?
-        .map_err(|_| "邀请授权失败，可能已使用、过期或撤销。")?;
-    if stable.channel == bridge.channel {
-        return Err("节点未返回有效的邀请连接。".into());
-    }
-    work_host::node_client::connect_invitation(client, origin, &stable).await
+pub(crate) struct OpenedNode {
+    pub snapshot: Snapshot,
+    pub node: Node,
+    pub grant: Option<node_login::Grant>,
 }
 
 #[derive(Clone)]
@@ -538,6 +503,14 @@ impl Prompt {
 }
 
 pub(super) enum NodeOpenError {
+    IdentityChanged,
+    IdentityUnavailable,
+    LoginRejected,
+    AccessDenied,
+    RateLimited,
+    LoginUnconfirmed,
+    ResumeFailed,
+    AuthorizationFailed,
     VerificationCodeRequired,
     Other(String),
 }
@@ -550,6 +523,7 @@ impl From<String> for NodeOpenError {
 
 #[derive(Clone)]
 pub struct Node {
+    pages: Arc<remote_pages::Cache>,
     #[cfg(feature = "agent-flow-preview")]
     flows: agent_flow::Registry,
     client: WorkspaceClient,
@@ -561,10 +535,16 @@ pub struct Node {
 impl Node {
     #[cfg(all(test, feature = "ui-tests"))]
     pub(super) fn column_test_node() -> Self {
+        Self::remote_test_node("http://127.0.0.1:0")
+    }
+
+    #[cfg(all(test, feature = "ui-tests"))]
+    pub(super) fn remote_test_node(origin: &str) -> Self {
         Self {
-            client: WorkspaceClient::new("http://127.0.0.1:0").unwrap(),
+            client: WorkspaceClient::new(origin).unwrap(),
             #[cfg(feature = "agent-flow-preview")]
             flows: Default::default(),
+            pages: Default::default(),
             _connection: None,
             certificate_pin: None,
             runtime: Arc::new(Self::runtime().unwrap()),
@@ -628,6 +608,7 @@ impl Node {
                 runtime: Arc::new(runtime),
                 #[cfg(feature = "agent-flow-preview")]
                 flows: Default::default(),
+                pages: Default::default(),
                 _connection: Some(Arc::new(connection)),
                 certificate_pin,
             },
@@ -662,6 +643,7 @@ impl Node {
                 runtime: Arc::new(runtime),
                 #[cfg(feature = "agent-flow-preview")]
                 flows: Default::default(),
+                pages: Default::default(),
                 _connection: None,
                 certificate_pin: None,
             },
@@ -681,72 +663,83 @@ impl Node {
         expected: Option<String>,
         credential: Option<String>,
         verification_code: Option<String>,
-        authorization: Option<NodeAuthorization>,
+        login: node_login::Login,
         certificate_pin: Option<String>,
-    ) -> Result<Option<(Snapshot, Self)>, NodeOpenError> {
-        use work_viewmodel::connection::{ConnectionOutcome, open_with_code, with_timeout};
+        syncing: oneshot::Sender<()>,
+    ) -> Result<Option<OpenedNode>, NodeOpenError> {
+        use work_viewmodel::connection::{
+            ConnectionOutcome, open_with_progress, sync_read, with_timeout,
+        };
 
         let runtime = Self::runtime()?;
-        let pin = authorization
-            .as_ref()
-            .and_then(|code| code.certificate_pin.clone())
-            .or(certificate_pin);
-        let using_invitation = authorization
-            .as_ref()
-            .is_some_and(|code| code.invitation.is_some());
-        let (client, connection) = match (authorization.as_ref(), pin.as_deref()) {
-            (Some(code), Some(pin)) if let Some(bridge) = &code.invitation => {
-                runtime.block_on(redeem_node_invitation(&origin, pin, code, bridge))?
-            }
-            _ => runtime.block_on(work_host::node_client::connect(&origin, pin.as_deref()))?,
+        use node_login::Login;
+        let expected = match &login {
+            Login::Code(code) => Some(code.node_id.clone()),
+            _ => expected,
         };
-        let client = WorkspaceClient::Remote(client);
-        let using_authorization = authorization.is_some();
-        let expected = authorization
-            .as_ref()
-            .map(|code| code.node_id.clone())
-            .or(expected);
-        let opened = runtime.block_on(async {
-            if let Some(code) = authorization.filter(|_| !using_invitation) {
-                if code.expired() {
-                    return Err("授权已过期，请重新扫码。".into());
-                }
-                let authorized = with_timeout(async {
-                    if client.qr_authorization_node().await?.as_deref() != Some(&code.node_id)
-                        || code.expired()
-                    {
-                        return Ok(false);
+        let (client, connection, pin, confirmed_auth, grant) = runtime.block_on(async {
+            let authorized = match login {
+                Login::Plain(bridge) => {
+                    let (client, connection) =
+                        node_login::route(&origin, certificate_pin.as_deref(), bridge.as_ref())
+                            .await?;
+                    if let Some(expected) = expected.as_deref() {
+                        let observed = with_timeout(sync_read(|| client.node_identity()))
+                            .await?
+                            .map_err(|_| NodeOpenError::IdentityUnavailable)?;
+                        if observed != expected {
+                            return Err(NodeOpenError::IdentityChanged);
+                        }
                     }
-                    client
-                        .redeem_qr_authorization(&code.ticket)
-                        .await
-                        .map(|auth| auth.authenticated)
-                })
-                .await;
-                if !matches!(authorized, Ok(Ok(true))) {
-                    return Err("授权失败，请生成新的二维码后重试。".into());
+                    let auth = match credential.as_deref() {
+                        Some(value) => Some(
+                            node_login::sign_in(&client, value, verification_code.as_deref())
+                                .await?,
+                        ),
+                        None => None,
+                    };
+                    let grant = certificate_pin
+                        .clone()
+                        .map(|pin| node_login::Grant::PinnedPassword { pin, bridge });
+                    return Ok((client, connection, certificate_pin, auth, grant));
                 }
-            } else if !using_invitation && let Some(expected) = expected.as_deref() {
-                let observed = with_timeout(client.node_identity()).await?.ok();
-                if observed.as_deref() != Some(expected) {
-                    return Err("发现的节点身份已变化，请刷新附近节点。".into());
+                Login::Code(code) => with_timeout(node_login::authorize(&origin, code)).await??,
+                Login::Resume(grant) => {
+                    with_timeout(node_login::resume(
+                        &origin,
+                        expected.as_deref().ok_or(NodeOpenError::ResumeFailed)?,
+                        &grant,
+                    ))
+                    .await??
                 }
-            }
-            open_with_code(client.clone(), credential, verification_code).await
+            };
+            Ok((
+                authorized.client,
+                authorized.connection,
+                authorized.pin,
+                Some(authorized.auth),
+                authorized.grant,
+            ))
+        })?;
+        let client = WorkspaceClient::Remote(client);
+        let opened = runtime.block_on(async {
+            open_with_progress(client.clone(), None, None, confirmed_auth, || {
+                let _ = syncing.send(());
+            })
+            .await
         })?;
         match opened {
-            ConnectionOutcome::PasswordRequired(_) if using_authorization => Err(
-                NodeOpenError::Other("节点未确认授权，请生成新的二维码后重试。".into()),
-            ),
             ConnectionOutcome::PasswordRequired(_) => Ok(None),
             ConnectionOutcome::VerificationCodeRequired => {
                 Err(NodeOpenError::VerificationCodeRequired)
             }
             ConnectionOutcome::Ready(workspace) => {
                 if expected.is_some() && expected != workspace.node_id {
-                    return Err(NodeOpenError::Other(
-                        "发现的节点身份已变化，请刷新附近节点。".into(),
-                    ));
+                    return Err(if workspace.node_id.is_some() {
+                        NodeOpenError::IdentityChanged
+                    } else {
+                        NodeOpenError::IdentityUnavailable
+                    });
                 }
                 let snapshot = Snapshot::connected(
                     origin,
@@ -755,31 +748,80 @@ impl Node {
                     workspace.projects,
                     workspace.sessions,
                 );
-                Ok(Some((
+                Ok(Some(OpenedNode {
                     snapshot,
-                    Self {
+                    grant,
+                    node: Self {
                         client,
                         runtime: Arc::new(runtime),
                         #[cfg(feature = "agent-flow-preview")]
                         flows: Default::default(),
+                        pages: Default::default(),
                         _connection: Some(Arc::new(connection)),
                         certificate_pin: pin,
                     },
-                )))
+                }))
             }
         }
     }
 
-    pub(super) fn read_remote_health(&self) -> JoinHandle<bool> {
+    pub(super) fn realtime_latency(&self) -> Option<watch::Receiver<Option<Duration>>> {
+        match &self.client {
+            WorkspaceClient::Remote(client) => client.realtime_latency(),
+            WorkspaceClient::Local(_) => None,
+        }
+    }
+
+    const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+
+    pub(super) fn check_remote_login(
+        &self,
+        identity: String,
+    ) -> JoinHandle<Result<bool, NodeOpenError>> {
         let client = self.client.clone();
         self.runtime.spawn(async move {
-            tokio::time::timeout(Duration::from_secs(3), async {
-                let (health, auth) = tokio::join!(client.health(), client.auth());
-                health.is_ok_and(|health| health.ok)
-                    && auth.is_ok_and(|auth| !auth.required || auth.authenticated)
+            let WorkspaceClient::Remote(client) = client else {
+                return Ok(false);
+            };
+            tokio::time::timeout(
+                Self::HEALTH_TIMEOUT,
+                node_login::check_login(&client, &identity),
+            )
+            .await
+            .unwrap_or(Ok(false))
+        })
+    }
+
+    pub(super) fn read_remote_health(
+        &self,
+        recovering: Option<String>,
+    ) -> JoinHandle<Option<Duration>> {
+        let client = self.client.clone();
+        self.runtime.spawn(async move {
+            tokio::time::timeout(Self::HEALTH_TIMEOUT, async {
+                if let (Some(expected), WorkspaceClient::Remote(remote)) = (recovering, &client) {
+                    let start = Instant::now();
+                    return node_login::check_login(remote, &expected)
+                        .await
+                        .ok()?
+                        .then(|| start.elapsed());
+                }
+                // Before a conversation is open, time just the existing health
+                // round trip. The parallel auth read still gates online status.
+                let probe = async {
+                    let start = Instant::now();
+                    client
+                        .health()
+                        .await
+                        .is_ok_and(|health| health.ok)
+                        .then(|| start.elapsed())
+                };
+                let (elapsed, auth) = tokio::join!(probe, client.auth());
+                elapsed.filter(|_| auth.is_ok_and(|auth| !auth.required || auth.authenticated))
             })
             .await
-            .unwrap_or(false)
+            .ok()
+            .flatten()
         })
     }
 
@@ -1637,6 +1679,21 @@ impl Node {
         })
     }
 
+    pub(super) fn read_operation_tail(
+        &self,
+        session: String,
+        limit: u64,
+        deadline: Duration,
+    ) -> JoinHandle<Option<work_client::History>> {
+        let client = self.client.clone();
+        self.runtime.spawn(async move {
+            tokio::time::timeout(deadline, client.history(&session, None, None, limit))
+                .await
+                .ok()?
+                .ok()
+        })
+    }
+
     pub(super) fn read_turn_timings(
         &self,
         session: String,
@@ -1680,6 +1737,7 @@ impl Node {
     pub fn watch(
         &self,
         id: String,
+        load: Option<SessionLoad>,
     ) -> (
         mpsc::Receiver<Result<SessionFrame, ClientError>>,
         AbortHandle,
@@ -1687,7 +1745,11 @@ impl Node {
         let client = self.client.clone();
         let (output, rx) = mpsc::channel(4);
         let task = self.runtime.spawn(async move {
-            if let Err(error) = watch_session(&client, &id, &output).await {
+            let mut load = load;
+            if let Err(error) = watch_session(&client, &id, &output, &mut load).await {
+                if let Some(load) = load.take() {
+                    load.failed(&error);
+                }
                 let _ = output.send(Err(error)).await;
             }
         });
@@ -2542,6 +2604,7 @@ pub struct SessionFrame {
     pub tool_call_id: Option<String>,
     pub(super) thinking_boundary: Option<ThinkingBoundary>,
     pub compaction_active: Option<bool>,
+    pub output_tokens: Option<u64>,
     pub observed_at: Instant,
 }
 
@@ -2598,6 +2661,7 @@ impl SessionFrame {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             session_id: connection.session_id().into(),
             history: connection.shared_messages(),
             message_page: connection.message_page_info().clone(),
@@ -2615,15 +2679,17 @@ async fn watch_session(
     client: &WorkspaceClient,
     id: &str,
     output: &mpsc::Sender<Result<SessionFrame, ClientError>>,
+    load: &mut Option<SessionLoad>,
 ) -> Result<(), ClientError> {
     use work_viewmodel::config_requests::bounded;
     let mut connection = if client.is_local() {
-        // Explicit open precedes capability reads for an agent released to the CLI.
         client.connect_session(id).await?
     } else {
-        let access = bounded("读取会话能力", client.session_access(id)).await?;
-        client.connect_session_with_access(id, &access).await?
+        session_open::connect(client, id, load.as_ref()).await?
     };
+    if let Some(load) = load {
+        load.ready();
+    }
     let initial_access = connection.subscription_access().clone();
     let mut access = AccessObservation {
         current: Some(initial_access),
@@ -2640,9 +2706,12 @@ async fn watch_session(
     {
         return Ok(());
     }
+    if let Some(load) = load {
+        load.save(&connection);
+    }
     let mut next_text_snapshot = tokio::time::Instant::now();
     loop {
-        if access.refreshed_before(connection.wait_for_event()).await {
+        if access.refreshed_before(connection.wait_for_event()).await? {
             let frame =
                 SessionFrame::capture(&connection, access.current.as_ref(), "access".into());
             if output.send(Ok(frame)).await.is_err() {
@@ -2672,7 +2741,13 @@ async fn watch_session(
         access.observe(&kind, connection.subscription_access(), || {
             refresh_session_access(|| bounded("读取会话能力", client.session_access(id)))
         });
+        if matches!(kind.as_str(), "agent_settled" | "connection_online")
+            && let Some(load) = load
+        {
+            load.save(&connection);
+        }
         let mut frame = SessionFrame::capture(&connection, access.current.as_ref(), kind);
+        frame.output_tokens = event.wire.data["outputTokens"].as_u64();
         frame.thinking_boundary = ThinkingBoundary::from_event(&frame.event, &event.wire.data);
         if frame.event == "compaction_progress" {
             frame.compaction_active =
@@ -2708,13 +2783,13 @@ async fn watch_session(
 
 struct AccessObservation<'a> {
     current: Option<SessionAccess>,
-    refresh: Option<futures_util::future::BoxFuture<'a, SessionAccess>>,
+    refresh: Option<futures_util::future::BoxFuture<'a, Result<SessionAccess, ClientError>>>,
 }
 
 impl<'a> AccessObservation<'a> {
     fn observe<F>(&mut self, event: &str, subscription: &SessionAccess, refresh: impl FnOnce() -> F)
     where
-        F: std::future::Future<Output = SessionAccess> + Send + 'a,
+        F: std::future::Future<Output = Result<SessionAccess, ClientError>> + Send + 'a,
     {
         match event {
             "connection_online" => {
@@ -2736,33 +2811,37 @@ impl<'a> AccessObservation<'a> {
     async fn refreshed_before(
         &mut self,
         event_ready: impl std::future::Future<Output = ()>,
-    ) -> bool {
+    ) -> Result<bool, ClientError> {
         let Some(read) = self.refresh.as_mut() else {
-            return false;
+            return Ok(false);
         };
         // A buffered disconnect invalidates its generation's pending access read.
         // Only race readiness: SessionConnection::next can consume an event
         // before awaiting the corresponding history snapshot.
         tokio::select! {
             biased;
-            _ = event_ready => false,
+            _ = event_ready => Ok(false),
             access = read => {
-                self.current = Some(access);
+                self.current = Some(access?);
                 self.refresh = None;
-                true
+                Ok(true)
             }
         }
     }
 }
 
-async fn refresh_session_access<F>(mut read: impl FnMut() -> F) -> SessionAccess
+async fn refresh_session_access<F>(
+    mut read: impl FnMut() -> F,
+) -> Result<SessionAccess, ClientError>
 where
     F: std::future::Future<Output = Result<SessionAccess, ClientError>>,
 {
     let mut delay = Duration::from_millis(500);
     loop {
-        if let Ok(access) = read().await {
-            return access;
+        match read().await {
+            Ok(access) => return Ok(access),
+            Err(error) if error.session_access_denied() => return Err(error),
+            Err(_) => {}
         }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(Duration::from_secs(8));
@@ -2922,11 +3001,13 @@ mod tests {
                 !observed
                     .refreshed_before(async { first_failure.await.unwrap() })
                     .await
+                    .unwrap()
             );
             assert!(observed.current.is_none());
             assert!(
                 tokio::time::timeout(Duration::from_secs(5), observed.refreshed_before(pending()))
                     .await
+                    .unwrap()
                     .unwrap()
             );
             assert!(
@@ -2938,11 +3019,11 @@ mod tests {
             );
 
             // A buffered disconnect wins even if an earlier read is ready.
-            observed.observe("agent_settled", &initial, || ready(access("prompt")));
-            assert!(!observed.refreshed_before(ready(())).await);
+            observed.observe("agent_settled", &initial, || ready(Ok(access("prompt"))));
+            assert!(!observed.refreshed_before(ready(())).await.unwrap());
             observed.observe("connection_offline", &initial, pending);
             assert!(observed.current.is_none());
-            assert!(!observed.refreshed_before(pending()).await);
+            assert!(!observed.refreshed_before(pending()).await.unwrap());
             observed.observe("connection_online", &initial, pending);
             assert!(
                 !observed
@@ -3009,6 +3090,7 @@ mod tests {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             observed_at: Instant::now(),
         }
     }

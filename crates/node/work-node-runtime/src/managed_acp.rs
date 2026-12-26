@@ -5,7 +5,9 @@ pub use catalog::{BACKENDS, BackendSpec, backend};
 pub(crate) mod setup;
 use crate::runtime::AcpClient;
 use serde::{Deserialize, Serialize};
-pub use setup::{Check, check_connection, pi_providers, select_pi_provider, terminal_command};
+pub use setup::{
+    Check, check_connection, check_custom, pi_providers, select_pi_provider, terminal_command,
+};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -14,6 +16,42 @@ use std::{
     process::Stdio,
     time::Duration,
 };
+
+/// Optional local metadata for a custom entry in `agentCliPaths`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentProfile {
+    pub name: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+impl AgentProfile {
+    // Bound configuration and disallow control characters in the one-argument-per-line editor.
+    pub const MAX_NAME_CHARS: usize = 64;
+    const MAX_ARGS: usize = 128;
+    const MAX_ARG_BYTES: usize = 4096;
+
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.trim() == self.name
+            && self.name.chars().count() <= Self::MAX_NAME_CHARS
+            && !self.name.contains(char::is_control)
+            && self.args.len() <= Self::MAX_ARGS
+            && self.args.iter().all(|arg| {
+                !arg.trim().is_empty()
+                    && arg.len() <= Self::MAX_ARG_BYTES
+                    && !arg.contains(char::is_control)
+            })
+    }
+}
+
+/// Same local file checks for the desktop editor and the execution node.
+#[must_use]
+pub fn valid_executable(path: &Path) -> bool {
+    path.is_absolute() && crate::workspace::agents::executable(path)
+}
 
 #[derive(Deserialize, Serialize)]
 struct Installed {

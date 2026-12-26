@@ -187,8 +187,8 @@ class Model(BaseHTTPRequestHandler):
                       if part.get("type") == "image_url"]
             if images:
                 prefix, data = images[-1].split(",", 1)
-                assert prefix == "data:image/jpeg;base64"
-                self.server.snapshots.append(base64.b64decode(data, validate=True))
+                assert prefix in ("data:image/jpeg;base64", "data:image/png;base64")
+                self.server.snapshots.append((prefix, base64.b64decode(data, validate=True)))
         self.server.seen.append(result)
         if index < len(self.server.calls):
             action, arguments = self.server.calls[index]
@@ -256,6 +256,7 @@ def tool_result(content):
 
 def check_results(server):
     shots = iter(server.snapshots)
+    screenshot_sizes = []
     for (action, args), result in zip(server.calls, server.seen[1:], strict=True):
         if action in EXPECTED_STATUS:
             assert result["status"] == EXPECTED_STATUS[action], (action, result)
@@ -350,13 +351,29 @@ def check_results(server):
         elif action == "browser.viewport":
             assert result["mode"] == args["mode"] and result["status"] == "applied"
         elif action == "browser.screenshot":
-            assert result["status"] == "captured" and 0 < result["width"] <= 390 and result["height"] > 0
-            data = next(shots, b"")
-            assert data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"), "Missing JPEG tool image"
-            # The baseline JPEG SOF stores its actual height and width immediately after the precision byte.
-            header = data.index(b"\xff\xc0") + 5
-            assert int.from_bytes(data[header:header + 2], "big") == result["height"]
-            assert int.from_bytes(data[header + 2:header + 4], "big") == result["width"]
+            assert result["status"] == "captured" and result["width"] > 0 and result["height"] > 0
+            mime, data = next(shots, ("", b""))
+            if args.get("format") == "png":
+                assert mime == "data:image/png;base64" and data.startswith(b"\x89PNG\r\n\x1a\n")
+                width = int.from_bytes(data[16:20], "big")
+                height = int.from_bytes(data[20:24], "big")
+            else:
+                assert mime == "data:image/jpeg;base64"
+                assert data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"), "Missing JPEG tool image"
+                # The baseline JPEG SOF stores its actual height and width immediately after the precision byte.
+                header = data.index(b"\xff\xc0") + 5
+                height = int.from_bytes(data[header:header + 2], "big")
+                width = int.from_bytes(data[header + 2:header + 4], "big")
+            assert (width, height) == (result["width"], result["height"])
+            if not args:
+                assert width <= 390
+            if "width" in args:
+                assert width == args["width"]
+            if args.get("scale") == 2:
+                assert width == screenshot_sizes[0][0] * 2
+            if args.get("full_page"):
+                assert height > screenshot_sizes[-1][1] * 1.5, "Full-page screenshot omitted content"
+            screenshot_sizes.append((width, height))
         elif action == "browser.click":
             assert result["status"] == "clicked" and (result["x"], result["y"]) == (20, 20)
             assert "/clicked" in server.events
@@ -378,7 +395,7 @@ def check_results(server):
             raise AssertionError(("Missing check", action))
         print("PASS", action, flush=True)
     if any(name == "browser.screenshot" for name, _ in server.calls):
-        assert len(server.snapshots) == 2 and server.snapshots[0] != server.snapshots[1], "Scroll produced identical screenshots"
+        assert len(server.snapshots) == 5 and server.snapshots[0][1] != server.snapshots[1][1], "Scroll produced identical screenshots"
 
 
 def browser_fixture(stack):
@@ -533,6 +550,9 @@ def run(desktop, rpi, *, browser_only=False, project_only=False):
             ("browser.click", {"x": 20, "y": 20}),
             ("browser.scroll", {"dy": 900}),
             ("browser.screenshot", {}),
+            ("browser.screenshot", {"scale": 2}),
+            ("browser.screenshot", {"width": 320, "format": "png"}),
+            ("browser.screenshot", {"width": 320, "format": "png", "full_page": True}),
             *([("browser.annotate", {"enabled": True}), ("browser.annotate", {"enabled": False})]
               if sys.platform == "darwin" else []),
             ("browser.viewport", {"mode": "fit"}),

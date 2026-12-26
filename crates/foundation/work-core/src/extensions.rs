@@ -89,6 +89,11 @@ pub enum UiDataField {
     UsageSpeed,
     UsageRequests,
     UsageRetries,
+    UsageReasoningTokens,
+    UsageTtftMs,
+    UsageLatencyMs,
+    UsageOutputTps,
+    UsageRollingTpm,
     ContextUsedPercent,
     ToolsCalls,
     ToolsFailures,
@@ -107,6 +112,11 @@ impl UiDataField {
             Self::UsageSpeed => "usage-speed",
             Self::UsageRequests => "usage-requests",
             Self::UsageRetries => "usage-retries",
+            Self::UsageReasoningTokens => "usage-reasoning-tokens",
+            Self::UsageTtftMs => "usage-ttft-ms",
+            Self::UsageLatencyMs => "usage-latency-ms",
+            Self::UsageOutputTps => "usage-output-tps",
+            Self::UsageRollingTpm => "usage-rolling-tpm",
             Self::ContextUsedPercent => "context-used-percent",
             Self::ToolsCalls => "tools-calls",
             Self::ToolsFailures => "tools-failures",
@@ -158,6 +168,20 @@ pub struct RuntimeFooterSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tps: Option<f64>,
+    #[serde(default)]
+    pub output_tps_estimated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolling_tpm: Option<f64>,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requests: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retries: Option<f64>,
@@ -181,6 +205,11 @@ impl RuntimeFooterSnapshot {
             self.cache_hit_rate,
             self.cost,
             self.speed,
+            self.ttft_ms,
+            self.latency_ms,
+            self.output_tps,
+            self.rolling_tpm,
+            self.reasoning_tokens,
             self.requests,
             self.retries,
             self.context_used_percent,

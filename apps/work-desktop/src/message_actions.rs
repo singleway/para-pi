@@ -87,7 +87,7 @@ impl Shell {
                 .when_some(sent_time, |row, time| {
                     row.child(
                         self.text(time.clone(), 11.0, self.palette.muted)
-                            .font_family(super::rich_text::CODE_FONT),
+                            .font(self.preferences.code_font()),
                     )
                 }),
         )

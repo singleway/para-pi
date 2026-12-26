@@ -81,7 +81,17 @@ fn main() {
     // Only the dedicated seed session opts into bounded native reads. Existing
     // tests retain their original advertisements, including get_commands.
     let native_queries = std::env::args().any(|arg| arg.contains("native-queries-fixture"));
+    let incremental = args
+        .iter()
+        .any(|arg| arg.contains("incremental-native-queries-fixture"));
+    let mut message_reads = Vec::new();
     let selection_fixture = std::env::args().any(|arg| arg.contains("session-selection-fixture"));
+    // An already open native session keeps its startup catalog until reloaded.
+    let model_fixture =
+        std::env::var_os("WORK_TEST_MODEL_DEFAULT_ROOT").map(std::path::PathBuf::from);
+    let new_provider = model_fixture
+        .as_ref()
+        .is_some_and(|root| root.join("agent/models.json").exists());
     let mut provider = json!("provider-a");
     let mut model = json!("shared-model");
     let mut thinking = json!("low");
@@ -132,6 +142,30 @@ fn main() {
             }
         }
         match kind {
+            "get_messages" | "get_message_window" if incremental => {
+                message_reads.push(json!([kind, request["afterId"], request["limit"]]));
+                let data = if kind == "get_messages" {
+                    json!({"messages":[{"role":"assistant","entryId":"previous","content":"previous turn"}],
+                        "firstId":"previous","lastId":"previous","total":100,"hasMore":true,"truncated":true,"pendingResume":false,"leafId":"previous"})
+                } else if request["afterId"] == "previous" && request["limit"] != 1 {
+                    json!({"messages":[{"role":"user","entryId":"question","content":"new question"},
+                        {"role":"assistant","entryId":"message-1","content":"fixture reply"}],
+                        "firstId":"question","lastId":"message-1","hasMoreBefore":true,
+                        "nextBeforeId":"question","hasMoreAfter":false,"leafId":"message-1"})
+                } else {
+                    let (entry, role, text) = match request["afterId"].as_str() {
+                        Some("previous") => ("question", "user", "new question"),
+                        Some("question") => ("message-1", "assistant", "fixture reply"),
+                        _ => panic!("unexpected incremental cursor"),
+                    };
+                    json!({"messages":[{"role":role,"entryId":entry,"content":text}],"firstId":entry,"lastId":entry,
+                        "hasMoreBefore":true,"nextBeforeId":entry,"hasMoreAfter":false,"leafId":entry})
+                };
+                emit(
+                    &mut stdout,
+                    json!({"type":"response","id":id,"command":kind,"success":true,"data":data}),
+                );
+            }
             "get_message_summaries" | "get_message_window" if native_queries => {
                 // Contract fixture pages; never reads a real transcript or models performance.
                 let failure = if request["leafId"] == "conflict" {
@@ -331,6 +365,7 @@ fn main() {
             }
             "set_model" if selection_fixture => {
                 if request["provider"] == "missing-provider"
+                    || (request["provider"] == "added" && !new_provider)
                     || (request["provider"] == "provider-b"
                         && std::path::Path::new("provider-b-disabled").exists())
                 {
@@ -383,12 +418,15 @@ fn main() {
             }
             "get_state" => {
                 let mut data = json!({"accepted":true,"sessionId":session_id,"fixturePid":std::process::id(),"isRunning":held_run,"isStreaming":held_run,"context":{"fixturePid":std::process::id(),"isRunning":held_run,"isStreaming":held_run}});
+                if incremental {
+                    data["messageReads"] = json!(message_reads);
+                }
                 if selection_fixture {
                     data["modelId"] = model.clone();
                     data["provider"] = provider.clone();
                     data["thinkingLevel"] = thinking.clone();
                 }
-                if hosted_creation || deletion_fixture {
+                if hosted_creation || deletion_fixture || model_fixture.is_some() {
                     // Native facts used by the real owner's idle retirement check.
                     data["activeOperation"] = if held_run {
                         json!({"id":"headless-run"})
@@ -434,7 +472,7 @@ fn main() {
             }
             "get_history" => {
                 let mut data = json!({"records":[],"total":0,"hasMore":false});
-                if hosted_creation || deletion_fixture {
+                if hosted_creation || deletion_fixture || model_fixture.is_some() {
                     data["openOperations"] = if held_run {
                         json!([{"id":"headless-run"}])
                     } else {
@@ -458,6 +496,17 @@ fn main() {
                 emit(
                     &mut stdout,
                     json!({"type":"response","id":id,"command":"get_queue","success":true,"data":{"items":items,"count":items.len(),"includeCompleted":false}}),
+                );
+            }
+            "get_available_models" if model_fixture.is_some() => {
+                let mut models =
+                    vec![json!({"provider":"provider-a","id":"shared-model","name":"Existing"})];
+                if new_provider {
+                    models.push(json!({"provider":"added","id":"shared-model","name":"Added"}));
+                }
+                emit(
+                    &mut stdout,
+                    json!({"type":"response","id":id,"command":kind,"success":true,"data":{"models":models}}),
                 );
             }
             "get_available_models" => emit(

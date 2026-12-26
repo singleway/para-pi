@@ -134,9 +134,11 @@ impl Shell {
         }
 
         let draft = self.drafts.edit(DraftKey::Session(index));
-        if let Some((after, through)) =
-            draft.observe(&frame.event, &frame.projection, frame.settlement.as_deref())
-        {
+        let replay = draft.observe(&frame.event, &frame.projection, frame.settlement.as_deref());
+        if draft.request_kind().is_none() {
+            self.queue.clear_remote_prompt(index);
+        }
+        if let Some((after, through)) = replay {
             self.verify_settlement(index, frame.session_id.clone(), after, through, cx);
         }
     }
@@ -150,6 +152,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(node) = &self.node {
+            let Some(identity) = self
+                .drafts
+                .get(&DraftKey::Session(index))
+                .and_then(Draft::submission_identity)
+            else {
+                return;
+            };
             let read = node.confirm_prompt_settlement(id.clone(), after, through);
             cx.spawn(async move |this, cx| {
                 if matches!(read.await, Ok(true)) {
@@ -160,9 +169,16 @@ impl Shell {
                             .get(index)
                             .is_some_and(|session| session.id == id)
                             && let Some(draft) = shell.drafts.get_mut(&DraftKey::Session(index))
+                            && draft
+                                .submission_identity()
+                                .is_some_and(|current| std::sync::Arc::ptr_eq(&identity, &current))
                         {
                             draft.confirm_settlement(Some(after));
+                            if draft.request_kind().is_none() {
+                                shell.queue.clear_remote_prompt(index);
+                            }
                             if shell.session == Some(index) {
+                                shell.repaint_transcript(cx);
                                 shell.send_deferred_prompt(cx);
                             }
                             cx.notify();
@@ -183,12 +199,14 @@ impl Shell {
         match frame.event.as_str() {
             "" | "connection_online" if frame.projection.connection == ConnectionState::Online => {
                 self.observe_remote_health(true, self.remote_health_revision(), cx);
+                self.watch_session_latency(cx);
             }
             "connection_offline" | "connection_reconnecting" | "resync_required"
                 if self.runtime.frame.as_ref().is_none_or(|previous| {
                     previous.projection.connection == ConnectionState::Online
                 }) =>
             {
+                self.runtime.clear_latency();
                 // A lost session stream can also mean that only its host exited.
                 self.request_remote_health();
             }
@@ -218,6 +236,15 @@ impl Shell {
         }
         self.runtime.turn_timings.observe(index, frame);
         self.runtime.tool_timings.observe(frame);
+        self.runtime.run_stats.entry(index).or_default().observe(
+            &frame.session_id,
+            &frame.event,
+            &frame.projection.phase,
+            frame.observed_at,
+            &frame.projection.blocks,
+            frame.output_tokens,
+            frame.projection.usage.as_ref(),
+        );
         self.refresh_activity_clock(cx);
         if let Some(outcome) = fresh_settlement(frame, self.runtime.frame.as_ref()) {
             self.request_session_catalog_refresh();

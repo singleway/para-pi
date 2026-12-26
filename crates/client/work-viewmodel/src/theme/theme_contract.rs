@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 #[path = "theme_design.rs"]
 mod design;
-pub use design::{ThemeDesign, ToolRendering};
+pub use design::{FontFamily, ThemeDesign, ToolRendering};
 
 const THEME_SCHEMA_VERSION: u64 = 1;
 pub const THEME_KIND: &str = "rpi-work-theme";
@@ -186,12 +186,12 @@ pub fn parse_theme(value: &Value) -> Result<Theme, String> {
     {
         return Err("主题格式不正确，请使用受支持的完整主题 JSON。".into());
     }
-    let font = string_field(object, "font", 16)?;
-    let heading_font = string_field(object, "headingFont", 16)?;
-    if !["system", "humanist", "code"].contains(&font.as_str())
-        || !["system", "humanist", "code"].contains(&heading_font.as_str())
+    let font = string_field(object, "font", 256)?;
+    let heading_font = string_field(object, "headingFont", 256)?;
+    if design::FontFamily::custom(&font).is_none()
+        || design::FontFamily::custom(&heading_font).is_none()
     {
-        return Err("主题格式不正确，请使用受支持的完整主题 JSON。".into());
+        return Err("主题字体族不合法，请使用字体名或逗号分隔的字体回退链。".into());
     }
     let shape = string_field(object, "shape", 16)?;
     if !["soft", "crisp", "square"].contains(&shape.as_str()) {
@@ -429,7 +429,7 @@ fn mix(a: &str, b: &str, weight: f64) -> String {
     out
 }
 #[cfg(test)]
-fn font(name: &str) -> &'static str {
+fn font(name: &str) -> String {
     design::FontFamily::legacy(name).stack()
 }
 
@@ -810,7 +810,6 @@ mod tests {
         let original = theme_value(&presets()[0]);
         for (field, replacement) in [
             ("font", "url(https://invalid)"),
-            ("headingFont", "serif"),
             ("shape", "round"),
             ("id", "a".repeat(65).as_str()),
             ("name", "a".repeat(41).as_str()),
@@ -819,6 +818,10 @@ mod tests {
             value[field] = json!(replacement);
             assert!(parse_theme(&value).is_err());
         }
+        let mut custom = original.clone();
+        custom["font"] = json!("Inter, Noto Sans SC, sans-serif");
+        custom["headingFont"] = json!("Noto Sans SC");
+        assert!(parse_theme(&custom).is_ok());
         let mut value = original.clone();
         value["extra"] = json!(true);
         assert!(parse_theme(&value).is_err());

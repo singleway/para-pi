@@ -41,6 +41,7 @@ impl WelcomeSend {
 pub(super) enum SessionCreation {
     New,
     NewTab,
+    Goal,
     Help,
     Send(WelcomeSend),
     Review,
@@ -333,7 +334,7 @@ impl Request {
         }
         let fresh = existing.is_none() && !archived;
         let source = match self.source {
-            SessionCreation::Send(_) if !fresh => SessionCreation::New,
+            SessionCreation::Send(_) | SessionCreation::Goal if !fresh => SessionCreation::New,
             source => source,
         };
         Ok(Some(Selection {
@@ -341,7 +342,7 @@ impl Request {
             move_draft: self.welcome
                 && fresh
                 && !review
-                && !matches!(source, SessionCreation::Help),
+                && !matches!(source, SessionCreation::Help | SessionCreation::Goal),
             source,
         }))
     }
@@ -394,7 +395,7 @@ impl Shell {
         let backend = if let Some(CreationError::Readback { backend, .. }) = self.creation.error() {
             // A verification retry belongs to the original creation, even after changing defaults.
             backend.clone()
-        } else if matches!(source, SessionCreation::Help) {
+        } else if matches!(source, SessionCreation::Help | SessionCreation::Goal) {
             "rpi".to_owned()
         } else {
             selected
@@ -438,7 +439,7 @@ impl Shell {
         if let Some(Creation::WriteFailed(error)) = &result
             && let Some(login) = agent_failure(backend, error)
         {
-            let name = super::settings::agent_name(backend);
+            let name = self.agent_display_name(backend);
             let reason = if login {
                 self.tr("尚未登录或配置模型。", "needs sign-in or model setup.")
             } else {
@@ -518,6 +519,7 @@ impl Shell {
         }
         match source {
             SessionCreation::New | SessionCreation::NewTab | SessionCreation::Help => {}
+            SessionCreation::Goal => self.composer.goal.open_when_bound = true,
             SessionCreation::Send(send) => {
                 self.creation.pending = Some((index, Pending::Send(send)))
             }
@@ -682,6 +684,14 @@ mod tests {
         let duplicate = merge(&mut sessions, send(), false).unwrap().unwrap();
         assert!(!duplicate.move_draft && matches!(duplicate.source, SessionCreation::New));
         assert_eq!(sessions.len(), 1);
+        let goal = merge(&mut vec![], SessionCreation::Goal, false)
+            .unwrap()
+            .unwrap();
+        assert!(!goal.move_draft && matches!(goal.source, SessionCreation::Goal));
+        let duplicate_goal = merge(&mut sessions, SessionCreation::Goal, false)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(duplicate_goal.source, SessionCreation::New));
         let help = merge(&mut vec![], SessionCreation::Help, false)
             .unwrap()
             .unwrap();

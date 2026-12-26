@@ -202,6 +202,41 @@ fn connection_end_and_settlement_remain_distinct() {
 }
 
 #[test]
+fn message_end_retains_provider_usage_without_expanding_settlement() {
+    let event = normalize_event(
+        "message_end",
+        &json!({"message": {
+            "role": "assistant",
+            "entryId": "m",
+            "content": [],
+            "usage": {
+                "inputTokens": 10,
+                "outputTokens": 7,
+                "cacheRead": 3,
+                "cacheWrite": 2,
+                "reasoningTokens": 4,
+                "totalTokens": 17
+            }
+        }}),
+    )
+    .unwrap();
+    let EventKind::TextSnapshots { usage, .. } = event else {
+        panic!("expected a complete assistant snapshot");
+    };
+    assert_eq!(
+        usage,
+        Some(work_core::Usage {
+            input_tokens: Some(10),
+            output_tokens: Some(7),
+            cache_read_tokens: Some(3),
+            cache_write_tokens: Some(2),
+            reasoning_tokens: Some(4),
+            total_tokens: Some(17),
+        })
+    );
+}
+
+#[test]
 fn only_public_assistant_text_is_presented() {
     let event = normalize_event(
         "message_end",
@@ -223,6 +258,7 @@ fn only_public_assistant_text_is_presented() {
             thinking: Vec::new(),
             authoritative: true,
             failure: None,
+            usage: None,
         }
     );
     for role in ["user", "tool", "toolResult"] {
@@ -278,6 +314,7 @@ fn reasoning_and_tool_deltas_stay_separate_from_public_prose() {
             thinking: vec![("m-thinking-0".into(), "plan".into())],
             authoritative: true,
             failure: None,
+            usage: None,
         }
     );
 }

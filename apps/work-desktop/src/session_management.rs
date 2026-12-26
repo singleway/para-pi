@@ -31,6 +31,7 @@ pub(crate) struct Request {
     edit: Edit,
     quick: bool,
     check_idle: bool,
+    allow_pre_start_recovery: bool,
 }
 
 pub(crate) enum Outcome {
@@ -126,6 +127,12 @@ impl Request {
             }
             Ok(session) => session,
         };
+        if self.allow_pre_start_recovery && reported_activity(&session) == SessionActivity::Running
+        {
+            // A prompt can be acknowledged before the native host emits agent_start.
+            // Try to release that pre-start operation before retiring the record.
+            let _ = bounded("终止尚未启动的运行", client.abort(&self.id)).await;
+        }
         let blocker = if session.session_id != self.id
             || session.project_id.as_deref() != Some(self.project.as_str())
         {
@@ -141,6 +148,7 @@ impl Request {
         } else {
             match reported_activity(&session) {
                 SessionActivity::Inactive => None,
+                SessionActivity::Running if self.allow_pre_start_recovery => None,
                 SessionActivity::Running => Some((
                     "会话正在运行。请停止运行或等待结束后删除。",
                     "This conversation is running. Stop the run or let it finish before deleting.",
@@ -424,6 +432,7 @@ impl Shell {
                 edit: Edit::Delete,
                 quick: true,
                 check_idle: false,
+                allow_pre_start_recovery: self.pre_start_run(index),
             },
             false,
             cx,
@@ -673,6 +682,7 @@ impl Shell {
                 },
                 quick: true,
                 check_idle: archive && self.session != Some(index),
+                allow_pre_start_recovery: false,
             },
             false,
             cx,
@@ -732,21 +742,40 @@ impl Shell {
                 edit,
                 quick: false,
                 check_idle: false,
+                allow_pre_start_recovery: false,
             },
             false,
             cx,
         );
     }
 
+    fn pre_start_run(&self, index: usize) -> bool {
+        let Some(frame) = self.runtime.frame.as_ref() else {
+            return false;
+        };
+        self.session == Some(index)
+            && self
+                .snapshot
+                .sessions
+                .get(index)
+                .is_some_and(|session| session.id == frame.session_id)
+            && frame.projection.phase == RunPhase::Accepted
+            && frame.projection.blocks.is_empty()
+            && frame.dialogs.is_empty()
+            && !frame.pending_resume
+            && frame.event == "operation_accepted"
+    }
+
     pub(super) fn session_idle_for_history_change(&self) -> bool {
         let controls = self.session_controls();
+        let pre_start = self.session.is_some_and(|index| self.pre_start_run(index));
         let pending = self
             .drafts
             .get(&self.draft_key())
             .map(crate::prompt::Draft::pending)
             .unwrap_or_default();
         controls.online
-            && !controls.busy
+            && (!controls.busy || pre_start)
             && !pending.submitting
             && !pending.awaiting_reply
             && !pending.uncertain
@@ -902,6 +931,9 @@ impl Shell {
         self.session_tabs.remove(&request.id);
         if self.session == Some(request.index) {
             self.navigate_session(None, cx);
+        }
+        if let Some(node) = &self.node {
+            node.forget_page(&self.snapshot, request.index);
         }
         self.remove_session_draft(request.index);
     }
@@ -1720,6 +1752,7 @@ mod tests {
                     edit: Edit::Delete,
                     quick: true,
                     check_idle: false,
+                    allow_pre_start_recovery: false,
                 });
                 // Only simulate a pending request. Never contact a node.
                 shell.session_management.pending = Some(Task::ready(()));
@@ -1833,6 +1866,7 @@ mod tests {
             edit: Edit::Delete,
             quick: false,
             check_idle: false,
+            allow_pre_start_recovery: false,
         };
         for (status, pending, project, reason) in [
             ("offline", false, "project", None),
@@ -1884,6 +1918,7 @@ mod tests {
             edit: Edit::Delete,
             quick: false,
             check_idle: false,
+            allow_pre_start_recovery: false,
         };
         let record = r#"{"sessionId":"original","projectId":"project","status":"idle","createdAt":1,"updatedAt":2,"lastSeq":0}"#;
         for (status, body) in [
@@ -1932,6 +1967,7 @@ mod tests {
                     edit: Edit::Rename("Requested title".into()),
                     quick: false,
                     check_idle: false,
+                    allow_pre_start_recovery: false,
                 };
                 let renamed = r#"{"sessionId":"original","projectId":"project","title":"Other title","status":"idle","createdAt":1,"updatedAt":2,"lastSeq":0}"#;
                 for (status, body) in [

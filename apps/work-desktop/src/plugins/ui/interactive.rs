@@ -238,10 +238,7 @@ impl Shell {
     pub(crate) fn plugin_panel_window_active(&self, window: &Window) -> bool {
         #[cfg(target_os = "linux")]
         {
-            window.is_window_active()
-                || self
-                    .active_linux_panel()
-                    .is_some_and(View::has_native_focus)
+            window.is_window_active() || self.focused_native_panel().is_some()
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -249,8 +246,8 @@ impl Shell {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn active_linux_panel(&self) -> Option<&View> {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn focused_native_panel(&self) -> Option<&View> {
         UiSlot::PANELS.iter().copied().find_map(|slot| {
             let Ok(Some(Document::Interactive(panel))) =
                 self.plugin_ui.document(slot)?.result.as_ref()?
@@ -262,9 +259,9 @@ impl Shell {
         })
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(in crate::shell) fn focus_workbench_from_plugin_panel(&self) {
-        if let Some(view) = self.active_linux_panel() {
+        if let Some(view) = self.focused_native_panel() {
             view.focus_workbench();
         }
     }

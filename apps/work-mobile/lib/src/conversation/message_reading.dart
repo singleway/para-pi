@@ -268,6 +268,39 @@ class _MessageTheme {
   }
 }
 
+// Do not promote a paragraph into a table until its separator line ends.
+// Partial closing fences should not flash as extra code lines. This affects
+// only the live presentation, never the source used by selection or copying.
+final _separatorTail = RegExp(r'^[ |:\t-]+$');
+final _fenceStart = RegExp(r'^ {0,3}(`{3,}|~{3,})');
+String _streamingMarkdown(String source) {
+  final newline = source.lastIndexOf('\n');
+  if (newline <= 0 || newline == source.length - 1) return source;
+  final tail = source.substring(newline + 1).trim();
+  final possibleFence =
+      tail == '`' || tail == '``' || tail == '~' || tail == '~~';
+  if (!possibleFence &&
+      (!_separatorTail.hasMatch(tail) ||
+          !source
+              .substring(source.lastIndexOf('\n', newline - 1) + 1, newline)
+              .contains('|'))) {
+    return source;
+  }
+  final prefix = source.substring(0, newline + 1);
+  String? fence;
+  for (final line in const LineSplitter().convert(prefix)) {
+    final mark = _fenceStart.firstMatch(line)?[1];
+    if (mark == null) continue;
+    if (fence == null) {
+      fence = mark;
+    } else if (mark.startsWith(fence) && line.trim() == mark) {
+      fence = null;
+    }
+  }
+  if (possibleFence) return fence?.startsWith(tail) == true ? prefix : source;
+  return fence == null ? prefix : source;
+}
+
 class _ReplyMarkdown extends StatefulWidget {
   _ReplyMarkdown({
     required this.text,

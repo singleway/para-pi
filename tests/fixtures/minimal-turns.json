@@ -1,0 +1,35 @@
+[
+  {
+    "name": "plain answer has no disclosure",
+    "messages": [{"role":"user","entryId":"q","content":"Question"},{"role":"assistant","entryId":"a","content":"Answer"}],
+    "visible": ["Answer"], "activity": false
+  },
+  {
+    "name": "a trailing tool cannot blank the last public text",
+    "messages": [
+      {"role":"user","entryId":"q","content":"Question"},
+      {"role":"assistant","entryId":"a","content":[{"type":"text","text":"Progress"},{"type":"toolCall","id":"r","name":"read","arguments":{"path":"demo.rs"}}]},
+      {"role":"toolResult","toolCallId":"r","toolName":"read","entryId":"t","isError":false,"content":"file contents"}
+    ],
+    "visible": ["Progress"], "activity": true
+  },
+  {
+    "name": "new text replaces progress after a failed tool",
+    "messages": [
+      {"role":"user","entryId":"q","content":"Question"},
+      {"role":"assistant","entryId":"a","content":[{"type":"text","text":"Progress"},{"type":"toolCall","id":"b","name":"bash","arguments":{"command":"test"}}]},
+      {"role":"toolResult","toolCallId":"b","toolName":"bash","entryId":"t","isError":true,"content":"failed"},
+      {"role":"assistant","entryId":"f","content":[{"type":"thinking","thinking":"Review"},{"type":"text","text":"First"},{"type":"text","text":"Second"}]}
+    ],
+    "visible": ["First", "Second"], "activity": true
+  },
+  {
+    "name": "a tool alone still exposes its details",
+    "messages": [
+      {"role":"user","entryId":"q","content":"Question"},
+      {"role":"assistant","entryId":"a","content":[{"type":"toolCall","id":"t","name":"bash","arguments":{"command":"test"}}]},
+      {"role":"toolResult","toolCallId":"t","toolName":"bash","entryId":"out","isError":false,"content":"output"}
+    ],
+    "visible": [], "activity": true
+  }
+]

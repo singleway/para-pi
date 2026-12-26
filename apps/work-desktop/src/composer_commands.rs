@@ -58,13 +58,14 @@ pub(super) struct SessionCatalog {
 enum Add {
     Attachment,
     FileReference,
+    Goal,
 }
 
-impl Add {
-    const OPTIONS: [(Self, &str, &str); 2] = [
-        (Self::Attachment, "添加附件", "paperclip"),
-        (Self::FileReference, "引用项目文件", "folder"),
-    ];
+#[cfg(all(test, feature = "ui-tests"))]
+impl SessionCatalog {
+    pub(super) fn with_goal() -> Self {
+        Self{read:None,result:Some(serde_json::from_value(json!({"commands":[{"kind":"extension","name":"goal","description":""}],"incomplete":false})).unwrap())}
+    }
 }
 
 fn command_query(text: &str, head: usize) -> Option<(Range<usize>, &str)> {
@@ -145,6 +146,18 @@ impl Shell {
             });
         });
         self.composer.slash_catalog.read = Some((task, abort));
+    }
+
+    pub(super) fn reload_goal_commands(&mut self, cx: &mut Context<Self>) {
+        if self.composer.slash_catalog.read.is_none() {
+            self.composer.slash_catalog.result = None;
+            self.observe_slash_commands(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn loading_slash_commands(&self) -> bool {
+        self.composer.slash_catalog.read.is_some()
     }
 
     fn supports_slash_rpc(&self, kind: &str) -> bool {
@@ -422,16 +435,30 @@ impl Shell {
         if !self.navigation_keyboard_enabled() || self.composer_is_marked() {
             return Vec::new();
         }
-        Add::OPTIONS
-            .into_iter()
-            .filter(|(action, _, _)| match action {
-                Add::Attachment => {
-                    self.supports_attachments()
-                        && !self.drafts.loading_attachments(self.draft_key())
-                }
-                Add::FileReference => self.node.is_some() && self.project.is_some(),
-            })
-            .collect()
+        let mut options = vec![];
+        if self.supports_attachments() && !self.drafts.loading_attachments(self.draft_key()) {
+            options.push((
+                Add::Attachment,
+                self.tr("添加附件", "Attach file"),
+                "paperclip",
+            ));
+        }
+        if self.node.is_some() && self.project.is_some() {
+            options.push((
+                Add::FileReference,
+                self.tr("引用项目文件", "Reference project file"),
+                "folder",
+            ));
+        }
+        if self.has_extension_command("goal")
+            || self
+                .preferences
+                .entries
+                .shows(super::feature_entries::Entry::Goal)
+        {
+            options.push((Add::Goal, self.tr("目标模式", "Goal Mode"), "goal"));
+        }
+        options
     }
 
     pub(super) fn composer_add_button(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -464,6 +491,7 @@ impl Shell {
         self.composer.commands.add = None;
         match action {
             Add::Attachment => self.pick_attachments(cx),
+            Add::Goal => self.open_goal_dialog(window, cx),
             Add::FileReference => {
                 let key = self.draft_key();
                 let input = &mut self.drafts.edit(key).input;

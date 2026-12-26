@@ -4,6 +4,12 @@
 
 Themes are device preferences. Desktop applies colors, conversation and code sizes and message line height, preserving other v2 fields. Rendering support varies by client.
 
+## Desktop fonts
+
+Open **Settings → Appearance → Typography and Reading → Custom Fonts**. Search for an installed family for body text, headings, code or CJK fallback. With a custom body font, headings follow it unless set separately. Use **Advanced** for comma-separated lists. The preview uses the same font resolution as the conversation. **Reset**, followed by **Save**, restores theme defaults.
+
+These device preferences (`fontPreferences`) survive theme changes and stay out of exported themes. They do not change sizes or line spacing. Glyph fallback depends on the platform. On Linux GPUI uses system fallback for missing glyphs.
+
 ## Import and export
 
 Download the [Codex Reading example](../../examples/themes/codex-reading.json). In Settings → Appearance choose theme import and select the JSON. It applies and saves immediately. Switch to another saved theme at any time. Export includes the definition, mode and density. Change `theme.id` for a new design. Conflicting content for an existing ID and built-in overrides are rejected. Mobile uses device appearance settings.
@@ -29,14 +35,14 @@ The original renderer shares a `details` node across modes, preserving expansion
 
 | Field | Accepted values |
 | --- | --- |
-| `bodyFont`, `headingFont`, `codeFont` | `system`, `humanist`, `code`, `serif` |
+| `bodyFont`, `headingFont`, `codeFont` | A built-in stack or a validated comma-separated local font fallback chain |
 | `scale` | 0.85–1.5 |
 | `bodySize`, `navSize`, `assistSize` | Integer pixels 12–22, 11–20, 10–18 respectively |
 | `titleSize`, `messageSize`, `codeSize` | Integer pixels 16–32, 12–24, 10–20 |
 | `bodyLineHeight`, `messageLineHeight` | 1.3–2.2 |
 | `bodyWeight`, `headingWeight` | 300–800 in steps of 50 |
 
-Multiply role sizes by scale. Other small text uses `--type-scale`. Semantic emphasis remains independent. Fixed local stacks favor system UI, Inter, Cascadia Code/SFMono/Menlo/Consolas or Georgia with local CJK fallbacks. Arbitrary family strings and font URLs are rejected.
+Multiply role sizes by scale. Other small text uses `--type-scale`. Semantic emphasis remains independent. The built-in stacks use system UI, Inter, platform monospace fonts or Georgia with local CJK fallbacks. Themes can also specify a comma-separated list of local family names. Font URLs and CSS declarations are rejected.
 
 ### Geometry
 

@@ -1212,6 +1212,27 @@ class WorkNode {
     decode: (_) {},
   );
 
+  Future<HistoricalMessagePage> historicalMessages(
+    String sessionId, {
+    required String leafId,
+    String? anchorId,
+    String? beforeId,
+    String? afterId,
+  }) => _historicalMessages(
+    sessionId,
+    leafId: leafId,
+    anchorId: anchorId,
+    beforeId: beforeId,
+    afterId: afterId,
+  );
+
+  Future<SessionSnapshot?> cachedSnapshot(String id) => _cachedSnapshot(id);
+
+  Future<ReadingPosition?> cachedReadingPosition(String id) =>
+      _cachedReadingPosition(id);
+  Future<void> saveReadingPosition(String id, ReadingPosition? position) =>
+      _saveReadingPosition(id, position);
+
   Future<SessionSnapshot> snapshot(String id, {int? limit}) =>
       _snapshot(id, limit: limit);
 

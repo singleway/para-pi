@@ -3,8 +3,47 @@
 use super::{COMPACT_NAVIGATION_WIDTH, Shell, WORKBENCH_RAIL_WIDTH, feature_entries, workbench};
 use crate::icons::icon;
 use gpui::{Context, Div, FontWeight, Window, WindowControlArea, div, prelude::*, px};
+use std::time::Duration;
 use work_core::{ConnectionState, RunPhase};
 use work_plugin_api::UiSlot;
+
+const HEADER_ACTIONS_WIDTH: f32 = 200.;
+const LATENCY_LABEL_WIDTH: f32 = 58.;
+const SIGNAL_BAR_HEIGHTS: [f32; 3] = [5., 9., 13.];
+const SIGNAL_BAR_WIDTH: f32 = 3.;
+const SIGNAL_BAR_GAP: f32 = 2.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RemoteLink {
+    Offline,
+    Syncing,
+    Reconnecting,
+    Unavailable,
+    Connected(Option<Duration>),
+}
+
+impl RemoteLink {
+    fn status(self, locale: super::settings::Locale) -> &'static str {
+        match self {
+            Self::Offline => locale.text("离线", "Offline"),
+            Self::Unavailable => locale.text("会话未连接", "Not linked"),
+            Self::Syncing => locale.text("同步中", "Syncing"),
+            Self::Reconnecting => locale.text("重连中", "Retrying"),
+            Self::Connected(_) => locale.text("已连接", "Connected"),
+        }
+    }
+
+    fn reading(self) -> Option<String> {
+        let Self::Connected(Some(elapsed)) = self else {
+            return None;
+        };
+        Some(if elapsed.as_millis() == 0 {
+            "<1 ms".to_owned()
+        } else {
+            format!("{} ms", elapsed.as_millis())
+        })
+    }
+}
 
 impl Shell {
     pub(super) fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -54,13 +93,33 @@ impl Shell {
                 self.preferences.entries.shows(feature_entries::Entry::Goal),
                 |rail| {
                     rail.child(
-                        rail_button("rail-goal", "goal", self.tr("目标模式", "Goal Mode"), false)
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.open_feature_settings(window, cx)
-                            })),
+                        rail_button(
+                            "rail-goal",
+                            "goal",
+                            self.tr("目标模式", "Goal Mode"),
+                            self.composer.goal.current.is_some(),
+                        )
+                        .debug_selector(|| "rail-goal".into())
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.open_goal_dialog(window, cx)),
+                        ),
                     )
                 },
             )
+            .when(self.git_plugin_available(), |rail| {
+                rail.child(
+                    rail_button(
+                        "rail-git",
+                        "git-branch",
+                        self.tr("Git 变更", "Git Changes"),
+                        false,
+                    )
+                    .debug_selector(|| "rail-git".into())
+                    .on_click(
+                        cx.listener(|shell, _, window, cx| shell.open_git_shortcut(window, cx)),
+                    ),
+                )
+            })
             .when(
                 self.preferences
                     .entries
@@ -169,7 +228,7 @@ impl Shell {
             )
             .child(self.header_navigation(compact, focused, cx))
             .child(self.header_title(window, width, focused, left_inset, cx))
-            .child(self.header_actions(inspector_visible, focused, cx))
+            .child(self.header_actions(inspector_visible, focused, compact, cx))
     }
 
     fn header_navigation(&self, compact: bool, focused: bool, cx: &mut Context<Self>) -> Div {
@@ -248,7 +307,12 @@ impl Shell {
             left_inset + if compact { 44.0 } else { 94.0 }
         };
         let title_left = (width * 0.22).max(title_left);
-        let title_right = (width * 0.22).max(200.0);
+        let extra = if self.show_latency_label(compact) {
+            LATENCY_LABEL_WIDTH
+        } else {
+            0.
+        };
+        let title_right = (width * 0.22).max(HEADER_ACTIONS_WIDTH + extra);
         let multiple_nodes = workbench::Workbench::from_window(window, cx)
             .is_some_and(|view| view.read(cx).nodes().len() > 1);
         div()
@@ -283,10 +347,113 @@ impl Shell {
             .children(self.plugin_view_menu(cx))
     }
 
+    fn show_latency_label(&self, compact: bool) -> bool {
+        !compact && self.node.as_ref().is_some_and(|node| !node.is_local())
+    }
+
+    fn remote_link(&self) -> RemoteLink {
+        if !self.remote_online() {
+            return RemoteLink::Offline;
+        }
+        if self.session.is_none() {
+            return RemoteLink::Connected(self.remote_probe_latency());
+        }
+        if self.runtime.load_error.is_some() {
+            return RemoteLink::Unavailable;
+        }
+        match self
+            .runtime
+            .frame
+            .as_ref()
+            .map(|frame| &frame.projection.connection)
+        {
+            Some(ConnectionState::Online) => RemoteLink::Connected(self.runtime.latency),
+            Some(ConnectionState::Reconnecting | ConnectionState::Offline) => {
+                RemoteLink::Reconnecting
+            }
+            Some(ConnectionState::Resyncing) | None => RemoteLink::Syncing,
+        }
+    }
+
+    fn header_node(&self, compact: bool) -> gpui::Stateful<Div> {
+        let button = self
+            .button("header-node", "")
+            .px_0()
+            .debug_selector(|| "header-node".into());
+        let label = self.navigation_node_status_tooltip(&self.navigation_node_label());
+        if self.node.as_ref().is_none_or(|node| node.is_local()) {
+            return self.navigation_tooltip(
+                button
+                    .w(Self::COMPACT_ICON_SIZE)
+                    .child(self.navigation_node_icon(16.)),
+                label,
+            );
+        }
+        let link = self.remote_link();
+        let status = link.status(self.preferences.locale);
+        let color = match link {
+            RemoteLink::Offline | RemoteLink::Unavailable => self.palette.danger,
+            RemoteLink::Syncing => self.palette.info,
+            RemoteLink::Reconnecting => self.palette.warning,
+            RemoteLink::Connected(_) => self.palette.success,
+        };
+        let reading = link.reading();
+        let detail = if self.session.is_some() {
+            self.tr("实时连接往返延迟", "Live connection round trip")
+        } else {
+            self.tr("节点健康检查耗时", "Node health check time")
+        };
+        let tip = match link {
+            RemoteLink::Connected(_) => format!(
+                "{label} · {detail} {}",
+                reading
+                    .as_deref()
+                    .unwrap_or_else(|| self.tr("暂无读数", "No reading yet"))
+            ),
+            RemoteLink::Offline => label,
+            _ => format!("{label} · {status}"),
+        };
+        let signal = if matches!(link, RemoteLink::Offline | RemoteLink::Unavailable) {
+            div().child(icon("circle-alert", 15., color))
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .items_end()
+                .gap(px(SIGNAL_BAR_GAP))
+                .children(SIGNAL_BAR_HEIGHTS.map(|height| {
+                    div()
+                        .rounded_full()
+                        .w(px(SIGNAL_BAR_WIDTH))
+                        .h(px(height))
+                        .bg(color)
+                }))
+        };
+        let button = button.child(signal);
+        let button = if compact {
+            button.w(Self::COMPACT_ICON_SIZE)
+        } else {
+            button
+                .w(Self::COMPACT_ICON_SIZE + px(LATENCY_LABEL_WIDTH))
+                .gap_1()
+                .child(
+                    self.text(
+                        reading.unwrap_or_else(|| status.to_owned()),
+                        11.,
+                        self.palette.muted,
+                    )
+                    .min_w_0()
+                    .truncate(),
+                )
+        };
+        self.navigation_tooltip(button, tip)
+    }
+
     fn header_actions(
         &self,
         inspector_visible: bool,
         focused: bool,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = self.palette;
@@ -299,19 +466,10 @@ impl Shell {
             .gap(px(4.0))
             .when(self.node.is_some(), |actions| {
                 actions.child(
-                    self.navigation_tooltip(
-                        self.navigation_control(
-                            self.button("header-node", "")
-                                .w(px(28.0))
-                                .px_0()
-                                .child(self.navigation_node_icon(16.0)),
-                            true,
-                        )
+                    self.navigation_control(self.header_node(compact), true)
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.open_collaboration_settings(window, cx);
                         })),
-                        self.navigation_node_status_tooltip(&self.navigation_node_label()),
-                    ),
                 )
             })
             .when(
@@ -482,5 +640,83 @@ impl Shell {
                 self.navigation_keyboard_enabled() && self.layout.overlay.is_none(),
                 cx,
             ))
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    use crate::shell::settings::Locale;
+
+    #[test]
+    fn latency_uses_milliseconds_only_while_connected() {
+        assert_eq!(
+            RemoteLink::Connected(Some(Duration::from_micros(600)))
+                .reading()
+                .as_deref(),
+            Some("<1 ms")
+        );
+        assert_eq!(
+            RemoteLink::Connected(Some(Duration::from_millis(125)))
+                .reading()
+                .as_deref(),
+            Some("125 ms")
+        );
+        for link in [
+            RemoteLink::Offline,
+            RemoteLink::Unavailable,
+            RemoteLink::Reconnecting,
+            RemoteLink::Syncing,
+            RemoteLink::Connected(None),
+        ] {
+            assert!(link.reading().is_none());
+            assert_ne!(link.status(Locale::ZhCn), link.status(Locale::EnUs));
+        }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn remote_header_fits_compact_windows_and_hides_stale_readings(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            Workbench,
+            data::{Node, Snapshot},
+        };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.node = Some(Node::column_test_node());
+                shell.observe_remote_health(true, shell.remote_health_revision(), cx);
+                shell.runtime.latency = Some(Duration::from_millis(82));
+                assert_eq!(shell.remote_link(), RemoteLink::Syncing);
+                shell.runtime.load_error = Some("failed".into());
+                assert_eq!(shell.remote_link(), RemoteLink::Unavailable);
+                shell.observe_remote_health(false, shell.remote_health_revision(), cx);
+                assert_eq!(shell.remote_link(), RemoteLink::Offline);
+                shell.observe_remote_health(true, shell.remote_health_revision(), cx);
+                shell.runtime.load_error = None;
+                shell.preferences.locale = Locale::EnUs;
+                cx.notify();
+            });
+        });
+        for (width, expected) in [
+            (1120., Shell::COMPACT_ICON_SIZE + px(LATENCY_LABEL_WIDTH)),
+            (640., Shell::COMPACT_ICON_SIZE),
+        ] {
+            cx.simulate_resize(gpui::size(px(width), px(740.)));
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("header-node").unwrap().size.width, expected);
+        }
     }
 }

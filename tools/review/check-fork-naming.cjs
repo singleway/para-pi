@@ -35,6 +35,8 @@ const SKIP_FILE = (name) =>
 // sections 1-2). Sorted longest-first at runtime so sub-tokens do not
 // double-report.
 const ALLOW = [
+  'com.pirust.rpiwork.transcript-cache.v1',
+  'com.pirust.rpiwork.node-resume',
   'pirust.workrpi.plugin-bearer.v1',
   'WorkrPi-rpi-agent-flow.app',
   'RPI-Work-Android-Updater',

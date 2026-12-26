@@ -154,6 +154,7 @@ fn streamed_text_reuses_tree_until_control_event(cx: &mut gpui::TestAppContext) 
                     tool_call_id: None,
                     thinking_boundary: None,
                     compaction_active: None,
+                    output_tokens: None,
                     observed_at: Instant::now(),
                 },
                 cx,

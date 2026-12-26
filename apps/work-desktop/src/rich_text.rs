@@ -18,20 +18,14 @@ use super::{
     Shell,
     message_attachments::ImagePolicy,
     text_selection::{
-        LinkRef, LinkTarget, SelectableRegion, SelectionFragments, TextBlock, highlight_selection,
+        FileActionLabels, LinkRef, LinkTarget, SelectableRegion, SelectionFragments, TextBlock,
+        highlight_selection,
     },
 };
 use crate::{icons::icon, theme::Palette};
 
 #[path = "mermaid.rs"]
 mod mermaid;
-
-#[cfg(target_os = "macos")]
-pub(super) const CODE_FONT: &str = "Menlo";
-#[cfg(target_os = "windows")]
-pub(super) const CODE_FONT: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(super) const CODE_FONT: &str = "DejaVu Sans Mono";
 
 enum MarkdownStyle {
     Answer,
@@ -166,9 +160,17 @@ impl Shell {
                 if self.preferences.compact { 10.0 } else { 15.0 },
             )
         };
+        let heading_font = self.preferences.heading_font();
+        let code_font = self.preferences.code_font();
         let selection = SelectableRegion::new(
+            format!("markdown/{key}"),
             self.palette,
             self.tr("在默认浏览器中打开", "Open in Default Browser"),
+            FileActionLabels {
+                copy_path: self.tr("复制路径", "Copy Path").into(),
+                reveal: self.tr("在文件夹中显示", "Reveal in File Manager").into(),
+                open: self.tr("打开", "Open").into(),
+            },
             |fragments| {
                 let render = Markdown {
                     palette: self.palette,
@@ -181,10 +183,15 @@ impl Shell {
                     spacing,
                     fragments: fragments.with_link_target(link_target),
                     preview_images: style.images(),
-                    diagram_locale: matches!(style, MarkdownStyle::Answer | MarkdownStyle::User)
-                        .then_some(self.preferences.locale),
+                    diagram_locale: matches!(
+                        style,
+                        MarkdownStyle::Answer | MarkdownStyle::User | MarkdownStyle::Preview
+                    )
+                    .then_some(self.preferences.locale),
                     answer,
                     code_index: &index,
+                    heading_font: heading_font.clone(),
+                    code_font: code_font.clone(),
                 };
                 render
                     .blocks(&view.nodes, render.spacing)
@@ -201,6 +208,7 @@ impl Shell {
                 | MarkdownStyle::Preview => self.palette.text,
                 MarkdownStyle::Progress | MarkdownStyle::Reasoning => self.palette.muted,
             })
+            .font(self.preferences.body_font())
             .text_size(px(font_size))
             .line_height(px(line_height))
             .child(selection)
@@ -306,7 +314,7 @@ impl Shell {
                 .rounded(px(4.0))
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .font_family(CODE_FONT)
+                .font(self.preferences.code_font())
                 .text_color(palette.text)
                 .text_size(px(self.preferences.code_size()))
                 .line_height(px(self.preferences.code_size() * 1.5))
@@ -328,8 +336,14 @@ impl Shell {
                         .when(wrap, |text| text.flex_1().min_w_0())
                         .when(!wrap, |text| text.flex_none())
                         .child(SelectableRegion::new(
+                            format!("code/{id}"),
                             palette,
                             self.tr("在默认浏览器中打开", "Open in Default Browser"),
+                            FileActionLabels {
+                                copy_path: self.tr("复制路径", "Copy Path").into(),
+                                reveal: self.tr("在文件夹中显示", "Reveal in File Manager").into(),
+                                open: self.tr("打开", "Open").into(),
+                            },
                             |fragments| {
                                 SelectableCode {
                                     text: display,
@@ -347,16 +361,34 @@ impl Shell {
 }
 
 pub(super) fn selectable_plain(text: &str, palette: Palette) -> impl IntoElement {
-    SelectableRegion::new(palette, "Open in Default Browser", |fragments| {
-        SelectableCode {
-            text: text.to_owned().into(),
-            block: TextBlock::Plain,
-            highlights: Vec::new(),
-            fragments,
-            wrapped_numbers: None,
-        }
-        .into_any_element()
-    })
+    SelectableRegion::new(
+        format!("plain/{:x}", stable_text_key(text)),
+        palette,
+        "Open in Default Browser",
+        FileActionLabels {
+            copy_path: "Copy Path".into(),
+            reveal: "Reveal in File Manager".into(),
+            open: "Open".into(),
+        },
+        |fragments| {
+            SelectableCode {
+                text: text.to_owned().into(),
+                block: TextBlock::Plain,
+                highlights: Vec::new(),
+                fragments,
+                wrapped_numbers: None,
+            }
+            .into_any_element()
+        },
+    )
+}
+
+fn stable_text_key(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 #[derive(Clone, Copy)]
@@ -462,6 +494,8 @@ struct Markdown<'a> {
     fragments: SelectionFragments,
     answer: Option<Answer<'a>>,
     code_index: &'a std::cell::Cell<usize>,
+    heading_font: gpui::Font,
+    code_font: gpui::Font,
 }
 
 impl Markdown<'_> {
@@ -596,6 +630,7 @@ impl Markdown<'_> {
                     _ => self.font_size,
                 };
                 div()
+                    .font(self.heading_font.clone())
                     .text_size(px(size))
                     .line_height(px(size * 1.36))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -633,6 +668,7 @@ impl Markdown<'_> {
                 .to_string()
                 .len()
         });
+        const MARKER_GAP: f32 = 8.;
         let marker_width = self.font_size * (0.55 * digits as f32 + 0.45);
         div()
             .flex()
@@ -664,21 +700,27 @@ impl Markdown<'_> {
                     div()
                         .id(("item", index))
                         .debug_selector(|| format!("markdown-list-item-{index}"))
-                        .flex()
+                        // Keep the marker out of width negotiation. Nested blocks
+                        // then measure and wrap against the same padded column.
+                        .relative()
                         .w_full()
                         .min_w_0()
-                        .gap(px(8.0))
+                        .flex_none()
                         .when(!task, |row| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .w(px(marker_width))
-                                    .text_align(TextAlign::Right)
-                                    .text_color(self.palette.muted)
-                                    .child(marker),
-                            )
+                            let marker = div()
+                                .w(px(marker_width))
+                                .text_align(TextAlign::Right)
+                                .text_color(self.palette.muted)
+                                .child(marker);
+                            if children.is_empty() {
+                                // A marker typed before its text still needs a line.
+                                row.child(marker)
+                            } else {
+                                row.pl(px(marker_width + MARKER_GAP))
+                                    .child(marker.absolute().top_0().left_0())
+                            }
                         })
-                        .child(self.blocks(children, 4.0).flex_1().min_w_0()),
+                        .child(self.blocks(children, 4.0).w_full()),
                 )
             }))
     }
@@ -817,7 +859,7 @@ impl Markdown<'_> {
                 .border_color(gpui::transparent_black())
                 .px(px(12.0))
                 .py(px(10.0))
-                .font_family(CODE_FONT)
+                .font(self.code_font.clone())
                 .text_size(px(code_font_size))
                 .line_height(px(code_font_size * 1.65))
                 .when(self.wrap_code, |row| row.whitespace_normal())
@@ -917,6 +959,7 @@ impl Markdown<'_> {
         SelectableInline {
             inline,
             fragments: self.fragments.clone(),
+            code_font: self.code_font.clone(),
         }
     }
 }
@@ -1049,11 +1092,12 @@ fn block_gap(nodes: &[Node], index: usize, gap: f32) -> f32 {
 struct SelectableInline {
     inline: Inline,
     fragments: SelectionFragments,
+    code_font: gpui::Font,
 }
 
 impl RenderOnce for SelectableInline {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let runs = self.inline.text_runs(&window.text_style());
+        let runs = self.inline.text_runs(&window.text_style(), &self.code_font);
         let source = SharedString::from(self.inline.text);
         self.fragments.render_text(
             window,
@@ -1545,11 +1589,39 @@ impl Inline {
         palette: Palette,
         enabled: bool,
     ) {
-        let mut written = 0;
-        if enabled && text.contains([':', '#']) {
-            let delimiter = |ch: char| {
-                ch.is_whitespace() || ",;()[]{}<>\"'`。，“”！？；：（）【】「」《》、".contains(ch)
-            };
+        if !enabled {
+            self.write(text, style);
+            return;
+        }
+        let delimiter = |ch: char| {
+            ch.is_whitespace() || ",;[]{}<>\"'`。，“”！？；：（）【】「」《》、".contains(ch)
+        };
+        let mut links = Vec::new();
+        let bytes = text.as_bytes();
+        for (start, ch) in text.char_indices() {
+            let drive = ch.is_ascii_alphabetic()
+                && bytes.get(start + 1) == Some(&b':')
+                && matches!(bytes.get(start + 2), Some(b'\\' | b'/'));
+            let unc = bytes.get(start) == Some(&b'\\') && bytes.get(start + 1) == Some(&b'\\');
+            if !(drive || unc)
+                || (start > 0
+                    && text[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|previous| previous.is_ascii_alphanumeric()))
+            {
+                continue;
+            }
+            let rest = &text[start..];
+            let end = rest
+                .find(|value| value == '\n' || value == '\r' || delimiter(value))
+                .unwrap_or(rest.len());
+            let label = rest[..end].trim_end_matches(['.', '!', '?', ',']);
+            if let Some(file) = FileReference::infer(label).filter(FileReference::absolute) {
+                links.push((start, start + label.len(), file.target()));
+            }
+        }
+        if text.contains([':', '#']) {
             let mut start = 0;
             for token in text.split_inclusive(delimiter) {
                 let label = token
@@ -1559,12 +1631,20 @@ impl Inline {
                     && let Some(file) = FileReference::infer(label)
                     && file.line.is_some()
                 {
-                    self.write(&text[written..start], style);
-                    self.write_link(label, style, palette, LinkRef::File(file.target()));
-                    written = start + label.len();
+                    links.push((start, start + label.len(), file.target()));
                 }
                 start += token.len();
             }
+        }
+        links.sort_by_key(|(start, end, _)| (*start, *end));
+        let mut written = 0;
+        for (start, end, target) in links {
+            if start < written {
+                continue;
+            }
+            self.write(&text[written..start], style);
+            self.write_link(&text[start..end], style, palette, LinkRef::File(target));
+            written = end;
         }
         self.write(&text[written..], style);
     }
@@ -1589,7 +1669,7 @@ impl Inline {
         }
     }
 
-    fn text_runs(&self, base: &TextStyle) -> Vec<TextRun> {
+    fn text_runs(&self, base: &TextStyle, code_font: &gpui::Font) -> Vec<TextRun> {
         let mut runs = Vec::new();
         let mut end = 0;
         for (range, style) in &self.highlights {
@@ -1598,7 +1678,11 @@ impl Inline {
             }
             let mut run = base.clone().highlight(style.highlight).to_run(range.len());
             if style.code {
-                run.font.family = CODE_FONT.into();
+                let weight = run.font.weight;
+                let font_style = run.font.style;
+                run.font = code_font.clone();
+                run.font.weight = weight;
+                run.font.style = font_style;
                 run.font.features = Default::default();
             }
             runs.push(run);
@@ -1772,6 +1856,67 @@ mod tests {
                 "second table overflow at {width}"
             );
             assert!(note.top() > second.bottom());
+        }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn nested_reasoning_lists_use_the_full_column_and_clear_the_next_item(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        // A short parent followed by a longer sublist used to shrink that
+        // sublist at paint time after its height had already been measured.
+        let mut snapshot = crate::data::Snapshot::fixture();
+        snapshot.history = Default::default();
+        snapshot.blocks = vec![work_core::MessageBlock::Thinking {
+            id: "nested-list".into(),
+            text: concat!(
+                "- 概述\n",
+                "  - 探索当前目录结构和分组方式，这一段中混合中文与 English words，包括 `--help` 的使用示例。\n",
+                "  - 记录 `--version` 与 `--help` 的差别。\n",
+                "- Section 0\n",
+                "  - Short heading.\n",
+                "    - 初次测量的配置包含 `max`，再次测量时记录实际使用的参数。\n",
+                "    - Compare the request and response using `client` and `server` logs.\n",
+                "    - 混合文本 Apple Silicon、Python，运行时间与版本号。\n",
+                "    - 复查每个步骤的结果，确认摘要可以正常换行。",
+                "This final list item must wrap even in the widest reading column. ",
+                "The next top-level item should always start below the final line.\n",
+                "- Next section\n  - More text\n  - Final item\n\nFollowing paragraph",
+            ).into(),
+        }];
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut shell = Shell::new(snapshot, None, window.appearance(), cx);
+                shell.preferences = Default::default();
+                shell.preferences.minimal_activity = false;
+                shell.preferences.expand_tool_activity = true;
+                shell
+            });
+            crate::prepare_node_view(&view, window, cx, false);
+            crate::Workbench::root(view, window, cx)
+        });
+        for width in [1440., 540., 350., 840.] {
+            cx.simulate_resize(gpui::size(px(width), px(1200.)));
+            cx.run_until_parked();
+            let list = cx.debug_bounds("markdown-block-0").unwrap();
+            // The third level has four items. Its last row must end before
+            // the third top-level item, even when the window shrinks.
+            let inner = cx.debug_bounds("markdown-list-item-3").unwrap();
+            let next = cx.debug_bounds("markdown-list-item-2").unwrap();
+            assert!(inner.left() > next.left(), "{width}: {inner:?} {next:?}");
+            assert!(
+                inner.bottom() <= next.top(),
+                "overlap at {width}: {inner:?} {next:?}"
+            );
+            assert!(
+                (list.right() - inner.right()).abs() <= px(1.),
+                "collapsed at {width}: {list:?} {inner:?}"
+            );
         }
     }
 
@@ -2205,13 +2350,14 @@ mod tests {
                 && style.highlight.font_weight == Some(FontWeight::SEMIBOLD)
         }));
         let base = TextStyle::default();
-        let runs = inline.text_runs(&base);
+        let code_font = super::super::settings::Preferences::default().code_font();
+        let runs = inline.text_runs(&base, &code_font);
         assert_eq!(
             runs.iter().map(|run| run.len).sum::<usize>(),
             inline.text.len()
         );
         assert!(runs.iter().any(|run| {
-            run.font.family == CODE_FONT
+            run.font == code_font
                 && run.len == "路径".len()
                 && run.underline.is_some()
                 && run.background_color.is_some()

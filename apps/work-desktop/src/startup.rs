@@ -297,6 +297,7 @@ impl Shell {
             .is_some_and(|workbench| workbench.read(cx).active() == view);
         view.update(cx, |shell, cx| {
             shell.monitor_local_runtime(owner, window, cx);
+            shell.restore_remembered_nodes(window, cx);
             if let Some(message) = installed {
                 shell.show_workbench_notice(message, Duration::from_secs(6), cx);
             }

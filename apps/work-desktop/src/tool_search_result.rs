@@ -5,10 +5,7 @@ use serde_json::Value;
 use work_viewmodel::conversation::markdown::safe_href;
 
 use super::{Shell, ToolOutput};
-use crate::shell::{
-    rich_text::CODE_FONT,
-    tool_files::{FileButton, FileLocation, parse_grep_line},
-};
+use crate::shell::tool_files::{FileButton, FileLocation, parse_grep_line};
 
 struct Hit<'a> {
     title: &'a str,
@@ -294,7 +291,7 @@ pub(super) fn render(shell: &Shell, output: ToolOutput<'_>, cx: &Context<Shell>)
                                     palette.text
                                 },
                             )
-                            .font_family(CODE_FONT)
+                            .font(shell.preferences.code_font())
                             .min_w_0()
                             .truncate()
                             .into_any_element()
@@ -324,7 +321,9 @@ pub(super) fn render(shell: &Shell, output: ToolOutput<'_>, cx: &Context<Shell>)
                                 palette.text
                             },
                         )
-                        .when(hit.location.is_some(), |text| text.font_family(CODE_FONT)),
+                        .when(hit.location.is_some(), |text| {
+                            text.font(shell.preferences.code_font())
+                        }),
                 )
             })
     });

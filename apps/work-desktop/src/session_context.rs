@@ -464,6 +464,11 @@ impl Shell {
         let Some((node, frame)) = self.node.as_ref().zip(self.runtime.frame.as_ref()) else {
             return;
         };
+        // A remote usage panel must not walk every history page. Prefer node
+        // counters, with the existing partial totals from the loaded messages.
+        if !node.is_local() {
+            return;
+        }
         let Some(before) = usage_anchor(frame) else {
             return;
         };
@@ -1076,6 +1081,7 @@ mod tests {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             observed_at: Instant::now(),
         };
         assert_eq!(usage_anchor(&frame), Some("oldest-loaded"));
@@ -1159,6 +1165,7 @@ mod tests {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             observed_at,
         }
     }

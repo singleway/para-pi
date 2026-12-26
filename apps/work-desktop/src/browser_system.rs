@@ -33,6 +33,7 @@ struct State {
     #[cfg(target_os = "windows")]
     starting: bool,
     mobile: bool,
+    screenshot_scale: f64,
 }
 
 struct NativeView {
@@ -213,10 +214,31 @@ impl Surface {
         .map_err(|e| e.to_string())
     }
 
-    pub(super) fn screenshot(&self, tx: super::interaction::Sender) -> Result<(), String> {
-        let state = self.state.borrow();
+    pub(super) fn screenshot_scale(&self) -> f64 {
+        let scale = self.state.borrow().screenshot_scale;
+        if scale > 0.0 { scale } else { 1.0 }
+    }
+
+    pub(super) fn screenshot(
+        &self,
+        scale: f64,
+        full_page: bool,
+        max_pixels: u64,
+        max_dimension: u32,
+        tx: super::interaction::Sender,
+    ) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
         let native = state.native.as_ref().ok_or("Webpage is not loaded")?;
-        snapshot(&native.view, tx)
+        snapshot(
+            &native.view,
+            scale,
+            full_page,
+            max_pixels,
+            max_dimension,
+            tx,
+        )?;
+        state.screenshot_scale = scale;
+        Ok(())
     }
 
     pub(super) fn navigate(&self, url: String) {
@@ -390,21 +412,46 @@ impl Surface {
 }
 
 #[cfg(target_os = "linux")]
-fn snapshot(view: &WebView, tx: super::interaction::Sender) -> Result<(), String> {
-    use gtk::prelude::WidgetExt;
+fn snapshot(
+    view: &WebView,
+    _scale: f64,
+    full_page: bool,
+    max_pixels: u64,
+    max_dimension: u32,
+    tx: super::interaction::Sender,
+) -> Result<(), String> {
     use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
     use wry::WebViewExtUnix;
     let web = view.webview();
-    let (w, h) = (web.allocated_width(), web.allocated_height());
+    let region = if full_page {
+        SnapshotRegion::FullDocument
+    } else {
+        SnapshotRegion::Visible
+    };
     web.snapshot(
-        SnapshotRegion::Visible,
+        region,
         SnapshotOptions::empty(),
         None::<&gtk::gio::Cancellable>,
         move |result| {
             let result = result.map_err(|e| e.to_string()).and_then(|surface| {
-                gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, w, h)
+                let (width, height) = {
+                    let image = surface.map_to_image(None).map_err(|e| e.to_string())?;
+                    (image.width(), image.height())
+                };
+                if width <= 0
+                    || height <= 0
+                    || width as u32 > max_dimension
+                    || height as u32 > max_dimension
+                    || (width as u64) * (height as u64) > max_pixels
+                {
+                    return Err(
+                        "Screenshot exceeds the pixel limit; reduce the scale, width or full-page size"
+                            .into(),
+                    );
+                }
+                gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, width, height)
                     .ok_or_else(|| "Could not read WebKit snapshot".to_owned())?
-                    .save_to_bufferv("jpeg", &[("quality", "84")])
+                    .save_to_bufferv("png", &[])
                     .map_err(|e| e.to_string())
             });
             let _ = tx.send(result);
@@ -414,54 +461,146 @@ fn snapshot(view: &WebView, tx: super::interaction::Sender) -> Result<(), String
 }
 
 #[cfg(target_os = "windows")]
-fn snapshot(view: &WebView, tx: super::interaction::Sender) -> Result<(), String> {
-    use webview2_com::{
-        CapturePreviewCompletedHandler,
-        Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
-    };
-    use windows::Win32::{
-        System::Com::{STREAM_SEEK_END, STREAM_SEEK_SET},
-        UI::Shell::SHCreateMemStream,
-    };
-    use wry::WebViewExtWindows;
-    // WebView2 and the memory stream belong to the UI STA until capture completes.
+fn cdp_call(
+    webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    method: &str,
+    parameters: serde_json::Value,
+    done: impl FnOnce(Result<serde_json::Value, String>) + 'static,
+) -> Result<(), String> {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
+    let method = HSTRING::from(method);
+    let parameters = HSTRING::from(parameters.to_string());
+    // WebView2 runs the callback on its UI thread after the protocol reply.
     unsafe {
-        let stream = SHCreateMemStream(None).ok_or("Could not create snapshot stream")?;
-        let output = stream.clone();
-        view.webview()
-            .CapturePreview(
-                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
-                &stream,
-                &CapturePreviewCompletedHandler::create(Box::new(move |status| {
-                    let result = (|| {
-                        status.map_err(|e| e.to_string())?;
-                        let mut len = 0;
-                        output
-                            .Seek(0, STREAM_SEEK_END, Some(&mut len))
-                            .map_err(|e| e.to_string())?;
-                        if len == 0 || len > 40 * 1024 * 1024 {
-                            return Err("Invalid WebView2 snapshot size".to_owned());
-                        }
-                        output
-                            .Seek(0, STREAM_SEEK_SET, None)
-                            .map_err(|e| e.to_string())?;
-                        let mut bytes = vec![0u8; len as usize];
-                        let mut read = 0;
-                        output
-                            .Read(bytes.as_mut_ptr().cast(), len as u32, Some(&mut read))
-                            .ok()
-                            .map_err(|e| e.to_string())?;
-                        if u64::from(read) != len {
-                            return Err("Incomplete WebView2 snapshot".to_owned());
-                        }
-                        Ok(bytes)
-                    })();
-                    let _ = tx.send(result);
-                    Ok(())
-                })),
+        webview
+            .CallDevToolsProtocolMethod(
+                &method,
+                &parameters,
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    move |status: windows::core::Result<()>, result: String| {
+                        let value = status.map_err(|error| error.to_string()).and_then(|_| {
+                            serde_json::from_str(&result)
+                                .map_err(|_| "Invalid browser capture response".to_owned())
+                        });
+                        done(value);
+                        Ok(())
+                    },
+                )),
             )
-            .map_err(|e| e.to_string())
+            .map_err(|error| error.to_string())
     }
+}
+
+#[cfg(target_os = "windows")]
+fn deliver_snapshot(
+    tx: &std::sync::Mutex<Option<super::interaction::Sender>>,
+    result: Result<Vec<u8>, String>,
+) {
+    if let Some(tx) = tx.lock().ok().and_then(|mut sender| sender.take()) {
+        let _ = tx.send(result);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn snapshot(
+    view: &WebView,
+    scale: f64,
+    full_page: bool,
+    max_pixels: u64,
+    max_dimension: u32,
+    tx: super::interaction::Sender,
+) -> Result<(), String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::{Value, json};
+    use std::sync::Mutex;
+    use wry::WebViewExtWindows;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("Invalid screenshot scale".into());
+    }
+    let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
+    let outer_tx = tx.clone();
+    let webview = view.webview();
+    let capture_webview = webview.clone();
+    let metrics = json!({
+        "expression": "(() => { const d = document.documentElement, b = document.body; return {width: innerWidth, height: innerHeight, x: scrollX, y: scrollY, contentHeight: Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0, innerHeight)}; })()",
+        "returnByValue": true
+    });
+    let started = cdp_call(&webview, "Runtime.evaluate", metrics, move |result| {
+        let prepared = result.and_then(|value| {
+            let metrics = value
+                .pointer("/result/value")
+                .ok_or("Could not inspect the webpage screenshot area")?;
+            let number = |key: &str| {
+                metrics
+                    .get(key)
+                    .and_then(Value::as_f64)
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .ok_or("Invalid webpage screenshot dimensions")
+            };
+            let width = number("width")?;
+            let height = number("height")?;
+            let content_height = number("contentHeight")?;
+            let x = number("x")?;
+            let y = number("y")?;
+            let (clip_width, clip_height, clip_x, clip_y) = if full_page {
+                (width, content_height.max(height), 0.0, 0.0)
+            } else {
+                (width, height, x, y)
+            };
+            let pixel_width = clip_width * scale;
+            let pixel_height = clip_height * scale;
+            if !pixel_width.is_finite()
+                || !pixel_height.is_finite()
+                || pixel_width > f64::from(max_dimension)
+                || pixel_height > f64::from(max_dimension)
+                || pixel_width * pixel_height > max_pixels as f64
+            {
+                return Err(
+                    "Screenshot exceeds the pixel limit; reduce the scale, width or full-page size"
+                        .to_owned(),
+                );
+            }
+            Ok(json!({
+                "format": "png",
+                "fromSurface": true,
+                "captureBeyondViewport": full_page,
+                "clip": {"x": clip_x, "y": clip_y, "width": clip_width, "height": clip_height, "scale": scale}
+            }))
+        });
+        let parameters = match prepared {
+            Ok(parameters) => parameters,
+            Err(error) => {
+                deliver_snapshot(&outer_tx, Err(error));
+                return;
+            }
+        };
+        let capture_tx = outer_tx.clone();
+        let capture_started = cdp_call(
+            &capture_webview,
+            "Page.captureScreenshot",
+            parameters,
+            move |capture| {
+                let result = capture.and_then(|value| {
+                    let data = value["data"]
+                        .as_str()
+                        .filter(|data| data.len() <= 56 * 1024 * 1024)
+                        .ok_or("Missing screenshot data")?;
+                    STANDARD
+                        .decode(data)
+                        .map_err(|_| "Invalid screenshot encoding".to_owned())
+                });
+                deliver_snapshot(&capture_tx, result);
+            },
+        );
+        if let Err(error) = capture_started {
+            deliver_snapshot(&outer_tx, Err(error));
+        }
+    });
+    if let Err(error) = started {
+        deliver_snapshot(&tx, Err(error));
+    }
+    Ok(())
 }
 
 fn hide(state: &mut State) {

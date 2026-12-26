@@ -264,8 +264,46 @@ impl Picture {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct ProjectSource {
+    node: String,
+    project: String,
+    session: Option<String>,
+    revision: u64,
+}
+
+impl ProjectSource {
+    fn current(shell: &Shell, path: &str, answer: bool) -> Option<Self> {
+        let node = shell.navigation_node_key();
+        if !answer {
+            let (project, revision) = shell.preview_image_source(path)?;
+            return Some(Self {
+                node,
+                project,
+                session: None,
+                revision,
+            });
+        }
+        let project = shell.snapshot.projects.get(shell.project?)?;
+        let session = shell.snapshot.sessions.get(shell.session?)?;
+        if project.removed
+            || shell.transcript.session != shell.session
+            || session.project_id != project.id
+        {
+            return None;
+        }
+        Some(Self {
+            node,
+            project: project.id.clone(),
+            session: Some(session.id.clone()),
+            revision: shell.navigation_revision,
+        })
+    }
+}
+
 #[derive(IntoElement)]
 pub(super) struct ProjectCard {
+    pub(super) answer: bool,
     pub(super) label: String,
     pub(super) path: String,
     pub(super) palette: Palette,
@@ -279,6 +317,7 @@ impl RenderOnce for ProjectCard {
         let Self {
             label,
             path,
+            answer,
             palette,
             keyboard,
         } = self;
@@ -286,25 +325,35 @@ impl RenderOnce for ProjectCard {
         let Some(shell) = owner(window, cx) else {
             return fallback();
         };
-        let Some((project, revision)) = shell.read(cx).preview_image_source(&path) else {
+        let Some(source) = ProjectSource::current(shell.read(cx), &path, answer) else {
             return fallback();
         };
-        let key = SharedString::from(format!(
-            "{:?}:{revision}:{project}:{path}",
-            shell.entity_id()
-        ));
+        let Some(node) = shell.read(cx).node.clone() else {
+            return fallback();
+        };
+        let key = SharedString::from(format!("{:?}:{source:?}:{path}", shell.entity_id()));
         let state = window.use_keyed_state(key, cx, |_, cx| {
+            let path = path.clone();
             let task = cx.spawn(async move |this, cx| {
-                let Ok(_slot) = SLOTS.acquire().await else {
-                    return;
-                };
-                let Ok(Some(work)) = shell.read_with(cx, |shell, _| {
+                let current = |shell: &Shell, _: &App| {
                     shell
                         .node
                         .as_ref()
-                        .map(|node| node.read_project(project, Route::Source(path)))
-                }) else {
+                        .is_some_and(|n| n.same_connection(&node))
+                        && ProjectSource::current(shell, &path, answer).as_ref() == Some(&source)
+                };
+                let Ok(_slot) = SLOTS.acquire().await else {
                     return;
+                };
+                if !shell.read_with(cx, current).unwrap_or(false) {
+                    return;
+                }
+                let work = if answer
+                    && markdown::FileReference::parse(&path).is_some_and(|f| f.absolute())
+                {
+                    node.read_checkout(source.project.clone(), path.clone())
+                } else {
+                    node.read_project(source.project.clone(), Route::Source(path.clone()))
                 };
                 let _abort = crate::data::AbortRead(work.abort_handle());
                 let picture = match work.await {
@@ -313,6 +362,9 @@ impl RenderOnce for ProjectCard {
                         .map(|(image, original)| Picture { image, original }),
                     _ => None,
                 };
+                if !shell.read_with(cx, current).unwrap_or(false) {
+                    return;
+                }
                 let _ = this.update(cx, |state: &mut (Option<Picture>, Task<()>), cx| {
                     state.0 = picture;
                     cx.notify();
@@ -321,10 +373,26 @@ impl RenderOnce for ProjectCard {
             (None, task)
         });
         let Some(picture) = &state.read(cx).0 else {
+            if answer {
+                return file_tile(palette).child(
+                    file_open_button(
+                        "answer-image-file",
+                        Kind::Image,
+                        &label,
+                        palette,
+                        keyboard,
+                        Some(&path),
+                    )
+                    .on_click(move |_, window, cx| {
+                        Shell::open_message_file_link(&path, window, cx)
+                    }),
+                );
+            }
             return fallback();
         };
         let (preview, width) = picture.preview(&label, keyboard);
         div()
+            .debug_selector(|| format!("project-image-{label}"))
             .flex()
             .flex_col()
             .items_start()
@@ -457,6 +525,104 @@ mod tests {
                 Some((Kind::Image, ..))
             ));
         }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn assistant_plots_use_the_session_node_without_an_open_document(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            Workbench,
+            data::{Node, Snapshot},
+            shell::project_files::Tab,
+        };
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let node = Node::remote_test_node(&origin);
+        let (sender, requests) = std::sync::mpsc::channel();
+        let server = node.provider_request_runtime().spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let mut png = Cursor::new(Vec::new());
+            image::RgbaImage::new(120, 60)
+                .write_to(&mut png, ImageFormat::Png)
+                .unwrap();
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut headers = BufReader::new(&mut socket).lines();
+                let request = headers.next_line().await.unwrap().unwrap();
+                while headers.next_line().await.unwrap().is_some_and(|h| !h.is_empty()) {}
+                sender.send(request).unwrap();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    png.get_ref().len()
+                );
+                socket.write_all(head.as_bytes()).await.unwrap();
+                socket.write_all(png.get_ref()).await.unwrap();
+            }
+        });
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut snapshot = Snapshot::fixture();
+                snapshot.history = Arc::new(vec![serde_json::json!({
+                    "role":"assistant", "content":"### 图一\n![胜场](charts/win%20rate.png)\n\n### 图二\n![横评](/work/demo/compare.png)"
+                })]);
+                snapshot.blocks.clear();
+                let mut shell = Shell::new(snapshot, None, window.appearance(), cx);
+                shell.node = Some(node);
+                shell
+            });
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if let (Some(first), Some(second)) = (
+                cx.debug_bounds("project-image-胜场"),
+                cx.debug_bounds("project-image-横评"),
+            ) {
+                assert!(first.size.height > px(100.) && second.size.height > px(100.));
+                assert!(second.top() >= first.bottom());
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "image requests: {:?}",
+                requests.try_iter().collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        server.abort();
+        let paths = requests.try_iter().collect::<Vec<_>>();
+        for path in [
+            "image?path=charts%2Fwin+rate.png",
+            "checkout-image?path=%2Fwork%2Fdemo%2Fcompare.png",
+        ] {
+            assert!(
+                paths.contains(&format!("GET /api/v1/projects/para-pi/{path} HTTP/1.1")),
+                "{paths:?}"
+            );
+        }
+        let file = cx.debug_bounds("image-file-preview").unwrap();
+        cx.simulate_click(file.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            owner(window, cx).unwrap().update(cx, |shell, _| {
+                assert_eq!(shell.files.tab, Tab::Attachment);
+                let current = ProjectSource::current(shell, "p.png", true).unwrap();
+                shell.navigation_revision += 1;
+                assert_ne!(ProjectSource::current(shell, "p.png", true), Some(current));
+                shell.project = Some(1);
+                assert!(ProjectSource::current(shell, "p.png", true).is_none());
+            })
+        });
     }
 
     #[cfg(feature = "ui-tests")]

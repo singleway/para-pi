@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use work_node_api::api::{
     PROJECT_FILE_MUTATE_ACTION, ProviderCatalog, ProviderProbeAction, ProviderProbeRequest,
+    SESSION_SYNC_QUERY,
 };
 use work_node_runtime::{
     runtime::RuntimeError,
@@ -483,6 +484,20 @@ async fn perform(
     let parts: Vec<_> = path.split('/').collect();
     let w = &state.workspace;
     let extended = query.get("modelCapabilities").is_some_and(|v| v == "1");
+    if let ("POST", ["sessions", id, "open"]) = (method.as_str(), parts.as_slice())
+        && query
+            .get(SESSION_SYNC_QUERY.0)
+            .is_some_and(|v| v == SESSION_SYNC_QUERY.1)
+    {
+        let cursor = if bytes.is_empty() {
+            None
+        } else {
+            serde_json::from_slice(&bytes)
+                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_resume_cursor".into()))?
+        };
+        let opening = w.open_session_sync(id, cursor).await?;
+        return Ok(([(header::CACHE_CONTROL, "no-store")], Json(opening)).into_response());
+    }
     if let ("POST", ["sessions", id, "run-timings", "query"]) = (method.as_str(), parts.as_slice())
     {
         let request: work_node_api::api::RunTimingsQuery = serde_json::from_slice(&bytes)

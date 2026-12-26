@@ -145,20 +145,49 @@ class WorkConnectedDot extends StatelessWidget {
   );
 }
 
+const workDisclosureDuration = Duration(milliseconds: 160);
+
 /// A collapsed section points right and an expanded section points down.
 class WorkDisclosureChevron extends StatelessWidget {
-  const WorkDisclosureChevron({super.key, this.expanded});
+  const WorkDisclosureChevron({
+    super.key,
+    this.expanded,
+    this.animate = false,
+    this.progress,
+  });
+  final Animation<double>? progress;
+  final bool animate;
 
   /// Omit when the arrow is the trailing widget of an ExpansionTile.
   final bool? expanded;
 
   @override
   Widget build(BuildContext context) {
-    Widget arrow(bool open) => Icon(
-      open ? LucideIcons300.chevronDown : LucideIcons300.chevronRight,
-      size: 15,
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
+    Widget arrow(bool open) {
+      final motion = animate && !MediaQuery.disableAnimationsOf(context);
+      final icon = Icon(
+        open && !motion
+            ? LucideIcons300.chevronDown
+            : LucideIcons300.chevronRight,
+        size: 15,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      );
+      if (!motion) return icon;
+      const quarterTurn = 0.25;
+      if (progress case final animation?) {
+        return RotationTransition(
+          turns: animation.drive(Tween(begin: 0.0, end: quarterTurn)),
+          child: icon,
+        );
+      }
+      return AnimatedRotation(
+        turns: open ? quarterTurn : 0,
+        duration: workDisclosureDuration,
+        curve: Curves.easeOutCubic,
+        child: icon,
+      );
+    }
+
     if (expanded case final open?) return arrow(open);
     final controller = ExpansibleController.of(context);
     return ListenableBuilder(

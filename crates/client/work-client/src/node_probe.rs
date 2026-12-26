@@ -95,16 +95,43 @@ impl NodeProbe {
 }
 
 impl WorkClient {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn public_node_http(&self) -> Result<reqwest::Client, ClientError> {
+        let mut http = if let Some((address, token)) = &self.node_proxy {
+            Self::node_proxy_http(*address, token)?
+        } else {
+            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+        };
+        if let Some(tls) = &self.pinned_tls {
+            if self.node_proxy.is_none() {
+                http = http.no_proxy();
+            }
+            http = http.https_only(true).use_preconfigured_tls((**tls).clone());
+        }
+        Ok(http.build()?)
+    }
+
+    /// Recheck the peer on the current route without sending any login cookies.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn public_node_identity(&self) -> Result<String, ClientError> {
+        let health: Value = get_json(
+            &self.public_node_http()?,
+            self.base_url.join("api/v1/health")?,
+            MAX_HEALTH_BYTES,
+        )
+        .await?;
+        Self::identity_from_health(&health)
+    }
+
     /// Probe this client's origin with a fresh, unauthenticated transport.
     pub async fn probe(&self) -> Result<NodeProbe, ClientError> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((address, token)) = &self.node_proxy {
-            let mut http = Self::node_proxy_http(*address, token)?;
-            if let Some(tls) = &self.pinned_tls {
-                http = http.https_only(true).use_preconfigured_tls((**tls).clone());
-            }
-            let http = http.build()?;
-            return NodeProbe::probe_http(self.base_url.as_ref().clone(), &http).await;
+        if self.node_proxy.is_some() || self.pinned_tls.is_some() {
+            return NodeProbe::probe_http(
+                self.base_url.as_ref().clone(),
+                &self.public_node_http()?,
+            )
+            .await;
         }
         NodeProbe::probe(self.base_url.as_str()).await
     }

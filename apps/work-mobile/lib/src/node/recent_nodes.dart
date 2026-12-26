@@ -51,6 +51,7 @@ final _catalogGenerations = Expando<Object>();
 class _NodeHistory {
   Object? generation = Object();
   final deleted = <String>{};
+  final readingWrites = <String, Future<void>>{};
 
   Json filtered(Json data) => deleted.isEmpty || data['sessions'] is! List
       ? data
@@ -519,7 +520,72 @@ DateTime? _cachedSyncTime(Json data) {
   return DateTime.fromMillisecondsSinceEpoch(value);
 }
 
+/// Local reading metadata is never included in an RPC or a draft.
+typedef ReadingPosition = ({String role, String id, double top, int limit});
+
 extension WorkNodeHistoryCache on WorkNode {
+  String _readingPath(String id) => '${_snapshotPath(id)}.reading';
+
+  Future<ReadingPosition?> _cachedReadingPosition(String id) async {
+    final store = _recent;
+    final generation = _generation;
+    if (store == null || generation == null) return null;
+    // Only wait for this session's last write on a rapid close and reopen.
+    await _history!.readingWrites[id];
+    final record = await store._read(_readingPath(id));
+    if (generation != _generation || _history!.deleted.contains(id)) {
+      return null;
+    }
+    if (record case {
+      'role': String role,
+      'entryId': String entry,
+      'top': num top,
+      'limit': int limit,
+    }) {
+      if ((role == 'user' || role == 'assistant') &&
+          _validHistoryId(entry) &&
+          top.isFinite &&
+          limit > 0) {
+        return (role: role, id: entry, top: top.toDouble(), limit: limit);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _saveReadingPosition(
+    String id,
+    ReadingPosition? position,
+  ) async {
+    final store = _recent;
+    final generation = _generation;
+    if (store == null || generation == null || _closed) return;
+    final writes = _history!.readingWrites;
+    final pending = store._save(() async {
+      if (generation != _generation || _history!.deleted.contains(id)) return;
+      final path = _readingPath(id);
+      if (position == null) {
+        try {
+          await File('${(await store._folder()).path}/$path').delete();
+        } on FileSystemException {
+          // Like snapshots, reading positions are optional local state.
+        }
+      } else {
+        await store._write(path, {
+          'role': position.role,
+          'entryId': position.id,
+          'top': position.top,
+          'limit': position.limit,
+        });
+      }
+    });
+    writes[id] = pending;
+    try {
+      await pending;
+    } finally {
+      if (identical(writes[id], pending)) writes.remove(id);
+    }
+  }
+
   String _snapshotPath(String id) => '${recentNode.key}/${_snapshotName(id)}';
 
   Future<void> _removeCachedSession(String id) async {
@@ -529,6 +595,10 @@ extension WorkNodeHistoryCache on WorkNode {
     await store._save(() async {
       final file = File('${(await store._folder()).path}/${_snapshotPath(id)}');
       if (await file.exists()) await file.delete();
+      final reading = File(
+        '${(await store._folder()).path}/${_readingPath(id)}',
+      );
+      if (await reading.exists()) await reading.delete();
       final path = '${recentNode.key}/catalog.json';
       final data = await store._read(path, strict: true);
       if (data != null && data['sessions'] is List) {
@@ -560,7 +630,7 @@ extension WorkNodeHistoryCache on WorkNode {
     return catalog;
   }
 
-  Future<SessionSnapshot?> cachedSnapshot(String id) async {
+  Future<SessionSnapshot?> _cachedSnapshot(String id) async {
     final generation = _generation;
     final data = await _recent?._read(_snapshotPath(id));
     if (generation == null ||

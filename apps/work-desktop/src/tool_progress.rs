@@ -5,7 +5,7 @@ use work_core::DelegateProgress;
 use work_plugin_api::ToolProgressStyle;
 use work_viewmodel::conversation::transcript_view::ToolView;
 
-use super::{Shell, rich_text::CODE_FONT};
+use super::Shell;
 
 fn reported_percent(output: &str, details: Option<&Value>) -> Option<u8> {
     #[derive(Deserialize)]
@@ -106,7 +106,7 @@ impl Progress {
                 .when(compact_ring, |label| {
                     label.size_full().flex().items_center().justify_center()
                 })
-                .font_family(CODE_FONT),
+                .font(shell.preferences.code_font()),
             format!("{tooltip} {}%", self.percent),
         );
         match style {

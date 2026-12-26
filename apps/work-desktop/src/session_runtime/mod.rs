@@ -5,7 +5,7 @@ use gpui::Context;
 use std::time::{Duration, Instant};
 
 use super::{composer_error, session_action, turn_changes};
-use crate::data::SessionFrame;
+use crate::data::{SessionFrame, SessionLoad, SessionSync};
 use std::collections::HashMap;
 
 mod recovery;
@@ -18,6 +18,10 @@ pub(super) struct State {
     preview: Option<(gpui::Task<()>, crate::data::AbortRead)>,
     watcher: Option<(gpui::Task<()>, crate::data::AbortRead)>,
     pub(super) frame: Option<SessionFrame>,
+    sync_step: SessionSync,
+    binding: u64,
+    latency_watch: Option<gpui::Task<()>>,
+    pub(super) latency: Option<Duration>,
     last_settlement_check: Option<Instant>,
     pub(super) actions: HashMap<usize, session_action::Request>,
     pub(super) next_action: u64,
@@ -25,6 +29,7 @@ pub(super) struct State {
     pub(super) error_view: Option<composer_error::ErrorView>,
     pub(super) turn_timings: turn_timing::TurnTimings,
     pub(super) tool_timings: tool_timing::ToolTimings,
+    pub(super) run_stats: HashMap<usize, work_viewmodel::observability::run_stats::RunStatsTracker>,
     pub(super) turn_changes: turn_changes::Cache,
 }
 
@@ -33,13 +38,22 @@ impl State {
         self.watcher.is_some() && self.frame.is_none()
     }
 
+    pub(super) fn clear_latency(&mut self) {
+        self.latency_watch = None;
+        self.latency = None;
+    }
+
     fn rebind(&mut self) {
         #[cfg(unix)]
         self.preview.take();
         self.frame = None;
+        self.binding = self.binding.wrapping_add(1);
+        self.sync_step = SessionSync::Opening;
+        self.clear_latency();
         self.last_settlement_check = None;
         self.turn_timings.rebind();
         self.tool_timings = Default::default();
+        self.run_stats.clear();
         self.load_error = None;
         self.error_view = None;
         self.watcher.take();
@@ -250,10 +264,94 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn remote_session_pending(&self) -> bool {
+        self.session.is_some()
+            && self.node.as_ref().is_some_and(|node| !node.is_local())
+            && self.runtime.frame.is_none()
+    }
+
+    pub(super) fn remote_sync_status(&self) -> Option<&'static str> {
+        if self.session.is_none()
+            || self.node.as_ref()?.is_local()
+            || self.runtime.load_error.is_some()
+        {
+            return None;
+        }
+        if self.runtime.waiting_for_frame() {
+            return Some(match self.runtime.sync_step {
+                SessionSync::Opening => {
+                    self.tr("正在打开远程会话…", "Opening remote conversation…")
+                }
+                SessionSync::Access => self.tr(
+                    "正在核对会话权限并连接实时通道…",
+                    "Checking access and connecting to live updates…",
+                ),
+                SessionSync::Messages => self.tr("正在同步最近消息…", "Syncing recent messages…"),
+                SessionSync::Retrying => self.tr(
+                    "连接不稳定，正在重新同步消息…",
+                    "Connection interrupted. Retrying message sync…",
+                ),
+            });
+        }
+        let frame = self.runtime.frame.as_ref()?;
+        if frame.projection.connection != work_core::ConnectionState::Online {
+            Some(self.tr(
+                "正在重连并同步会话…",
+                "Reconnecting and syncing the conversation…",
+            ))
+        } else if frame.access.is_none() {
+            Some(self.tr("正在刷新会话权限…", "Refreshing conversation access…"))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn watch_session_latency(&mut self, cx: &mut Context<Self>) {
+        self.runtime.clear_latency();
+        let Some(mut readings) = self.node.as_ref().and_then(|node| node.realtime_latency()) else {
+            return;
+        };
+        self.runtime.latency = *readings.borrow_and_update();
+        self.runtime.latency_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let closed = readings.changed().await.is_err();
+                let elapsed = if closed {
+                    None
+                } else {
+                    *readings.borrow_and_update()
+                };
+                if this
+                    .update(cx, |shell, cx| {
+                        shell.runtime.latency = elapsed;
+                        cx.notify();
+                    })
+                    .is_err()
+                    || closed
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn watch_selected_session(&mut self, cx: &mut Context<Self>) {
         if let Some((node, index)) = self.node.as_ref().zip(self.session) {
             let session_id = self.snapshot.sessions[index].id.clone();
-            let (mut updates, cancel) = node.watch(session_id);
+            let remote = !node.is_local();
+            let (load, mut sync) = SessionLoad::new(node.page_slot(&self.snapshot, index));
+            let binding = self.runtime.binding;
+            let timing = load.timing;
+            if remote {
+                if let Some(messages) = load.memory_preview(&session_id) {
+                    self.transcript.preview(index, &session_id, messages);
+                    timing.mark("preview");
+                } else if self.transcript.session.is_some() {
+                    // Reauthentication may bind the same session index to a new login.
+                    self.transcript.clear_rows();
+                    self.transcript.reset_search();
+                }
+            }
+            let (mut updates, cancel) = node.watch(session_id.clone(), remote.then_some(load));
             // Do not make the real subscription wait on the optional disk read.
             #[cfg(unix)]
             if self.transcript.session != Some(index)
@@ -283,6 +381,28 @@ impl Shell {
             }
             let executor = cx.background_executor().clone();
             let display = cx.spawn(async move |this, cx| {
+                // The producer drops this sender before its first frame, including
+                // error paths. Dropping the watcher cancels both streams together.
+                while let Some((step, preview)) = sync.recv().await {
+                    let _ = this.update(cx, |shell, cx| {
+                        if shell.runtime.binding == binding
+                            && shell.session == Some(index)
+                            && shell.runtime.waiting_for_frame()
+                            && shell
+                                .snapshot
+                                .sessions
+                                .get(index)
+                                .is_some_and(|item| item.id == session_id)
+                        {
+                            if let Some(messages) = preview {
+                                shell.transcript.preview(index, &session_id, messages);
+                                timing.mark("preview");
+                            }
+                            shell.runtime.sync_step = step;
+                            cx.notify();
+                        }
+                    });
+                }
                 let mut pending = None;
                 let mut next_stream_frame = Instant::now();
                 loop {
@@ -315,16 +435,27 @@ impl Shell {
                     };
                     let stop = this
                         .update(cx, |shell, cx| {
-                            if shell.session != Some(index) {
+                            if shell.runtime.binding != binding || shell.session != Some(index) {
                                 return true;
                             }
                             #[cfg(unix)]
                             shell.runtime.preview.take();
                             match result {
-                                Ok(frame) => shell.apply_frame(index, frame, cx),
+                                Ok(frame) => {
+                                    let first = remote && shell.runtime.frame.is_none();
+                                    shell.apply_frame(index, frame, cx);
+                                    if first {
+                                        timing.mark("first_frame");
+                                    }
+                                }
                                 Err(error) => {
                                     shell.request_remote_health();
+                                    if remote {
+                                        shell.transcript.clear_rows();
+                                        shell.transcript.reset_search();
+                                    }
                                     shell.runtime.frame = None;
+                                    shell.runtime.clear_latency();
                                     shell.composer.slash_catalog =
                                         composer_commands::SessionCatalog::default();
                                     shell.runtime.tool_timings =
@@ -333,6 +464,7 @@ impl Shell {
                                     shell.composer.config.close_menu();
                                     shell.composer.config.reset_observation();
                                     shell.session_context.clear_observation();
+                                    shell.queue.clear_remote_prompt(index);
                                     shell.runtime.load_error = Some(error.to_string());
                                     shell.session_fork.invalidate_follow();
                                     if shell.creation.cancel_binding() {
@@ -359,7 +491,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{History, State};
+    use super::{Duration, History, State};
 
     #[test]
     fn history_skips_hidden_sessions_and_keeps_forward_entries_on_reselection() {
@@ -391,11 +523,15 @@ mod tests {
     fn rebind_clears_stream_errors_without_reusing_action_numbers() {
         let mut state = State {
             load_error: Some("offline".into()),
+            latency: Some(Duration::from_millis(70)),
             next_action: 41,
             ..State::default()
         };
+        let old_binding = state.binding;
         state.rebind();
+        assert_ne!(state.binding, old_binding);
         assert!(state.load_error.is_none());
+        assert!(state.latency.is_none());
         assert!(!state.waiting_for_frame());
         assert_eq!(state.next_action, 41);
     }

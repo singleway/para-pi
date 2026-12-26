@@ -79,6 +79,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const HEARTBEAT: Duration = Duration::from_secs(15);
+const LATENCY_TIMEOUT: Duration = Duration::from_secs(4);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub(crate) struct Hub {
@@ -128,7 +129,9 @@ impl Hub {
             return Err(denied());
         }
         let (tx, rx) = mpsc::channel(QUEUE_ITEMS);
+        let (latency, readings) = watch::channel(None);
         let handle = Handle {
+            readings: Arc::new(readings),
             tx,
             epoch,
             current_epoch: client.realtime_epoch.clone(),
@@ -146,6 +149,7 @@ impl Hub {
             handle.incoming.clone(),
             handle.ids.clone(),
             handle.hello.owner_epoch.clone(),
+            latency,
         ));
         *slot = Some(handle.clone());
         Ok(handle)
@@ -154,6 +158,25 @@ impl Hub {
 
 pub(crate) struct AuthChange<'a>(&'a WorkClient);
 impl WorkClient {
+    /// Negotiate the shared authenticated connection without subscribing to a
+    /// session. A later subscription still uses the authoritative snapshot cursor.
+    ///
+    /// # Errors
+    /// Returns the same authentication and transport errors as a first subscription.
+    pub async fn prepare_realtime(&self) -> Result<(), ClientError> {
+        self.realtime.get(self).await.map(drop)
+    }
+
+    /// Observe heartbeats on the current authenticated socket without opening one.
+    /// The receiver closes when that socket retires, including on logout.
+    #[must_use]
+    pub fn realtime_latency(&self) -> Option<watch::Receiver<Option<Duration>>> {
+        let slot = self.realtime.slot.try_lock().ok()?;
+        let handle = slot.as_ref()?;
+        (handle.epoch == self.realtime_epoch() && !handle.tx.is_closed())
+            .then(|| handle.readings.as_ref().clone())
+    }
+
     pub(crate) fn realtime_auth_change(&self) -> AuthChange<'_> {
         self.realtime.auth_changes.fetch_add(1, Ordering::AcqRel);
         self.fence_realtime();
@@ -187,6 +210,8 @@ fn limited() -> ClientError {
 
 #[derive(Clone)]
 struct Handle {
+    // Handle clones share one base receiver. Extra receivers are UI observers.
+    readings: Arc<watch::Receiver<Option<Duration>>>,
     tx: mpsc::Sender<Packet>,
     epoch: u64,
     current_epoch: Arc<AtomicU64>,
@@ -477,7 +502,7 @@ pub(crate) async fn subscribe(
     client: &WorkClient,
     session: &str,
     after: u64,
-) -> Result<EventStream, ClientError> {
+) -> Result<crate::SessionStream, ClientError> {
     let handle = client.realtime.get(client).await?;
     let subscription = client.next_realtime_id("subscription");
     let (tx, rx) = mpsc::channel(STREAM_ITEMS);
@@ -503,13 +528,15 @@ pub(crate) async fn subscribe(
     if let ServerFrame::Error { error, .. } = reply.frame {
         return Err(remote_error(&error));
     }
-    Ok(Box::pin(WsEventStream {
+    let origin = Some((handle.epoch, handle.hello.owner_epoch.clone()));
+    let events: EventStream = Box::pin(WsEventStream {
         rx,
         failed,
         epoch: handle.epoch,
         current_epoch: handle.current_epoch,
         ended: false,
-    }))
+    });
+    Ok(crate::SessionStream { events, origin })
 }
 struct WsEventStream {
     rx: mpsc::Receiver<QueuedEvent>,
@@ -731,6 +758,23 @@ async fn write(
         result = tokio::time::timeout(WRITE_TIMEOUT, socket.send(message)) => result.map_err(|_| ())?.map_err(|_| ()),
     }
 }
+// Late, duplicate and unsolicited replies have no effect on the stream.
+fn heartbeat_reply(
+    outstanding: &mut Option<(String, Instant)>,
+    id: &str,
+    now: Instant,
+) -> Option<Duration> {
+    let (_, start) = outstanding
+        .as_ref()
+        .filter(|(expected, _)| expected == id)?;
+    let elapsed = now.duration_since(*start);
+    if elapsed >= LATENCY_TIMEOUT {
+        return None;
+    }
+    *outstanding = None;
+    Some(elapsed)
+}
+
 #[allow(clippy::too_many_lines)] // Keep the actor's cancellation and admission loop together.
 async fn run(
     mut socket: Socket,
@@ -739,13 +783,16 @@ async fn run(
     incoming: Arc<Semaphore>,
     ids: Arc<AtomicU64>,
     owner: String,
+    latency: watch::Sender<Option<Duration>>,
 ) {
     let mut pending: HashMap<String, Pending> = HashMap::new();
     let mut subscriptions: HashMap<String, Subscription> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut last_read = Instant::now();
-    let mut last_ping = Instant::now();
+    let connected = Instant::now();
+    let mut last_read = connected;
+    let mut last_ping = None;
+    let mut outstanding = None;
     let mut sent = 0;
     'actor: loop {
         // Borrow the generation once per turn, before touching queued writes.
@@ -787,7 +834,13 @@ async fn run(
                         let request_id = match &frame {
                             ServerFrame::Reserved { request_id, .. } | ServerFrame::Status { request_id, .. } | ServerFrame::Result { request_id, .. } | ServerFrame::Subscribed { request_id, .. } => request_id,
                             ServerFrame::Error { request_id: Some(id), .. } => id,
-                            ServerFrame::Pong { .. } | ServerFrame::Unsubscribed { .. } => continue,
+                            ServerFrame::Pong { request_id, .. } => {
+                                if let Some(elapsed) = heartbeat_reply(&mut outstanding, request_id, last_read) {
+                                    latency.send_replace(Some(elapsed));
+                                }
+                                continue;
+                            }
+                            ServerFrame::Unsubscribed { .. } => continue,
                             _ => break,
                         };
                         let Some(item) = pending.remove(request_id) else { break; };
@@ -833,16 +886,27 @@ async fn run(
                     sent += 1;
                     if write(&mut socket, Message::Text(text.into()), &mut fence).await.is_err() { break 'actor; }
                 }
-                if now.duration_since(last_ping) >= HEARTBEAT {
-                    last_ping = now;
-                    let frame = ClientFrame::Ping { version: VERSION, request_id: next_id(&ids, "ping") };
+                if outstanding.as_ref().is_some_and(|(_, start)| now.duration_since(*start) >= LATENCY_TIMEOUT) {
+                    outstanding = None;
+                    latency.send_replace(None);
+                }
+                // Advance only the first heartbeat for an observer. All columns and
+                // sessions on this socket then share the existing heartbeat cadence.
+                if now.duration_since(last_ping.unwrap_or(connected)) >= HEARTBEAT
+                    || (last_ping.is_none() && latency.receiver_count() > 1) {
+                    let request_id = next_id(&ids, "ping");
+                    let frame = ClientFrame::Ping { version: VERSION, request_id: request_id.clone() };
                     let Ok(text) = frame.encode_text() else { break; };
                     sent += 1;
+                    let started = Instant::now();
+                    last_ping = Some(started);
+                    outstanding = Some((request_id, started));
                     if write(&mut socket, Message::Text(text.into()), &mut fence).await.is_err() { break; }
                 }
             }
         }
     }
+    drop(latency);
     // Fail before dropping senders: queued deltas must not leak after overflow,
     // disconnect or auth revocation. No synthetic settled event is produced.
     for source in subscriptions.values() {
@@ -857,4 +921,25 @@ async fn run(
         let _ = packet.reply.send(Err(unavailable()));
     }
     let _ = tokio::time::timeout(Duration::from_millis(100), socket.close()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heartbeat_only_counts_matching_timely_replies_once() {
+        let start = Instant::now();
+        let mut pending = Some(("current".into(), start));
+        let elapsed = Duration::from_millis(73);
+        let now = start + elapsed;
+        assert_eq!(heartbeat_reply(&mut pending, "previous", now), None);
+        assert_eq!(heartbeat_reply(&mut pending, "current", now), Some(elapsed));
+        assert_eq!(heartbeat_reply(&mut pending, "current", now), None);
+        pending = Some(("late".into(), start));
+        assert_eq!(
+            heartbeat_reply(&mut pending, "late", start + LATENCY_TIMEOUT),
+            None
+        );
+    }
 }

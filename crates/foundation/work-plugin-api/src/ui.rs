@@ -117,6 +117,10 @@ pub enum UiMetric {
     InputTokens,
     OutputTokens,
     ContextPercent,
+    TtftMs,
+    Tps,
+    Tpm,
+    ReasoningTokens,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

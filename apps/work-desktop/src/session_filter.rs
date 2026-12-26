@@ -317,7 +317,12 @@ impl Shell {
                 },
             );
         }
-        self.session_filter.refresh = Refresh::Loading;
+        // Remote open has just supplied a full catalog. Give the selected
+        // conversation priority over repeating that request on the same tunnel.
+        let remote = self.node.as_ref().is_some_and(|node| !node.is_local());
+        if !remote {
+            self.session_filter.refresh = Refresh::Loading;
+        }
         let scope = NodeScope {
             address: self.snapshot.node.clone(),
             id: self.snapshot.node_id.clone(),
@@ -325,6 +330,13 @@ impl Shell {
         let background = cx.background_executor().clone();
         let refresh = Arc::clone(&self.session_filter.refresh_requested);
         self.session_filter.poll = Some(cx.spawn(async move |this, cx| {
+            if remote {
+                futures_util::future::select(
+                    background.timer(POLL_INTERVAL),
+                    Box::pin(refresh.notified()),
+                )
+                .await;
+            }
             loop {
                 let Ok(Some((revision, health_revision, read, abort))) =
                     this.update(cx, |shell, _| {

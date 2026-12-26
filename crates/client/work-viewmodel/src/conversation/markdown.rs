@@ -47,9 +47,12 @@ pub enum Node {
         alt: String,
         #[serde(skip)]
         href: Option<String>,
-        /// Only an explicit document renderer may resolve an image inside a project.
+        /// Untrusted file reference retained only by an explicit image resolver.
         #[serde(skip)]
         project_path: Option<String>,
+        /// Inert raster bytes supplied only by an explicit document preview.
+        #[serde(skip)]
+        embedded: Option<std::sync::Arc<[u8]>>,
     },
     Details {
         summary: String,
@@ -186,13 +189,18 @@ impl FileReference {
         };
         let windows = path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
             && (path.get(1..3) == Some(":/") || path.get(1..3) == Some(":\\"));
+        let unc = path.starts_with(r"\\");
         let path = if windows {
             path.replace('\\', "/")
+        } else if unc {
+            format!("//{}", path.trim_start_matches('\\').replace('\\', "/"))
         } else {
             path.strip_prefix("./").unwrap_or(path).to_owned()
         };
         let relative = if windows {
             &path[3..]
+        } else if unc {
+            path.trim_start_matches('/')
         } else {
             path.strip_prefix('/').unwrap_or(&path)
         };
@@ -365,6 +373,7 @@ fn finish_node(
             alt: copy_children(&children),
             href,
             project_path,
+            embedded: None,
         };
     }
     if let Node::CodeBlock {
@@ -435,7 +444,7 @@ fn fallback(source: &str) -> MarkdownView {
 /// renderer, heading attributes, math, diagrams, embeds or executable extensions.
 /// Excess complexity falls back to the full source, not truncated output.
 pub fn present(source: &str) -> MarkdownView {
-    parse(source, false, |_| None)
+    present_with_images(source, false, |_| None)
 }
 
 /// Resolve non-web image destinations only for an explicitly opened project document.
@@ -444,16 +453,18 @@ pub fn present_document(
     source: &str,
     resolve_image: impl Fn(&str) -> Option<String>,
 ) -> MarkdownView {
-    parse(source, false, resolve_image)
+    present_with_images(source, false, resolve_image)
 }
 
 /// Keep unfinished block delimiters from briefly taking up a line during a reply.
 #[must_use]
 pub fn present_streaming(source: &str) -> MarkdownView {
-    parse(source, true, |_| None)
+    present_with_images(source, true, |_| None)
 }
 
-fn parse(
+/// Opt in to retaining non-web image references for a specific renderer. The
+/// resolver cannot grant file access. The project reader must authorize each read.
+pub fn present_with_images(
     source: &str,
     streaming: bool,
     resolve_image: impl Fn(&str) -> Option<String>,
@@ -883,6 +894,17 @@ mod tests {
                 .unwrap()
                 .target(),
             "C:/repo/src/a.rs:7"
+        );
+        assert_eq!(
+            FileReference::infer(r"C:\reports\final report.pdf")
+                .unwrap()
+                .target(),
+            "C:/reports/final report.pdf"
+        );
+        assert!(
+            FileReference::infer(r"\\server\share\report.pdf")
+                .unwrap()
+                .absolute()
         );
         for path in [
             "./../x",

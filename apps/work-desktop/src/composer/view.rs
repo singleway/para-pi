@@ -39,9 +39,9 @@ impl Render for TurnClock {
                 .map(super::tool_timing::format_elapsed)
                 .unwrap_or_default();
             shell
-                .text(text, 12., shell.palette.muted)
+                .text(text, shell.preferences.activity_size(), shell.palette.muted)
                 .whitespace_nowrap()
-                .font_family(super::rich_text::CODE_FONT)
+                .font(shell.preferences.code_font())
                 .into_any_element()
         } else {
             let (elapsed, detail) = shell.turn_duration_metric().unwrap_or_else(|| {
@@ -57,7 +57,7 @@ impl Render for TurnClock {
                 // (59.9 s or 999:59) so a tick never moves the transcript.
                 .min_w(px(60.))
                 .whitespace_nowrap()
-                .font_family(super::rich_text::CODE_FONT)
+                .font(shell.preferences.code_font())
                 .into_any_element()
         };
         if let Some(running) = running.filter(|_| crate::background::can_animate(window)) {
@@ -425,6 +425,9 @@ impl Shell {
     }
 
     fn can_send_draft(&self, draft: Option<&Draft>, controls: &SessionControls) -> bool {
+        if self.remote_session_pending() {
+            return false;
+        }
         let btw_draft =
             draft.is_some_and(|draft| composer_commands::btw_args(&draft.input.text).is_some());
         let skills_list = draft.is_some_and(|draft| {
@@ -484,7 +487,7 @@ impl Shell {
                     .error()
                     .filter(|e| !matches!(e, CreationError::Agent { .. }))
                     .map(CreationError::message),
-                false => self.config_notice(),
+                false => self.remote_sync_status().or_else(|| self.config_notice()),
             });
         let status = if checking {
             Some(self.tr("正在核对发送回执…", "Verifying delivery…"))

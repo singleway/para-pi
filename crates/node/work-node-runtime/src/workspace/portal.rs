@@ -682,6 +682,20 @@ fn package_manifest_url(base: Url, request: &PortalInstall) -> Url {
     )
 }
 
+/// Some Skill repositories historically used the full Skill name as the
+/// release asset, while newer releases use the repository-local suffix. Try
+/// the legacy name first so old releases remain compatible.
+fn alternate_skill_manifest(manifest: &Url, request: &PortalInstall) -> Option<Url> {
+    if request.kind != Some(NativeKind::Skill) {
+        return None;
+    }
+    let repo = repository(&request.repository)?.rsplit_once('/')?.1;
+    let short_name = request.name.strip_prefix(&format!("{repo}-"))?;
+    (!short_name.is_empty())
+        .then(|| manifest.join(&format!("{short_name}.json")).ok())
+        .flatten()
+}
+
 fn read_json(path: &Path) -> Result<Value, WorkspaceError> {
     let meta = std::fs::symlink_metadata(path).map_err(LocalError::from)?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_JSON as u64 {
@@ -1302,7 +1316,7 @@ impl LocalWorkspace {
             attempted.push(candidate.clone());
             match tokio::time::timeout(
                 Duration::from_secs(40),
-                self.acquire_portal_from(request, network, Some(candidate.clone()), None, download),
+                self.acquire_portal_manifest(request, network, candidate.clone(), download),
             )
             .await
             {
@@ -1342,7 +1356,7 @@ impl LocalWorkspace {
                 return Ok(result);
             }
         }
-        self.acquire_portal_from(request, network, Some(fallback), None, download)
+        self.acquire_portal_manifest(request, network, fallback, download)
             .await
             .map_err(|error| fallback_failure(error, missing))
     }
@@ -1383,8 +1397,7 @@ impl LocalWorkspace {
         origin: &Url,
         relay: &accelerator::Relay,
     ) -> Result<Option<(tempfile::TempDir, PathBuf, Value)>, WorkspaceError> {
-        let acquire =
-            self.acquire_portal_from(request, network, Some(relay.url.clone()), None, download);
+        let acquire = self.acquire_portal_manifest(request, network, relay.url.clone(), download);
         tokio::select! {
             biased;
             () = cancelled(download) => Ok(None),
@@ -1398,6 +1411,33 @@ impl LocalWorkspace {
                 Ok(acquired)
             }
             () = relay.serve() => Err(unavailable(failure::NETWORK)),
+        }
+    }
+
+    async fn acquire_portal_manifest(
+        &self,
+        request: &PortalInstall,
+        network: Option<&NetworkSettings>,
+        manifest: Url,
+        download: Option<&Lease<'_>>,
+    ) -> Result<Option<(tempfile::TempDir, PathBuf, Value)>, WorkspaceError> {
+        match self
+            .acquire_portal_from(request, network, Some(manifest.clone()), None, download)
+            .await
+        {
+            Err(
+                error @ WorkspaceError::Local(LocalError::PortalUnavailable(
+                    failure::MANIFEST_MISSING,
+                )),
+            ) => {
+                if let Some(alternate) = alternate_skill_manifest(&manifest, request) {
+                    return self
+                        .acquire_portal_from(request, network, Some(alternate), None, download)
+                        .await;
+                }
+                Err(error)
+            }
+            result => result,
         }
     }
 
@@ -1723,6 +1763,10 @@ mod tests {
         let expected =
             "https://github.com/pi-rust/rpi-skills/releases/download/v0.3.4/rpi-skills-rust.json";
         assert_eq!(manifest.as_str(), expected);
+        assert_eq!(
+            alternate_skill_manifest(&manifest, &req).unwrap().as_str(),
+            "https://github.com/pi-rust/rpi-skills/releases/download/v0.3.4/rust.json"
+        );
         let command = installer(
             Path::new("/native/rpi"),
             Path::new("/owned/stage"),

@@ -178,7 +178,10 @@ impl Shell {
             true,
         );
         let button = if let Some(reason) = reason {
-            if self.sharing_access() == Ok(false) && self.is_local_workbench() {
+            if self.sharing_access() == Ok(false)
+                && self.is_local_workbench()
+                && self.relay_available()
+            {
                 self.dialog_button(
                     "manage-paused-invitations",
                     self.tr("管理分享邀请", "Manage Invitations"),

@@ -5,12 +5,228 @@ use super::{
     Shell, desktop_plugins::Input as PluginInput, tool_progress, tool_result, tool_timing,
 };
 use crate::icons::icon;
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt, AnyElement, Context, Div, SharedString, Transformation, div,
+    prelude::*, px, radians,
+};
 use std::time::{Duration, Instant};
 use work_viewmodel::conversation::tool_display;
 use work_viewmodel::conversation::transcript_view::{ActivityItem, ToolView};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ToolCategory {
+    Delegate,
+    Shell,
+    Search,
+    Read,
+    List,
+    Write,
+    Edit,
+}
+
+impl ToolCategory {
+    const ALL: [Self; 7] = [
+        Self::Delegate,
+        Self::Shell,
+        Self::Search,
+        Self::Read,
+        Self::List,
+        Self::Write,
+        Self::Edit,
+    ];
+
+    pub(super) fn of(name: &str) -> Option<Self> {
+        if tool_display::is_shell(name) {
+            Some(Self::Shell)
+        } else if tool_display::is_read(name) {
+            Some(Self::Read)
+        } else if tool_display::is_write(name) {
+            Some(Self::Write)
+        } else if tool_display::is_file_change(name) {
+            Some(Self::Edit)
+        } else if tool_display::is_list(name) {
+            Some(Self::List)
+        } else if tool_display::is_search(name) {
+            Some(Self::Search)
+        } else if tool_display::icon(name) == "branch" {
+            Some(Self::Delegate)
+        } else {
+            None
+        }
+    }
+}
+
+// Only adjacent calls with a known action may share a disclosure. Never
+// combine unrelated extension calls, skill reads, answers or reasoning.
+fn same_operation(left: &ActivityItem, right: &ActivityItem) -> bool {
+    let (ActivityItem::Tool { block: a, .. }, ActivityItem::Tool { block: b, .. }) = (left, right)
+    else {
+        return false;
+    };
+    ToolCategory::of(&a.name).is_some_and(|kind| ToolCategory::of(&b.name) == Some(kind))
+}
+
+const DISCLOSURE_TRANSITION: Duration = Duration::from_millis(160);
+const BRANCH_INSET: f32 = 8.;
+
+fn distinct_paths(tools: &[&ToolView], history: &[serde_json::Value]) -> Option<usize> {
+    use super::tool_files::FileLocation;
+    let mut paths = std::collections::HashSet::new();
+    for tool in tools {
+        // A patch may touch several files. Its single target argument cannot
+        // establish the total. Never infer filenames from tool output.
+        if !tool_display::is_read(&tool.name)
+            && !tool_display::is_edit(&tool.name)
+            && !tool_display::is_write(&tool.name)
+        {
+            return None;
+        }
+        let path = match tool.historical_arguments(history) {
+            Some(args) if args.is_object() => {
+                if args["redacted"] == true {
+                    return None;
+                }
+                FileLocation::from_arguments(args)?
+            }
+            _ => {
+                let args: serde_json::Value =
+                    serde_json::from_str(&tool.display_arguments(history)).ok()?;
+                if args["redacted"] == true {
+                    return None;
+                }
+                FileLocation::from_arguments(&args)?
+            }
+        };
+        if path.trim().is_empty() || path.chars().any(char::is_control) {
+            return None;
+        }
+        paths.insert(path);
+    }
+    Some(paths.len())
+}
+
 impl Shell {
+    pub(super) fn activity_name(&self, kind: ToolCategory) -> &'static str {
+        match kind {
+            ToolCategory::Delegate => self.tr("委派任务", "Delegate task"),
+            ToolCategory::Shell => self.tr("运行命令", "Run commands"),
+            ToolCategory::Search => self.tr("搜索", "Search"),
+            ToolCategory::Read => self.tr("读取文件", "Read files"),
+            ToolCategory::List => self.tr("列出文件", "List files"),
+            ToolCategory::Write => self.tr("写入文件", "Write files"),
+            ToolCategory::Edit => self.tr("编辑文件", "Edit files"),
+        }
+    }
+
+    pub(super) fn activity_branch(&self, content: impl IntoElement) -> Div {
+        div()
+            .min_w_0()
+            .ml(px(BRANCH_INSET))
+            .pl(px(BRANCH_INSET))
+            .border_l_1()
+            .border_color(self.palette.strong_line)
+            .child(content)
+    }
+
+    pub(super) fn activity_transitioning(&self, key: &str) -> bool {
+        self.preferences.minimal_activity
+            && self
+                .transcript
+                .reading
+                .transitioning(key, DISCLOSURE_TRANSITION)
+    }
+
+    // Fade only the newly revealed content. The header, answer and scroll
+    // bounds stay at their final positions throughout the transition.
+    pub(super) fn fade_activity(&self, content: Div, fade: bool) -> AnyElement {
+        if !fade {
+            return content.into_any_element();
+        }
+        content
+            .with_animation(
+                "activity-fade",
+                Animation::new(DISCLOSURE_TRANSITION),
+                |row, t| row.opacity(1. - (1. - t).powi(3)),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn activity_arrow(&self, key: &str, open: bool, size: f32) -> AnyElement {
+        if !self.activity_transitioning(key) {
+            return icon(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                size,
+                self.palette.muted,
+            )
+            .into_any_element();
+        }
+        icon("chevron-right", size, self.palette.muted)
+            .with_animation(
+                ("turn-arrow", usize::from(open)),
+                Animation::new(DISCLOSURE_TRANSITION),
+                move |svg, t| {
+                    let f = (1. - t).powi(3);
+                    svg.with_transformation(Transformation::rotate(radians(
+                        std::f32::consts::FRAC_PI_2 * if open { 1. - f } else { f },
+                    )))
+                },
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn completed_group_label(&self, tools: &[&ToolView]) -> Option<String> {
+        if !tools.iter().all(|t| t.status == "completed") {
+            return None;
+        }
+        let kind = ToolCategory::of(&tools.first()?.name)?;
+        if !tools
+            .iter()
+            .all(|t| ToolCategory::of(&t.name) == Some(kind))
+        {
+            return None;
+        }
+        let zh = self.preferences.locale == super::settings::Locale::ZhCn;
+        let calls = tools.len();
+        match kind {
+            ToolCategory::Shell => Some(if zh {
+                format!("已运行 {calls} 条命令")
+            } else {
+                format!("Ran {calls} commands")
+            }),
+            ToolCategory::Search => Some(if zh {
+                format!("已搜索 {calls} 次")
+            } else {
+                format!("Ran {calls} searches")
+            }),
+            ToolCategory::Read | ToolCategory::Edit | ToolCategory::Write => {
+                let history = self
+                    .transcript
+                    .user_history
+                    .context
+                    .as_deref()
+                    .map_or(&self.transcript.history, |page| &page.messages);
+                let n = distinct_paths(tools, history)?;
+                let verb = if kind == ToolCategory::Read {
+                    self.tr("已查看", "Read")
+                } else {
+                    self.tr("已修改", "Edited")
+                };
+                Some(if zh {
+                    format!("{verb} {n} 个文件")
+                } else if n == 1 {
+                    format!("{verb} 1 file")
+                } else {
+                    format!("{verb} {n} files")
+                })
+            }
+            _ => None,
+        }
+    }
+
     // Keep marks below the history banner and jump-to-latest button when
     // those controls can overlap a row. Inline plugin views paint in place too.
     fn overlay_tool_marks(&self) -> bool {
@@ -81,6 +297,15 @@ impl Shell {
         )
     }
 
+    pub(super) fn preserve_activity_position(&self) {
+        let transcript = &self.transcript;
+        if let Some(page) = transcript.user_history.context.as_deref() {
+            page.reading.preserve_offset(&page.scroll);
+        } else {
+            transcript.reading.preserve_offset(&transcript.scroll);
+        }
+    }
+
     pub(super) fn activity_disclosure(
         &self,
         id: &'static str,
@@ -101,11 +326,13 @@ impl Shell {
             .tab_stop(self.navigation_keyboard_enabled() && self.layout.overlay.is_none())
             .focus(|button| button.bg(palette.hover))
             .on_click(cx.listener(move |shell, _, _, cx| {
-                if !open && matches!(id, "live-process" | "process-summary" | "turn-changes") {
-                    shell
-                        .transcript
-                        .reading
-                        .preserve_offset(&shell.transcript.scroll);
+                if shell.preferences.minimal_activity
+                    || matches!(id, "turn-changes" | "todo-summary" | "todo-calls")
+                {
+                    shell.preserve_activity_position();
+                }
+                if shell.preferences.minimal_activity {
+                    shell.transcript.reading.start_transition(&key);
                 }
                 shell
                     .transcript
@@ -127,7 +354,7 @@ impl Shell {
         history: &[serde_json::Value],
         cx: &Context<Self>,
     ) -> AnyElement {
-        let expanded = self.preferences.expand_tool_activity || self.preferences.minimal_activity;
+        let expanded = self.preferences.expand_tool_activity;
         let mut group = div()
             .id(SharedString::from(key.to_owned()))
             .w_full()
@@ -143,6 +370,47 @@ impl Shell {
                 matches!(item, ActivityItem::Tool { block, .. } if block.status == "running")
             });
             let progress = progress.filter(|_| running || (tail && last));
+            if is_todo(&section[0]) {
+                group = group.children(self.todo_activity(section, history, cx));
+                continue;
+            }
+            if self.preferences.minimal_activity {
+                group = group.children(section.chunk_by(same_operation).map(|calls| {
+                    let item = &calls[0];
+                    if let ActivityItem::Tool { key, .. } = item
+                        && calls.len() > 1
+                    {
+                        return self
+                            .tool_activity_group(
+                                &format!("minimal/group/{key}"),
+                                calls,
+                                None,
+                                None,
+                                cx,
+                            )
+                            .into_any_element();
+                    }
+                    match item {
+                        ActivityItem::Note { key, .. } => self
+                            .reasoning_section(
+                                &format!("minimal/thinking/{key}"),
+                                std::slice::from_ref(item),
+                                None,
+                                None,
+                                cx,
+                            )
+                            .into_any_element(),
+                        ActivityItem::Tool { key, block } => {
+                            if let Some(card) = self.recorded_question(key, block, history, cx) {
+                                card.into_any_element()
+                            } else {
+                                self.tool_card(None, &format!("minimal/tool/{key}"), block, cx)
+                            }
+                        }
+                    }
+                }));
+                continue;
+            }
             let elapsed = (!expanded)
                 .then(|| {
                     self.runtime
@@ -184,16 +452,23 @@ impl Shell {
                         Some(self.tool_card(None, &format!("expanded/tool/{key}"), block, cx))
                     }))
                 }
-                ActivityItem::Tool { key, .. } => group.child(self.tool_activity_group(
-                    &format!("activity/{key}"),
-                    section,
-                    progress.filter(|_| running),
-                    elapsed,
-                    cx,
-                )),
+                ActivityItem::Tool { key, .. } => {
+                    let key = format!("activity/{key}");
+                    group.child(self.tool_activity_group(
+                        &key,
+                        section,
+                        progress.filter(|_| running),
+                        elapsed,
+                        cx,
+                    ))
+                }
             };
         }
-        group.into_any_element()
+        if self.preferences.minimal_activity {
+            self.activity_branch(group).into_any_element()
+        } else {
+            group.into_any_element()
+        }
     }
 
     fn reasoning_section(
@@ -209,7 +484,7 @@ impl Shell {
         let open = self.transcript.reading.is_open(
             self.session,
             key,
-            self.preferences.expand_tool_activity || self.preferences.minimal_activity,
+            self.preferences.expand_tool_activity && !self.preferences.minimal_activity,
         );
         div()
             .id(SharedString::from(key.to_owned()))
@@ -219,24 +494,14 @@ impl Shell {
             .gap_1()
             .child(
                 self.activity_disclosure("thinking-summary", key, open, cx)
+                    .debug_selector(|| "thinking-summary".into())
                     .child(icon("list-checks", 14.0, palette.muted).flex_none())
                     .child(
                         self.text(self.tr("思考过程", "Reasoning"), size, palette.muted)
                             .min_w_0()
                             .truncate(),
                     )
-                    .child(
-                        icon(
-                            if open {
-                                "chevron-down"
-                            } else {
-                                "chevron-right"
-                            },
-                            11.0,
-                            palette.muted,
-                        )
-                        .flex_none(),
-                    )
+                    .child(self.activity_arrow(key, open, 11.0))
                     .when_some(progress, |button, label| {
                         button.child(self.activity_progress_dot(label))
                     })
@@ -306,13 +571,14 @@ impl Shell {
             .context
             .as_deref()
             .map_or(&self.transcript.history, |page| &page.messages);
-        let open = self.transcript.reading.is_open(
-            self.session,
-            key,
-            tools.iter().any(|tool| {
+        let default_open = !self.preferences.minimal_activity
+            && tools.iter().any(|tool| {
                 tool_result::show_read_preview(tool) || tool_result::has_tool_images(tool, history)
-            }),
-        );
+            });
+        let open = self
+            .transcript
+            .reading
+            .is_open(self.session, key, default_open);
         div()
             .id(SharedString::from(key.to_owned()))
             .w_full()
@@ -324,20 +590,32 @@ impl Shell {
             .child(self.tool_group_header(key, &tools, open, progress, duration, cx))
             .when(open, |group| {
                 group.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(5.0))
-                        .pl_4()
-                        .children(items.iter().filter_map(|item| match item {
-                            ActivityItem::Tool {
-                                key: tool_key,
-                                block,
-                            } => Some(self.tool_card(Some(key), tool_key, block, cx)),
-                            _ => None,
-                        })),
+                    self.fade_activity(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .pl_4()
+                            .children(items.iter().filter_map(|item| match item {
+                                ActivityItem::Tool {
+                                    key: tool_key,
+                                    block,
+                                } => {
+                                    let scoped;
+                                    let child_key = if self.preferences.minimal_activity {
+                                        scoped = format!("minimal/tool/{tool_key}");
+                                        &scoped
+                                    } else {
+                                        tool_key
+                                    };
+                                    Some(self.tool_card(Some(key), child_key, block, cx))
+                                }
+                                _ => None,
+                            })),
+                        self.activity_transitioning(key),
+                    ),
                 )
             })
     }
@@ -368,6 +646,7 @@ impl Shell {
             })
         };
         self.activity_disclosure("activity-summary", key, open, cx)
+            .debug_selector(|| format!("activity-summary-{key}"))
             .w_full()
             .px_2()
             .child(icon("layers", 14.0, palette.muted).flex_none())
@@ -415,58 +694,41 @@ impl Shell {
                 },
             )
             .children(self.activity_duration(duration, false, cx))
-            .child(
-                icon(
-                    if open {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    11.0,
-                    palette.muted,
-                )
-                .flex_none(),
-            )
+            .child(self.activity_arrow(key, open, 11.0))
     }
 
     fn tool_group_label(&self, tools: &[&ToolView], open: bool) -> (String, Option<&'static str>) {
-        type ToolCategory = (fn(&str) -> bool, &'static str);
-        let categories: [ToolCategory; 7] = [
-            (
-                |name| name.strip_prefix("functions.").unwrap_or(name) == "delegate_task",
-                self.tr("委派任务", "Delegate task"),
-            ),
-            (tool_display::is_shell, self.tr("运行命令", "Run commands")),
-            (tool_display::is_search, self.tr("搜索", "Search")),
-            (tool_display::is_read, self.tr("读取文件", "Read files")),
-            (tool_display::is_list, self.tr("列出文件", "List files")),
-            (tool_display::is_write, self.tr("写入文件", "Write files")),
-            (
-                tool_display::is_file_change,
-                self.tr("编辑文件", "Edit files"),
-            ),
-        ];
-        let mut counts = [0; 7];
+        if self.preferences.minimal_activity
+            && let Some(label) = self.completed_group_label(tools)
+        {
+            return (label, None);
+        }
+        let mut counts = [0; ToolCategory::ALL.len()];
         for tool in tools {
-            if let Some(index) = categories
-                .iter()
-                .position(|(matches, _)| matches(&tool.name))
-            {
-                counts[index] += 1;
+            if let Some(kind) = ToolCategory::of(&tool.name) {
+                counts[kind as usize] += 1;
             }
         }
-        let status =
-            if !open && counts[0] > 0 && tools.iter().all(|tool| tool.status == "completed") {
-                Some("completed")
-            } else {
-                ["failed", "cancelled", "unknown"]
-                    .into_iter()
-                    .find(|status| tools.iter().any(|tool| tool.status == *status))
-            };
-        let mut ranked: Vec<_> = categories
-            .iter()
+        let status = if self.preferences.minimal_activity
+            && !open
+            && tools.iter().any(|t| t.status == "running")
+        {
+            Some("running")
+        } else if !open
+            && counts[ToolCategory::Delegate as usize] > 0
+            && tools.iter().all(|tool| tool.status == "completed")
+        {
+            Some("completed")
+        } else {
+            ["failed", "cancelled", "unknown"]
+                .into_iter()
+                .find(|status| tools.iter().any(|tool| tool.status == *status))
+        };
+        let mut ranked: Vec<_> = ToolCategory::ALL
+            .into_iter()
             .zip(counts)
-            .filter_map(|((_, label), count)| (count != 0).then_some((*label, count)))
+            .filter(|(_, count)| *count != 0)
+            .map(|(kind, count)| (self.activity_name(kind), count))
             .collect();
         ranked.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         let times = self.tr("次", "");
@@ -506,6 +768,14 @@ pub(super) fn sole_running_tool<'a>(tools: &[&'a ToolView]) -> Option<&'a ToolVi
     running.next().is_none().then_some(only)
 }
 
+pub(super) fn is_todo_tool(name: &str) -> bool {
+    matches!(name, "todo" | "functions.todo")
+}
+
+fn is_todo(item: &ActivityItem) -> bool {
+    matches!(item, ActivityItem::Tool { block, .. } if is_todo_tool(&block.name))
+}
+
 pub(super) fn activity_sections(items: &[ActivityItem]) -> impl Iterator<Item = &[ActivityItem]> {
     let standalone = |item: &ActivityItem| {
         matches!(item, ActivityItem::Tool {block, ..}
@@ -514,6 +784,7 @@ pub(super) fn activity_sections(items: &[ActivityItem]) -> impl Iterator<Item = 
     items.chunk_by(move |a, b| {
         !standalone(a)
             && !standalone(b)
+            && is_todo(a) == is_todo(b)
             && matches!(a, ActivityItem::Note { .. }) == matches!(b, ActivityItem::Note { .. })
     })
 }

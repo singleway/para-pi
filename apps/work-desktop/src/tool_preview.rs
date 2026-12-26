@@ -5,7 +5,7 @@ use work_viewmodel::{conversation::tool_display, diff_view};
 
 use super::{
     Shell, icon,
-    rich_text::{CODE_FONT, CopyCode, ReadingScroll},
+    rich_text::{CopyCode, ReadingScroll},
 };
 
 pub(super) const MAX_PATCH_BYTES: usize = 128 * 1024;
@@ -171,7 +171,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap_1()
-            .font_family(CODE_FONT)
+            .font(self.preferences.code_font())
             .child(self.text(format!("+{added}"), 11.0, self.palette.success))
             .child(self.text(format!("−{removed}"), 11.0, self.palette.danger))
     }
@@ -283,7 +283,7 @@ impl Shell {
                     .when(click_to_scroll, |viewport| {
                         viewport.border_1().border_color(gpui::transparent_black())
                     })
-                    .font_family(CODE_FONT)
+                    .font(self.preferences.code_font())
                     .text_size(px(12.0))
                     .line_height(px(20.0))
                     .text_color(palette.text)

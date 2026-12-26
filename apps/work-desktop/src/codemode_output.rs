@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{
     Shell, icon,
-    rich_text::{CODE_FONT, ReadingScroll, ToolSyntax},
+    rich_text::{ReadingScroll, ToolSyntax},
     session_context::format_run_duration,
 };
 
@@ -139,7 +139,7 @@ impl Shell {
                                 self.text(call.name.clone(), 12.0, palette.text)
                                     .min_w_0()
                                     .flex_1()
-                                    .font_family(CODE_FONT),
+                                    .font(self.preferences.code_font()),
                             )
                             .child(
                                 div()
@@ -171,7 +171,7 @@ impl Shell {
                     .child(icon("clock", 13.0, palette.muted))
                     .child(
                         self.text(elapsed(summary.duration_ms), 11.0, palette.muted)
-                            .font_family(CODE_FONT)
+                            .font(self.preferences.code_font())
                             .flex_none(),
                     ),
             )

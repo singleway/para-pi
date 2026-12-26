@@ -111,10 +111,12 @@ class _ThinkingSection extends StatelessWidget {
   const _ThinkingSection({
     required this.message,
     required this.expanded,
+    this.initiallyCollapsed = false,
     this.onExpansionChanged,
   });
 
   final bool expanded;
+  final bool initiallyCollapsed;
 
   final ChatMessage message;
   final void Function(BuildContext, bool)? onExpansionChanged;
@@ -127,13 +129,15 @@ class _ThinkingSection extends StatelessWidget {
       minLeadingWidth: 16,
       horizontalTitleGap: 8,
       child: ExpansionTile(
-        // Show the first live fragment immediately. PageStorage keeps a
-        // manual collapse in effect as more fragments and the answer arrive.
-        initiallyExpanded: expanded || !message._complete,
+        // Normal mode shows the first live fragment immediately. Minimal mode
+        // can keep this section collapsed while its outer process is open.
+        initiallyExpanded:
+            !initiallyCollapsed && (expanded || !message._complete),
         key: PageStorageKey((
           message._sessionId,
           'thinking',
           expanded,
+          initiallyCollapsed,
           message._displayIdentity,
         )),
         onExpansionChanged: (open) => onExpansionChanged?.call(context, open),
@@ -145,11 +149,15 @@ class _ThinkingSection extends StatelessWidget {
         collapsedShape: const RoundedRectangleBorder(
           borderRadius: workControlRadius,
         ),
-        trailing: const WorkDisclosureChevron(),
+        trailing: WorkDisclosureChevron(animate: initiallyCollapsed),
         leading: Icon(LucideIcons300.listChecks, size: 16, color: muted),
         title: Text(
           context.tr('思考过程', 'Reasoning'),
-          style: theme.textTheme.bodySmall?.copyWith(color: muted),
+          style:
+              (initiallyCollapsed
+                      ? theme.textTheme.bodyLarge
+                      : theme.textTheme.bodySmall)
+                  ?.copyWith(color: muted),
         ),
         children: [
           Container(

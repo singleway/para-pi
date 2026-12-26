@@ -145,6 +145,14 @@ struct Messages<'a> {
     compacting: bool,
 }
 
+impl Messages<'_> {
+    // Keep the public reply at full width when the following tools are folded.
+    fn inline_progress(&self, index: usize) -> bool {
+        let rows = self.page.rows;
+        self.folds.is_empty() && rows[index].is_progress_reply(&rows[index + 1..])
+    }
+}
+
 impl Shell {
     // Plugin outlets are mounted during the workbench render pass.
     pub(super) fn uses_transcript_cache(&self) -> bool {
@@ -334,7 +342,6 @@ impl Shell {
             .skip(first)
             .filter_map(|(index, height)| height.map(|_| index - first))
             .collect::<Vec<_>>();
-        let virtualized = first > 0 || !placeholders.is_empty();
         let reading_layout = reading.layout(
             scroll.clone(),
             row_keys,
@@ -365,6 +372,31 @@ impl Shell {
                 );
             }
         }
+        // A separate child makes the leading space part of GPUI's scroll
+        // range when a short transcript grows beyond the viewport. Keep it
+        // fixed while inspecting a disclosure, then let it shrink naturally.
+        let minimal = self.preferences.minimal_activity;
+        let align_latest = minimal && show_live && (has_messages || self.minimal_run_active());
+        let leading = align_latest.then(|| {
+            let inspecting = messages
+                .folds
+                .iter()
+                .any(|fold| fold.header.as_ref().is_some_and(|h| h.open))
+                || messages
+                    .actions
+                    .summaries
+                    .rows
+                    .values()
+                    .any(|summary| summary.visible_files(self) > 0);
+            if inspecting
+                && scroll.children_count() == 2
+                && let Some(previous) = scroll.bounds_for_item(0)
+            {
+                div().flex_none().h(previous.size.height)
+            } else {
+                div().flex_1().min_h_0()
+            }
+        });
         let column = div()
             .on_children_prepainted(move |bounds, window, cx| {
                 reading_layout(Gap::expand(&gaps, bounds), window, cx)
@@ -383,26 +415,33 @@ impl Shell {
         // A disclosure click needs the real height so the hidden area closes.
         let distance = scroll.max_offset().height + scroll.offset().y;
         let column = if show_live
+            && (!minimal
+                || matches!(
+                    rows.last(),
+                    Some(Row::Assistant {
+                        streaming: true,
+                        ..
+                    })
+                ))
             && !page.tail_finished
             && has_messages
             && !reading.disclosure_changed()
             && distance > px(0.)
             && scroll.offset().y < px(0.)
-            && let Some(previous) = scroll.bounds_for_item(0)
+            && let Some(previous) = scroll.bounds_for_item(usize::from(align_latest))
         {
             column.min_h(previous.size.height - (distance - px(1.)).max(px(0.)))
         } else {
             column
         };
-        let mut transcript = self
-            .scroll_region(messages, has_messages, virtualized, cx)
+        let transcript = self
+            .scroll_region(messages, has_messages, cx)
             .pl(px(left_inset))
             .pr(px(inset))
             .pt(px(if self.preferences.compact { 24.0 } else { 36.0 }))
             .pb(px(if self.preferences.compact { 18.0 } else { 28.0 }))
+            .children(leading)
             .child(column);
-        // Horizontal gestures over Markdown code and tables belong to their own scrollers.
-        transcript.style().restrict_scroll_to_axis = Some(true);
 
         (transcript, has_messages)
     }
@@ -450,10 +489,9 @@ impl Shell {
                 .iter()
                 .enumerate()
                 .map(|(index, row)| match row {
-                    _ if messages
-                        .folds
-                        .get(index)
-                        .is_some_and(|fold| fold.hidden || fold.header.is_some()) =>
+                    _ if messages.folds.get(index).is_some_and(|fold| {
+                        fold.hidden || fold.progress || fold.header.is_some()
+                    }) =>
                     {
                         None
                     }
@@ -477,7 +515,7 @@ impl Shell {
                         ..
                     } if attachments.is_empty() => Some(transcript::StableRow::Assistant {
                         view: Rc::downgrade(view),
-                        progress: row.is_progress_reply(&rows[index + 1..]),
+                        progress: messages.inline_progress(index),
                         actions: reply.as_ref().is_some_and(|reply| {
                             (actions.can_fork(index) && reply.entry_id.is_some())
                                 || (reply.can_copy() && actions.can_copy(index))
@@ -486,23 +524,21 @@ impl Shell {
                     // Reuse the measured group, including expanded read previews.
                     // In-flight tools, images and special cards can change independently.
                     Row::Activity { items, .. }
-                        if items.iter().all(|item| match item {
-                            ActivityItem::Note { key, .. } => {
-                                !self.runtime.tool_timings.is_thinking(key)
-                            }
-                            ActivityItem::Tool { block, .. } => {
-                                block.result_message.is_some()
-                                    && matches!(block.status, "completed" | "failed")
-                                    && block.attachments.is_empty()
-                                    && block.skill_name.is_none()
-                                    && !question::is_answer_result(block)
-                            }
-                        }) =>
+                        if !self.preferences.minimal_activity
+                            && items.iter().all(|item| match item {
+                                ActivityItem::Note { key, .. } => {
+                                    !self.runtime.tool_timings.is_thinking(key)
+                                }
+                                ActivityItem::Tool { block, .. } => {
+                                    block.result_message.is_some()
+                                        && matches!(block.status, "completed" | "failed")
+                                        && block.attachments.is_empty()
+                                        && block.skill_name.is_none()
+                                        && !question::is_answer_result(block)
+                                }
+                            }) =>
                     {
-                        Some(reading.activity_measurement(
-                            self.preferences.expand_tool_activity
-                                || self.preferences.minimal_activity,
-                        ))
+                        Some(reading.activity_measurement(self.preferences.expand_tool_activity))
                     }
                     _ => None,
                 })
@@ -536,7 +572,7 @@ impl Shell {
                     (
                         index,
                         transcript::SummaryLayout {
-                            visible_files: summary.visible_files(reading, self.session),
+                            visible_files: summary.visible_files(self),
                             reply_actions: summary.copy_reply_index.is_some()
                                 || (actions.can_fork_replies && summary.fork_reply_index.is_some()),
                         },
@@ -598,12 +634,12 @@ impl Shell {
         &self,
         messages: &Messages<'_>,
         has_messages: bool,
-        virtualized: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let Page {
             browsing, scroll, ..
         } = messages.page;
+        let viewport = scroll.clone();
         let palette = self.palette;
         let keyboard = messages.keyboard;
         div()
@@ -624,21 +660,29 @@ impl Shell {
                     })
                     .on_key_down(cx.listener(Self::transcript_key_down))
             })
-            .overflow_y_scroll()
+            // GPUI's automatic wheel handler notifies before clamping in prepaint.
+            // Keep its layout/scroll handle, but clamp here after nested previews
+            // have had first chance to consume the gesture.
+            .overflow_y_hidden()
             .track_scroll(scroll)
-            .when(!browsing && has_messages, |region| {
-                region.on_scroll_wheel(cx.listener(
-                    move |shell, event: &gpui::ScrollWheelEvent, window, cx| {
-                        let delta = event.delta.pixel_delta(window.line_height()).y;
-                        if virtualized && delta != px(0.) {
-                            shell.repaint_transcript(cx);
-                        }
-                        if delta > px(0.) {
-                            shell.load_earlier_near_top(shell.transcript.scroll.offset().y, cx);
-                        }
-                    },
-                ))
-            })
+            .on_scroll_wheel(cx.listener(
+                move |shell, event: &gpui::ScrollWheelEvent, window, cx| {
+                    let delta = event.delta.pixel_delta(window.line_height()).y;
+                    if delta == px(0.) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let current = viewport.offset();
+                    let next = (current.y + delta).clamp(-viewport.max_offset().height, px(0.));
+                    if next != current.y {
+                        viewport.set_offset(gpui::point(current.x, next));
+                        shell.repaint_transcript(cx);
+                    }
+                    if !browsing && has_messages && delta > px(0.) {
+                        shell.load_earlier_near_top(next, cx);
+                    }
+                },
+            ))
     }
 
     fn transcript_status(

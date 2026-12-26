@@ -12,13 +12,13 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use work_node_api::api::{
-    ProviderReceipt, StoredCredential, SubscriptionCancel, SubscriptionChallenge,
-    SubscriptionExchange, SubscriptionProvider, SubscriptionStart,
+    ProviderReceipt, SUBSCRIPTION_LOGIN_TIMEOUT, SUBSCRIPTION_URL_LIMIT, StoredCredential,
+    SubscriptionCancel, SubscriptionChallenge, SubscriptionExchange, SubscriptionProvider,
+    SubscriptionStart,
 };
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(40);
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(9 * 60);
 const OUTPUT_LIMIT: u64 = 32 * 1024;
 
 pub(super) struct Login {
@@ -111,7 +111,7 @@ async fn launch(
     let url = timeout(START_TIMEOUT, authorization_url(provider, &mut stdout))
         .await
         .map_err(|_| unavailable())??;
-    let deadline = Instant::now() + LOGIN_TIMEOUT;
+    let deadline = Instant::now() + SUBSCRIPTION_LOGIN_TIMEOUT;
     let (input, callback) = oneshot::channel::<String>();
     let child = tokio::spawn(async move {
         let callback = tokio::select! {
@@ -216,7 +216,7 @@ impl LocalWorkspace {
     ) -> Result<ProviderReceipt, WorkspaceError> {
         let callback = request.callback.trim();
         if callback.is_empty()
-            || callback.len() > 8192
+            || callback.len() > SUBSCRIPTION_URL_LIMIT
             || callback
                 .chars()
                 .any(|ch| ch.is_control() || ch.is_whitespace())

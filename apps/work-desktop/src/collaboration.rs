@@ -69,6 +69,9 @@ pub(super) struct Panel {
 
 #[derive(Default)]
 struct RemoteHealth {
+    // A catalog response can mark the node online before the authenticated probe.
+    verify_recovery: bool,
+    probe: Option<Duration>,
     online: bool,
     revision: u64,
 }
@@ -79,6 +82,10 @@ impl RemoteHealth {
             return false;
         }
         self.revision = self.revision.wrapping_add(1);
+        if !online {
+            self.verify_recovery = true;
+            self.probe = None;
+        }
         std::mem::replace(&mut self.online, online) != online
     }
 }
@@ -248,6 +255,8 @@ impl Shell {
         if self.node.as_ref().is_none_or(Node::is_local) {
             return;
         }
+        self.collaboration.remote_health.probe = None;
+        self.collaboration.remote_health.verify_recovery = false;
         self.collaboration.health_requested = Arc::default();
         self.observe_remote_health(true, self.remote_health_revision(), cx);
         let background = cx.background_executor().clone();
@@ -274,18 +283,44 @@ impl Shell {
                     Box::pin(requested.notified()),
                 )
                 .await;
-                let Ok(Some((read, revision))) = this.update(cx, |shell, _| {
+                let Ok(Some((read, revision, recovering))) = this.update(cx, |shell, _| {
                     let node = shell.node.as_ref().filter(|node| !node.is_local())?;
-                    Some((node.read_remote_health(), shell.remote_health_revision()))
+                    let recovering = if shell.collaboration.remote_health.verify_recovery {
+                        shell.snapshot.node_id.clone()
+                    } else {
+                        None
+                    };
+                    Some((
+                        node.read_remote_health(recovering.clone()),
+                        shell.remote_health_revision(),
+                        recovering,
+                    ))
                 }) else {
                     break;
                 };
                 let abort = AbortRead(read.abort_handle());
-                let online = read.await.unwrap_or(false);
+                let elapsed = read.await.ok().flatten();
                 drop(abort);
                 if this
                     .update(cx, |shell, cx| {
-                        shell.observe_remote_health(online, revision, cx)
+                        if revision == shell.remote_health_revision() {
+                            shell.collaboration.remote_health.probe = elapsed;
+                            shell.observe_remote_health(elapsed.is_some(), revision, cx);
+                            // A failed initial subscription stops its watcher. Rebind once on a
+                            // verified offline-to-online transition, never replay a prompt.
+                            if elapsed.is_some()
+                                && recovering.is_some()
+                                && recovering == shell.snapshot.node_id
+                            {
+                                shell.collaboration.remote_health.verify_recovery = false;
+                                if shell.session.is_some() && shell.runtime.load_error.is_some() {
+                                    shell.rebind_session(cx);
+                                }
+                            }
+                            if shell.session.is_none() {
+                                cx.notify();
+                            }
+                        }
                     })
                     .is_err()
                 {
@@ -297,6 +332,10 @@ impl Shell {
 
     pub(super) fn remote_online(&self) -> bool {
         self.collaboration.remote_health.online
+    }
+
+    pub(super) fn remote_probe_latency(&self) -> Option<Duration> {
+        self.collaboration.remote_health.probe
     }
 
     pub(super) fn remote_health_revision(&self) -> u64 {
@@ -3522,6 +3561,10 @@ mod tests {
         assert!(!health.observe(true, 2));
         assert!(!health.online);
         assert!(health.observe(true, 3));
+        assert!(
+            health.verify_recovery,
+            "a catalog update cannot consume the pending login check"
+        );
     }
 
     #[test]

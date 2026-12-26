@@ -59,6 +59,7 @@ impl Shell {
         let palette = self.palette;
         self.navigation_tooltip(
             self.message_action(SharedString::from(format!("copy-reply/{key}")), progress)
+                .debug_selector(|| format!("copy-reply/{key}"))
                 .child(icon("copy", 15.0, palette.muted))
                 .on_click(move |_, _, cx| {
                     let text = parts

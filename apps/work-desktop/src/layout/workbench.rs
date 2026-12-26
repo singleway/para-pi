@@ -268,6 +268,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        if self.composer.goal.open_when_bound
+            && self
+                .runtime
+                .frame
+                .as_ref()
+                .is_some_and(|f| f.access.is_some())
+        {
+            self.composer.goal.open_when_bound = false;
+            self.open_goal_dialog(window, cx);
+        }
         let geometry = self.workbench_geometry(window, cx);
         self.sync_inspector_surfaces(&geometry, window, cx);
         let Geometry {
@@ -276,8 +286,10 @@ impl Shell {
         let inspector_visible = geometry.inspector != Inspector::Closed;
         let palette = self.palette;
         let welcome = self.conversation_is_empty();
+        let body_font = self.preferences.body_font();
         let workbench = div()
             .id("workbench")
+            .font(body_font)
             .when(self.transcript.search.open, |body| {
                 body.track_focus(&self.transcript.search.workbench_scope)
             })
@@ -287,7 +299,7 @@ impl Shell {
             )
             .relative()
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 shell.focus_workbench_from_plugin_panel();
                 if std::mem::take(&mut shell.transcript.reading_keyboard_focus) {
                     cx.notify();
@@ -344,7 +356,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.node_share.is_background() {
+        if self.goal_dialog_open() || self.node_share.is_background() {
             return;
         }
         let key = &event.keystroke.key;
@@ -841,6 +853,9 @@ impl Shell {
                     gpui::deferred(self.question_dialog(question, window, height, cx))
                         .with_priority(100),
                 )
+            })
+            .when_some(self.goal_dialog((width, height), cx), |body, dialog| {
+                body.child(gpui::deferred(dialog).with_priority(110))
             })
             .when(self.settings.open, |body| {
                 body.child(

@@ -23,7 +23,7 @@ use work_plugin_api::{
 };
 use work_viewmodel::{
     conversation::markdown::MarkdownView,
-    observability::metrics::{Context as Usage, Metrics},
+    observability::metrics::{Context as Usage, Metrics, percent, tokens},
 };
 
 use super::super::{Overlay, Shell, static_html, tool_progress::Progress};
@@ -520,14 +520,30 @@ impl Shell {
             let (context, metrics, _) = self.composer_usage();
             (context, metrics)
         });
+        let run_stats = self
+            .session
+            .and_then(|index| self.runtime.run_stats.get(&index))
+            .map(|tracker| tracker.snapshot())
+            .unwrap_or_default();
         match metric {
-            UiMetric::InputTokens => metrics.input.map(|value| super::super::tokens(Some(value))),
-            UiMetric::OutputTokens => metrics
-                .output
-                .map(|value| super::super::tokens(Some(value))),
-            UiMetric::ContextPercent => context
-                .percent
-                .map(|value| super::super::percent(Some(value))),
+            UiMetric::InputTokens => metrics.input.map(|value| tokens(Some(value))),
+            UiMetric::OutputTokens => metrics.output.map(|value| tokens(Some(value))),
+            UiMetric::ContextPercent => context.percent.map(|value| percent(Some(value))),
+            UiMetric::TtftMs => run_stats.ttft_ms.map(|value| format!("{value:.0} ms")),
+            UiMetric::Tps => run_stats.output_tps.map(|value| {
+                format!(
+                    "{}{value:.1} tok/s",
+                    if run_stats.output_tps_estimated {
+                        "≈"
+                    } else {
+                        ""
+                    }
+                )
+            }),
+            UiMetric::Tpm => run_stats.rolling_tpm.map(|value| tokens(Some(value))),
+            UiMetric::ReasoningTokens => {
+                run_stats.reasoning_tokens.map(|value| tokens(Some(value)))
+            }
         }
     }
 

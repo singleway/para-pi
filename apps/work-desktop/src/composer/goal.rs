@@ -14,7 +14,12 @@ use crate::data::{
 };
 use crate::icons::icon;
 
+#[path = "goal_dialog.rs"]
+mod dialog;
+
 pub(super) struct Panel {
+    dialog: Option<dialog::Dialog>,
+    pub(super) open_when_bound: bool,
     pub(super) current: Option<Goal>,
     clock: Entity<Clock>,
     read: Option<(Task<()>, AbortRead)>,
@@ -29,6 +34,8 @@ impl Panel {
     pub(super) fn new(cx: &mut Context<Shell>) -> Self {
         let owner = cx.weak_entity();
         Self {
+            dialog: None,
+            open_when_bound: false,
             clock: cx.new(|_| Clock { owner, tick: None }),
             current: None,
             read: None,
@@ -41,6 +48,8 @@ impl Panel {
     }
 
     pub(super) fn reset(&mut self) {
+        self.dialog = None;
+        self.open_when_bound = false;
         self.current = None;
         self.read = None;
         self.again = false;
@@ -101,12 +110,23 @@ impl Render for Clock {
 
 impl Shell {
     fn goal_available(&self) -> bool {
-        self.has_extension_command("goal")
+        self.node.is_some()
+            && self
+                .session
+                .and_then(|i| self.snapshot.sessions.get(i))
+                .is_some_and(|session| {
+                    self.runtime
+                        .frame
+                        .as_ref()
+                        .is_some_and(|frame| frame.session_id == session.id)
+                })
+            && self.has_extension_command("goal")
             && !self.local_node_unavailable()
             && self.runtime.frame.as_ref().is_some_and(|frame| {
                 frame.projection.connection == ConnectionState::Online
                     && frame.access.as_ref().is_some_and(|access| {
-                        access.supports_command("get_session_branch")
+                        access.descriptor.identity.protocol == "rpi"
+                            && access.supports_command("get_session_branch")
                             && access.supports_command("execute_command")
                     })
             })
@@ -146,7 +166,7 @@ impl Shell {
                 if let Some(current) = result {
                     panel.current = current;
                 }
-                if changed {
+                if changed || panel.dialog.is_some() {
                     panel.clock.update(cx, |_, cx| cx.notify());
                     cx.notify();
                 }
@@ -236,49 +256,17 @@ impl Shell {
         .detach();
     }
 
-    fn edit_goal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(goal) = self.composer.goal.current.as_ref() else {
-            return;
-        };
-        let key = self.draft_key();
-        if self.drafts.loading_attachments(key)
-            || self.drafts.get(&key).is_some_and(|d| {
-                !d.input.text.is_empty()
-                    || d.has_content()
-                    || d.missing_attachments
-                    || d.confirm_restored_delivery
-                    || d.receipt().is_some()
-            })
-        {
-            self.composer.goal.error = Some(self.tr(
-                "请先处理输入框里的草稿，再编辑目标。",
-                "Finish the current draft before editing the goal.",
-            ));
-        } else if let Some(text) = replacement(goal) {
-            let warning = if goal.max_turns.is_some() || goal.deadline_ms.is_some() {
-                self.tr(
-                    "发送将替换目标并重新计时，轮次和时限会重置。",
-                    "Sending replaces the goal and resets elapsed time, turn and time limits.",
-                )
-            } else {
-                self.tr(
-                    "发送将替换当前目标并重新计时。",
-                    "Sending replaces the current goal and restarts its timer.",
-                )
-            };
-            self.composer.goal.error = None;
-            let draft = self.drafts.edit(key);
-            draft.load_sent_message(&text, vec![]);
-            draft.notice = Some(warning.into());
-            self.focus_composer(window);
-            self.persist_drafts(cx.background_executor());
-        } else {
-            self.composer.goal.error = Some(self.tr(
-                "目标或备注中的引号和空白无法通过 /goal 原样保留，未生成草稿。",
-                "The /goal command cannot preserve the quotes and spacing in this goal or its notes. No draft was created.",
-            ));
-        }
-        cx.notify();
+    fn goal_status_label(&self, status: Status, narrow: bool) -> Option<&'static str> {
+        Some(match status {
+            Status::Active if !narrow => self.tr("进行中的目标", "Active goal"),
+            Status::Active => self.tr("进行中", "Active"),
+            Status::Paused => self.tr("已暂停", "Paused"),
+            Status::Waiting => self.tr("等待中", "Waiting"),
+            Status::Blocked => self.tr("受阻", "Blocked"),
+            Status::UsageLimited => self.tr("用量受限", "Usage limit"),
+            Status::BudgetLimited => self.tr("预算受限", "Budget limit"),
+            Status::Complete => return None,
+        })
     }
 
     pub(super) fn goal_strip(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
@@ -289,16 +277,7 @@ impl Shell {
         let label = if panel.stale {
             self.tr("状态待核对", "Status unknown")
         } else {
-            match goal.status {
-                Status::Active if !narrow => self.tr("进行中的目标", "Active goal"),
-                Status::Active => self.tr("进行中", "Active"),
-                Status::Paused => self.tr("已暂停", "Paused"),
-                Status::Waiting => self.tr("等待中", "Waiting"),
-                Status::Blocked => self.tr("受阻", "Blocked"),
-                Status::UsageLimited => self.tr("用量受限", "Usage limit"),
-                Status::BudgetLimited => self.tr("预算受限", "Budget limit"),
-                Status::Complete => return None,
-            }
+            self.goal_status_label(goal.status, narrow)?
         };
         let enabled = panel.write.is_none() && !panel.stale && self.goal_available();
         let toggle = goal.toggle();
@@ -325,6 +304,8 @@ impl Shell {
         let title = self.navigation_tooltip(
             div()
                 .id("goal-summary")
+                .cursor_pointer()
+                .on_click(cx.listener(|shell, _, window, cx| shell.open_goal_dialog(window, cx)))
                 .debug_selector(|| "goal-summary".into())
                 .flex()
                 .flex_1()
@@ -467,15 +448,17 @@ fn goal_argument(value: &str) -> Option<String> {
     Some(parts.join(" "))
 }
 
-// /goal start archives the previous objective. Stage the public command only;
-// the user decides when to submit it. Never copy the internal turn prompt.
-fn replacement(goal: &Goal) -> Option<String> {
-    let mut draft = format!("/goal start {}", goal_argument(&goal.title)?);
-    if !goal.notes.trim().is_empty() {
-        draft.push_str(" --notes ");
-        draft.push_str(&goal_argument(&goal.notes)?);
+// Use only the public objective and options, never the internal continuation prompt.
+fn start_arguments(title: &str, notes: &str, budget: Option<u64>) -> Option<String> {
+    if title.trim().is_empty() {
+        return None;
     }
-    if let Some(tokens) = goal.token_budget {
+    let mut draft = format!("start {}", goal_argument(title)?);
+    if !notes.trim().is_empty() {
+        draft.push_str(" --notes ");
+        draft.push_str(&goal_argument(notes)?);
+    }
+    if let Some(tokens) = budget {
         draft.push_str(&format!(" --tokens {tokens}"));
     }
     Some(draft)
@@ -485,7 +468,7 @@ fn replacement(goal: &Goal) -> Option<String> {
 mod tests {
     use super::*;
     #[test]
-    fn goal_timer_and_edit_draft_use_only_the_objective_and_user_options() {
+    fn goal_timer_and_edit_use_only_the_objective_and_user_options() {
         assert_eq!(duration(7), "7s");
         assert_eq!(duration(874), "14m 34s");
         assert_eq!(duration(3815), "1h 03m");
@@ -496,8 +479,8 @@ mod tests {
         .unwrap();
         assert_eq!(goal.elapsed(5000), None);
         assert_eq!(
-            replacement(&goal).unwrap(),
-            r#"/goal start "pause tests" --notes "preserve drafts" --tokens 1000"#
+            start_arguments(&goal.title, &goal.notes, goal.token_budget).unwrap(),
+            r#"start "pause tests" --notes "preserve drafts" --tokens 1000"#
         );
     }
 
@@ -510,8 +493,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            replacement(&goal).unwrap(),
-            r#"/goal start "ship" "" '"a --tokens 42"' "C:\tmp\" --notes "'check'" '"--notes here"' "--tokens" "7" --tokens 1000"#
+            start_arguments(&goal.title, &goal.notes, goal.token_budget).unwrap(),
+            r#"start "ship" "" '"a --tokens 42"' "C:\tmp\" --notes "'check'" '"--notes here"' "--tokens" "7" --tokens 1000"#
         );
         assert_eq!(
             goal_argument("start\n--notes").unwrap(),
@@ -521,14 +504,14 @@ mod tests {
     }
 
     #[test]
-    fn goal_edit_declines_lossy_drafts() {
+    fn goal_edit_declines_lossy_arguments() {
         let mut goal: Goal = serde_json::from_value(serde_json::json!({
             "id":"internal", "status":"blocked", "title":"unfinished \"quote", "notes":"keep"
         }))
         .unwrap();
-        assert!(replacement(&goal).is_none());
+        assert!(start_arguments(&goal.title, &goal.notes, goal.token_budget).is_none());
         goal.title = "valid".into();
         goal.notes = "before\n\"two words\"".into();
-        assert!(replacement(&goal).is_none());
+        assert!(start_arguments(&goal.title, &goal.notes, goal.token_budget).is_none());
     }
 }

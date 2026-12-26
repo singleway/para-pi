@@ -1155,7 +1155,7 @@ impl Shell {
             .when(PROVIDER_MANAGEMENT_VISIBLE, |summary| {
                 summary.child(
                     self.text(definition.base_url.clone(), 12.0, palette.muted)
-                        .font_family(crate::shell::rich_text::CODE_FONT)
+                        .font(self.preferences.code_font())
                         .truncate(),
                 )
             })

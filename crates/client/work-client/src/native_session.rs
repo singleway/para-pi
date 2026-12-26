@@ -3,7 +3,23 @@
 use reqwest::{Url, cookie::CookieStore};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
-use crate::{ClientError, WorkClient};
+use crate::{AuthState, ClientError, WorkClient};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+/// Store only in the OS credential vault. The pin and cookie must stay together.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedSession {
+    pin: String,
+    session: RememberedSession,
+}
+
+impl PinnedSession {
+    pub fn pin(&self) -> &str {
+        &self.pin
+    }
+}
 
 const MAX_AGE: u64 = 12 * 60 * 60;
 const MAX_COOKIE_HEADER: usize = 8192;
@@ -137,6 +153,18 @@ impl WorkClient {
         if self.is_local_control() || self.pinned_tls.is_some() {
             return None;
         }
+        self.snapshot_cookies(now)
+    }
+
+    /// Capture a direct QR login, retaining its exact TLS binding and original expiry.
+    pub fn pinned_session(&self, now: u64) -> Option<PinnedSession> {
+        Some(PinnedSession {
+            pin: self.certificate_pin.as_deref()?.clone(),
+            session: self.snapshot_cookies(now)?,
+        })
+    }
+
+    fn snapshot_cookies(&self, now: u64) -> Option<RememberedSession> {
         let endpoint = root_endpoint(self.base_url.as_str())?;
         let auth_url = endpoint.join("api/v1/auth").ok()?;
         let header = self.cookie_jar.cookies(&auth_url)?;
@@ -175,6 +203,14 @@ impl WorkClient {
     ) -> Result<Self, ClientError> {
         let invalid = || ClientError::InvalidRememberedSession;
         let endpoint = root_endpoint(base_url).ok_or_else(invalid)?;
+        let client = Self::new(endpoint.as_str()).map_err(|_| invalid())?;
+        client.install_cookies(&saved, now)?;
+        Ok(client)
+    }
+
+    fn install_cookies(&self, saved: &RememberedSession, now: u64) -> Result<(), ClientError> {
+        let invalid = || ClientError::InvalidRememberedSession;
+        let endpoint = &self.base_url;
         if !saved.valid()
             || endpoint.as_str() != saved.endpoint
             || now < saved.saved_at
@@ -183,7 +219,6 @@ impl WorkClient {
             return Err(invalid());
         }
         let pairs = cookie_pairs(&saved.cookie_header).ok_or_else(invalid)?;
-        let client = Self::new(endpoint.as_str()).map_err(|_| invalid())?;
         for (name, value) in pairs {
             // Never interpret the entire Cookie header as one Set-Cookie value,
             // and never restore Domain, Path or arbitrary persisted attributes.
@@ -192,13 +227,132 @@ impl WorkClient {
             } else {
                 ""
             };
-            client.cookie_jar.add_cookie_str(
+            self.cookie_jar.add_cookie_str(
                 &format!("{name}={value}; Path=/; HttpOnly{secure}"),
-                &endpoint,
+                endpoint,
             );
         }
-        Ok(client)
+        Ok(())
     }
+
+    /// Restore on the freshly opened, pinned transport only after verifying the node.
+    pub async fn resume_pinned_session(
+        &self,
+        saved: &PinnedSession,
+        node: &str,
+        now: u64,
+    ) -> Result<AuthState, ClientError> {
+        if self.certificate_pin.as_deref() != Some(&saved.pin)
+            || self.base_url.as_str() != saved.session.endpoint
+            || now < saved.session.saved_at
+            || now >= saved.session.expires_at
+        {
+            return Err(ClientError::InvalidRememberedSession);
+        }
+        let _change = self.realtime_auth_change();
+        self.verify_device_node(node).await?;
+        self.install_cookies(&saved.session, now)?;
+        self.confirm_device_login().await
+    }
+
+    async fn verify_device_node(&self, node: &str) -> Result<(), ClientError> {
+        if self.pinned_tls.is_none()
+            || node.is_empty()
+            || node.chars().any(char::is_control)
+            || self.qr_authorization_node().await?.as_deref() != Some(node)
+        {
+            return Err(ClientError::AuthenticationNotConfirmed);
+        }
+        Ok(())
+    }
+
+    async fn confirm_device_login(&self) -> Result<AuthState, ClientError> {
+        let state = self.auth().await?;
+        if !state.authenticated {
+            return Err(ClientError::AuthenticationNotConfirmed);
+        }
+        Ok(state)
+    }
+
+    /// Redeem an owner-approved pairing QR using the desktop device public key.
+    pub async fn pair_desktop(
+        &self,
+        ticket: &str,
+        public_key: &[u8; 32],
+    ) -> Result<AuthState, ClientError> {
+        if self.pinned_tls.is_none() {
+            return Err(ClientError::AuthenticationNotConfirmed);
+        }
+        let _change = self.realtime_auth_change();
+        let body = json!({"ticket":ticket, "deviceKey":hex(public_key), "easyTier":false});
+        let response = self
+            .http
+            .post(self.url("api/v1/auth/qr/redeem")?)
+            .header("x-rpi-web", "1")
+            .header("x-work-device-model", "ParaPi Desktop")
+            .json(&body)
+            .send()
+            .await?;
+        let grant: DeviceGrant = self.decode(response).await?;
+        grant.verify(public_key)?;
+        self.confirm_device_login().await
+    }
+
+    /// Renew an existing device binding over its verified route. Never replay a ticket.
+    pub async fn renew_desktop(
+        &self,
+        node: &str,
+        public_key: &[u8; 32],
+        sign: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> Result<AuthState, ClientError> {
+        let _change = self.realtime_auth_change();
+        self.verify_device_node(node).await?;
+        let id = hex(&Sha256::digest(public_key));
+        let body: serde_json::Value = self
+            .post("api/v1/auth/device/challenge", json!({"deviceId":id}))
+            .await?;
+        // Device v1 uses a 32-byte lowercase hex challenge and a final EasyTier flag.
+        let nonce = body["challenge"]
+            .as_str()
+            .filter(|nonce| {
+                nonce.len() == 64 && nonce.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+            })
+            .ok_or(ClientError::AuthenticationNotConfirmed)?;
+        let message = format!("workrpi-device-v1\n{node}\n{id}\n{nonce}\n0");
+        let signature = hex(&sign(message.as_bytes()));
+        let grant: DeviceGrant = self
+            .post(
+                "api/v1/auth/device/renew",
+                json!({"deviceId":id,"challenge":nonce,"signature":signature,"easyTier":false}),
+            )
+            .await?;
+        grant.verify(public_key)?;
+        self.confirm_device_login().await
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceGrant {
+    authenticated: bool,
+    device_id: String,
+}
+impl DeviceGrant {
+    fn verify(&self, key: &[u8; 32]) -> Result<(), ClientError> {
+        if !self.authenticated || self.device_id != hex(&Sha256::digest(key)) {
+            return Err(ClientError::AuthenticationNotConfirmed);
+        }
+        Ok(())
+    }
+}
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+            write!(text, "{byte:02x}").expect("writing into a String cannot fail");
+            text
+        })
 }
 
 #[cfg(test)]

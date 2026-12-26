@@ -52,6 +52,7 @@ unsafe extern "C" {
     fn work_mac_double_click_interval() -> f64;
     fn work_mac_install_notifications();
     fn work_mac_observe_visibility(refresh: extern "C" fn());
+    fn work_mac_reduce_motion() -> bool;
     fn work_mac_can_animate(view: *mut c_void) -> bool;
     fn work_mac_notify(
         bytes: *const u8,
@@ -68,6 +69,11 @@ extern "C" fn refresh_visibility() {
             let _ = app.update(App::refresh_windows);
         }
     });
+}
+
+pub(crate) fn reduce_motion() -> bool {
+    // SAFETY: Called by a GPUI click handler on the AppKit main thread.
+    unsafe { work_mac_reduce_motion() }
 }
 
 pub(crate) fn can_animate(window: &Window) -> bool {

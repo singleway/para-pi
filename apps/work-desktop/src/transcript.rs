@@ -98,17 +98,20 @@ impl State {
         self.reading.switch(previous, next, &self.scroll, live);
         self.scroll = ScrollHandle::new();
         if live {
-            self.session = None;
-            self.rows = Vec::new();
-            self.rows_revision = self.rows_revision.wrapping_add(1);
-            // TranscriptOrder keeps keys monotonic across sessions. Its next
-            // update discards the old anchors without recycling element IDs.
-            self.history = Arc::default();
+            self.clear_rows();
         }
     }
 
+    pub(super) fn clear_rows(&mut self) {
+        self.session = None;
+        self.rows = Vec::new();
+        self.rows_revision = self.rows_revision.wrapping_add(1);
+        // TranscriptOrder keeps keys monotonic across sessions. Its next
+        // update discards the old anchors without recycling element IDs.
+        self.history = Arc::default();
+    }
+
     /// Never seed live ordering, command state or pagination from a disk preview.
-    #[cfg(unix)]
     pub(super) fn preview(&mut self, index: usize, id: &str, messages: Vec<Value>) {
         let rows = present_rows(
             &mut TranscriptOrder::default(),
@@ -119,7 +122,9 @@ impl State {
             PendingRequests::default(),
             &[],
         );
-        if !rows.is_empty() {
+        if rows.is_empty() {
+            self.clear_rows();
+        } else {
             self.history = Arc::new(messages);
             self.rows = rows;
             self.rows_revision = self.rows_revision.wrapping_add(1);
@@ -329,6 +334,7 @@ struct Viewport {
     jumped_user: Option<String>,
     revision: u64,
     disclosure_changed: bool,
+    transition: Option<(String, std::time::Instant)>,
 }
 
 #[derive(Clone)]
@@ -683,6 +689,19 @@ impl Reading {
             self.invalidate_activity();
             self.viewport.borrow_mut().disclosure_changed = true;
         }
+    }
+
+    pub(super) fn start_transition(&self, key: &str) {
+        self.viewport.borrow_mut().transition = (!crate::background::reduce_motion())
+            .then(|| (key.to_owned(), std::time::Instant::now()));
+    }
+
+    pub(super) fn transitioning(&self, key: &str, duration: Duration) -> bool {
+        self.viewport
+            .borrow()
+            .transition
+            .as_ref()
+            .is_some_and(|(active, start)| active == key && start.elapsed() < duration)
     }
 
     pub(super) fn disclosure_changed(&self) -> bool {
@@ -1133,9 +1152,166 @@ mod tests {
                 tool_call_id: None,
                 thinking_boundary: None,
                 compaction_active: None,
+                output_tokens: None,
                 observed_at: std::time::Instant::now(),
             }
         }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn todo_updates_share_a_checklist_and_keep_original_calls(cx: &mut gpui::TestAppContext) {
+        let (shell, cx) = live_window(cx);
+        let frame = streaming_frames();
+        let send = |count: usize, expanded: bool, cx: &mut gpui::VisualTestContext| {
+            let mut history = vec![json!({"entryId":"question","role":"user","content":"Tasks"})];
+            let mut tasks = Vec::new();
+            for i in 0..count {
+                let id = format!("add-{i}");
+                tasks.push(json!({"id":i,"text":format!("Task {i}"),"status":"pending"}));
+                if i == 2 {
+                    tasks[0]["status"] = json!("completed");
+                    tasks[1]["status"] = json!("in_progress");
+                }
+                history.extend([
+                    json!({"entryId":format!("step-{i}"), "role":"assistant","content":[
+                        {"type":"toolCall","id":id,"name":"functions.todo","arguments":{"action":"add","text":format!("Task {i}")}}]}),
+                    json!({"entryId":format!("result-{i}"),"role":"toolResult","toolCallId":id,
+                        "toolName":"functions.todo","isError":false,"details":{"todos":tasks},"content":"raw result"}),
+                ]);
+            }
+            // The next call arrives before the assistant's reply, within the same activity.
+            let mut update = frame("");
+            update.projection.blocks.clear();
+            update.event.clear();
+            update.history = Arc::new(history);
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.preferences.expand_tool_activity = expanded;
+                    shell.preferences.minimal_activity = false;
+                    shell.apply_frame(shell.session.unwrap(), update, cx);
+                    shell.repaint_transcript(cx);
+                })
+            });
+            cx.run_until_parked();
+        };
+        let click = |selector, cx: &mut gpui::VisualTestContext| {
+            let button = cx.debug_bounds(selector).unwrap();
+            cx.simulate_click(button.center(), Default::default());
+            cx.run_until_parked();
+        };
+        send(2, true, cx);
+        let height = |cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds("todo-card-tool/add-0").unwrap().size.height
+        };
+        let expanded_height = height(cx);
+        assert!(cx.debug_bounds("todo-state-1-square").is_some());
+        click("todo-summary", cx);
+        let collapsed = height(cx);
+        assert!(
+            collapsed < expanded_height,
+            "{collapsed:?} vs {expanded_height:?}"
+        );
+        send(3, true, cx);
+        assert_eq!(height(cx), collapsed);
+        click("todo-summary", cx);
+        let latest = height(cx);
+        assert!(latest > expanded_height);
+        assert!(cx.debug_bounds("todo-card-tool/add-0").is_some());
+        assert!(cx.debug_bounds("todo-card-tool/add-1").is_none());
+        assert!(cx.debug_bounds("todo-card-tool/add-2").is_none());
+        assert!(cx.debug_bounds("todo-state-0-check").is_some());
+        assert!(cx.debug_bounds("todo-state-1-spinner").is_some());
+        assert!(cx.debug_bounds("todo-state-2-square").is_some());
+        assert!(cx.debug_bounds("tool-summary-tool/add-0").is_none());
+        click("todo-calls", cx);
+        let history = height(cx);
+        assert!(history > latest);
+        for i in [
+            "tool-summary-tool/add-0",
+            "tool-summary-tool/add-1",
+            "tool-summary-tool/add-2",
+        ] {
+            assert!(cx.debug_bounds(i).is_some());
+        }
+        click("tool-summary-tool/add-0", cx);
+        assert!(height(cx) > history);
+        click("tool-tab/arguments", cx);
+        assert!(cx.debug_bounds("tool-arguments").is_some());
+        click("tool-tab/raw", cx);
+        assert!(cx.debug_bounds("tool-raw-result").is_some());
+        click("todo-calls", cx);
+        send(3, false, cx);
+        assert_eq!(height(cx), latest);
+        assert!(cx.debug_bounds("todo-state-2-square").is_some());
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn todo_live_groups_respect_clears_other_tools_and_failures(cx: &mut gpui::TestAppContext) {
+        use work_core::{MessageBlock, ToolStatus};
+        let (shell, cx) = live_window(cx);
+        cx.simulate_resize(gpui::size(px(620.), px(1250.)));
+        let mut frame = streaming_frames()("");
+        frame.history = Arc::default();
+        frame.projection.phase = work_core::RunPhase::Tool;
+        let first = "0/1 completed\n[ ] #0: First";
+        let second = "1/2 completed\n[✓] #0: First\n[•] #1: Second";
+        frame.projection.blocks = [
+            ("a", "todo", first),
+            ("b", "functions.todo", second),
+            ("clear", "todo", "No todos"),
+            ("c", "todo", first),
+            ("other", "bash", "done"),
+            ("d", "todo", second),
+            ("error", "todo", "Failed to save"),
+            ("e", "todo", first),
+        ]
+        .into_iter()
+        .map(|(id, name, output)| MessageBlock::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: "{}".into(),
+            output: output.into(),
+            status: if id == "error" {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Completed
+            },
+        })
+        .collect();
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.preferences.locale = crate::shell::settings::Locale::EnUs;
+                shell.preferences.expand_tool_activity = true;
+                shell.preferences.minimal_activity = false;
+                shell.apply_frame(shell.session.unwrap(), frame, cx);
+                shell.repaint_transcript(cx);
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("todo-card-tool/b").is_none());
+        assert!(cx.debug_bounds("todo-state-1-spinner").is_some());
+        let mut bottom = px(0.);
+        for selector in [
+            "todo-card-tool/a",
+            "todo-card-tool/clear",
+            "todo-card-tool/c",
+            "tool-summary-expanded/tool/tool/other",
+            "todo-card-tool/d",
+            "tool-summary-tool/error",
+            "todo-card-tool/e",
+        ] {
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            assert!(bounds.top() >= bottom, "out of order: {selector}");
+            bottom = bounds.bottom();
+        }
+        assert!(
+            cx.debug_bounds("todo-summary").unwrap().right()
+                <= cx.debug_bounds("todo-calls").unwrap().left()
+        );
     }
 
     #[cfg(feature = "ui-tests")]
@@ -1651,8 +1827,171 @@ mod tests {
 
     #[cfg(feature = "ui-tests")]
     #[gpui::test]
-    fn scrolling_up_during_reflow_does_not_resume_live_follow(cx: &mut gpui::TestAppContext) {
+    fn wheel_at_transcript_edges_does_not_repaint(cx: &mut gpui::TestAppContext) {
         let (shell, cx) = live_window(cx);
+        let frame = streaming_frames();
+        let send = |text: &str, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.apply_frame(shell.session.unwrap(), frame(text), cx);
+                });
+            });
+            cx.run_until_parked();
+        };
+        send("streaming", cx);
+        let scroll = cx.update(|_, cx| shell.read(cx).transcript.scroll.clone());
+        let position = scroll.bounds().center();
+        cx.simulate_mouse_move(position, None, Default::default());
+        cx.run_until_parked();
+        let wheel = |dy, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let renders = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| shell.read(cx).transcript.view.read(cx).renders)
+        };
+        let bottom = -scroll.max_offset().height;
+        assert!(bottom < px(-100.));
+        assert_eq!(scroll.offset().y, bottom);
+        let before = renders(cx);
+        for delta in [-32., -8., -0.5, -0.1] {
+            wheel(delta, cx);
+            assert_eq!(scroll.offset().y, bottom);
+            assert_eq!(renders(cx), before, "outward wheel at bottom");
+        }
+        send(&"streaming\n\n".repeat(10), cx);
+        assert!(scroll.offset().y < bottom);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().height);
+        let latest = scroll.offset().y;
+        wheel(24., cx);
+        assert_eq!(scroll.offset().y, latest + px(24.));
+        wheel(100_000., cx);
+        assert_eq!(scroll.offset().y, px(0.));
+        let before = renders(cx);
+        wheel(12., cx);
+        assert_eq!(renders(cx), before, "outward wheel at top");
+        wheel(-24., cx);
+        assert_eq!(scroll.offset().y, px(-24.));
+        wheel(-100_000., cx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().height);
+
+        // A short conversation has both edges at the same offset.
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                let mut short = frame("short");
+                short.history = Arc::default();
+                shell.apply_frame(shell.session.unwrap(), short, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(scroll.max_offset().height, px(0.));
+        let before = renders(cx);
+        wheel(-12., cx);
+        wheel(12., cx);
+        assert_eq!(renders(cx), before, "all messages fit");
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn minimal_switch_restores_a_folded_running_turn_above_the_composer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use work_core::{MessageBlock, RunPhase, ToolStatus};
+        let (shell, cx) = live_window(cx);
+        let frame = streaming_frames();
+        cx.simulate_resize(gpui::size(px(1100.), px(1050.)));
+        for index in [0, 1, 0, 1] {
+            cx.update(|_, cx| shell.update(cx, |shell, cx| {
+                shell.preferences.minimal_activity = true;
+                shell.change_session(Some(index), cx);
+                let mut update = frame("text");
+                update.session_id.clone_from(&shell.snapshot.sessions[index].id);
+                if index == 1 {
+                    update.history = Arc::new(vec![json!({"role":"user", "entryId":"question", "content":"Review this change"})]);
+                    update.projection.phase = RunPhase::Tool;
+                    update.projection.blocks = (0..60).map(|i| MessageBlock::ToolCall {
+                        id: format!("call-{i}"), name: "read".into(), arguments: r#"{"path":"demo.rs"}"#.into(),
+                        output: "result\n".repeat(50), status: ToolStatus::Running,
+                    }).collect();
+                }
+                shell.apply_frame(index, update, cx);
+            }));
+            cx.run_until_parked();
+            let scroll = cx.update(|_, cx| shell.read(cx).transcript.scroll.clone());
+            if index == 0 {
+                assert!(scroll.max_offset().height > px(0.));
+                continue;
+            }
+            let progress = cx.debug_bounds("live-process").unwrap();
+            let composer = cx.update(|_, cx| shell.read(cx).test_composer_bounds());
+            assert!(cx.debug_bounds("user-row").unwrap().bottom() <= progress.top());
+            assert_eq!(scroll.max_offset().height, px(0.));
+            assert!(progress.bottom() <= composer.top());
+            assert!(
+                composer.top() - progress.bottom() < px(96.),
+                "gap {:?}",
+                composer.top() - progress.bottom()
+            );
+            cx.simulate_click(progress.center(), Default::default());
+            cx.run_until_parked();
+            let summary = "activity-summary-minimal/group/tool/call-0";
+            let compact = scroll.max_offset().height;
+            assert!(compact < px(100.), "the sixty calls must start folded");
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.transcript.reading.scroll_to(&scroll, -compact);
+                    shell.repaint_transcript(cx);
+                })
+            });
+            cx.run_until_parked();
+            let group = cx.debug_bounds(summary).unwrap().center();
+            assert!(scroll.bounds().contains(&group));
+            cx.simulate_click(group, Default::default());
+            cx.run_until_parked();
+            assert!(scroll.max_offset().height > px(500.));
+            assert_eq!(cx.debug_bounds(summary).unwrap().center(), group);
+            cx.simulate_click(group, Default::default());
+            cx.run_until_parked();
+            assert_eq!(scroll.max_offset().height, compact);
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.transcript.reading.scroll_to(&scroll, px(0.));
+                    shell.repaint_transcript(cx);
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("live-process").unwrap().top(),
+                progress.top()
+            );
+            cx.simulate_click(progress.center(), Default::default());
+            cx.run_until_parked();
+            assert_eq!(scroll.max_offset().height, px(0.));
+        }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn scrolling_up_during_reflow_does_not_resume_live_follow(cx: &mut gpui::TestAppContext) {
+        check_streaming_reflow(cx, false);
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn minimal_streaming_link_reflow_preserves_manual_reading(cx: &mut gpui::TestAppContext) {
+        check_streaming_reflow(cx, true);
+    }
+
+    #[cfg(feature = "ui-tests")]
+    fn check_streaming_reflow(cx: &mut gpui::TestAppContext, minimal: bool) {
+        let (shell, cx) = live_window(cx);
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.preferences.minimal_activity = minimal)
+        });
         let frame = streaming_frames();
         let send = |text: &str, cx: &mut gpui::VisualTestContext| {
             cx.update(|_, cx| {
@@ -1917,6 +2256,7 @@ mod tests {
                         tool_call_id: None,
                         thinking_boundary: None,
                         compaction_active: None,
+                        output_tokens: None,
                         observed_at: std::time::Instant::now(),
                     },
                     cx,

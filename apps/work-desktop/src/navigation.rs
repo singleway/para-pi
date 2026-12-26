@@ -718,7 +718,8 @@ impl Shell {
     }
 
     pub(super) fn navigation_keyboard_enabled(&self) -> bool {
-        self.saved_conversations.is_none()
+        !self.goal_dialog_open()
+            && self.saved_conversations.is_none()
             && self.changelog.is_none()
             && self.crash_report.is_none()
             && !self.runtime_dialog_open()

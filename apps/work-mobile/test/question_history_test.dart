@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:work_mobile/src/conversation/question_history.dart';
 import 'package:work_mobile/src/conversation/transcript.dart';
 import 'package:work_mobile/src/node/work_node.dart';
+import 'package:work_mobile/src/work_code_view.dart';
+import 'package:work_mobile/src/work_preferences.dart';
 
 import 'support/node_tls.dart';
 
@@ -49,6 +51,49 @@ void main() {
       ]);
     },
   );
+
+  test('snapshot cursors read adjacent pages and reject overlaps', () async {
+    final node = await _historyNode();
+    final initial = await node.snapshot(session, limit: 80);
+    expect(initial.historyCursor, (leaf: leaf, before: anchor));
+    final older = await node.historicalMessages(
+      session,
+      leafId: leaf,
+      beforeId: anchor,
+    );
+    final current = await node.historicalMessages(
+      session,
+      anchorId: anchor,
+      leafId: leaf,
+    );
+    final joined = current.extend(older, earlier: true);
+    expect(joined.messages.first['entryId'], 'older');
+    expect(joined.messages.last['entryId'], 'reply');
+    expect(joined.nextBeforeId, isNull);
+    expect(joined.nextAfterId, 'reply');
+    expect(joined.beforeSnapshot(anchor)!.messages.single['entryId'], 'older');
+    expect(joined.beforeSnapshot('missing'), isNull);
+    final newer = await node.historicalMessages(
+      session,
+      afterId: 'reply',
+      leafId: leaf,
+    );
+    final full = joined.extend(newer, earlier: false);
+    expect(full.nextAfterId, isNull);
+    expect(full.messages.map((m) => m['entryId']), [
+      'older',
+      anchor,
+      'step',
+      'result',
+      'reply',
+      'newer',
+    ]);
+    expect(
+      () => full.extend(older, earlier: true),
+      throwsA(isA<NodeException>()),
+    );
+    expect((await node.snapshot(session, limit: 1)).historyCursor, isNull);
+  });
 
   testWidgets('forks from a native question and closes only on success', (
     tester,
@@ -155,6 +200,161 @@ void main() {
     expect(openHistory, findsOneWidget);
   });
 
+  for (final native in [false, true]) {
+    testWidgets(
+      'minimal history folds the selected turn and preserves its position (native: $native)',
+      (t) async {
+        final node = native ? (await t.runAsync(_historyNode))! : _UnusedNode();
+        final messages = Transcript.fromSnapshot(
+          SessionSnapshot(
+            sessionId: session,
+            lastSeq: 0,
+            messages: _turn,
+            events: const [],
+            pendingDialogs: const [],
+            hasMore: false,
+          ),
+        ).messages;
+        await t.pumpWidget(
+          WorkPreferencesScope(
+            preferences: const WorkPreferences(
+              minimalActivity: true,
+              messageFontSize: 18,
+            ),
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () => showQuestionHistory(
+                      context,
+                      node: node,
+                      sessionId: session,
+                      nativeHistory: native,
+                      messages: messages,
+                      initialQuestion: native
+                          ? (entryId: anchor, leafId: leaf)
+                          : null,
+                      forkFromQuestion: (_) async => fail('Unexpected fork'),
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        if (native) {
+          await t.runAsync(() async {
+            await t.tap(find.text('open'));
+            for (
+              var i = 0;
+              i < 100 && find.text('fixture reply').evaluate().isEmpty;
+              i++
+            ) {
+              await t.pump(const Duration(milliseconds: 50));
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+          });
+        } else {
+          await t.tap(find.text('open'));
+          await t.pumpAndSettle();
+          await t.tap(find.text('fixture question'));
+        }
+        await t.pumpAndSettle();
+        final header = find.text('已用时 6 s');
+        expect(t.widget<Text>(header).style?.fontSize, 18);
+        expect(find.text('从此提问创建分支'), native ? findsOneWidget : findsNothing);
+        expect(find.text('fixture reply'), findsOneWidget);
+        expect(find.text('已更改 1 个文件'), findsOneWidget);
+        expect(find.text('demo.dart'), findsNothing);
+        expect(find.text('编辑文件'), findsNothing);
+        expect(find.text('思考过程'), findsNothing);
+        final y = t.getTopLeft(header).dy;
+        await t.tap(header);
+        await t.pumpAndSettle();
+        expect(t.getTopLeft(header).dy, closeTo(y, 1));
+        expect(find.text('编辑文件'), findsOneWidget);
+        expect(find.text('思考过程'), findsOneWidget);
+        expect(find.text('reviewing'), findsNothing);
+        expect(find.byType(WorkCodeView), findsNothing);
+        await t.tap(find.text('思考过程'));
+        await t.pumpAndSettle();
+        expect(find.text('reviewing'), findsOneWidget);
+        expect(find.byType(WorkCodeView), findsNothing);
+        await t.tap(header);
+        await t.pumpAndSettle();
+        expect(t.getTopLeft(header).dy, closeTo(y, 1));
+        expect(find.text('编辑文件'), findsNothing);
+        expect(find.text('fixture reply'), findsOneWidget);
+        if (native) {
+          await t.runAsync(() async {
+            await t.tap(find.text('更新的消息'));
+            for (
+              var i = 0;
+              i < 100 && find.text('newer question').evaluate().isEmpty;
+              i++
+            ) {
+              await t.pump(const Duration(milliseconds: 50));
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+          });
+          await t.pumpAndSettle();
+          expect(find.text('newer question'), findsOneWidget);
+          expect(find.text('fixture reply'), findsOneWidget);
+          expect(find.text('从此提问创建分支'), findsOneWidget);
+          expect(t.getTopLeft(header).dy, closeTo(y, 1));
+        }
+      },
+    );
+  }
+
+  testWidgets('history window loads older messages at the scroll edge', (
+    tester,
+  ) async {
+    final messages = [
+      for (var turn = 1; turn <= 40; turn++) ...[
+        {'role': 'user', 'content': 'question $turn'},
+        {'role': 'assistant', 'content': 'reply $turn'},
+      ],
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showQuestionHistory(
+                context,
+                node: _UnusedNode(),
+                sessionId: 'session',
+                nativeHistory: false,
+                messages: Transcript.fromSnapshot(
+                  SessionSnapshot(
+                    sessionId: 'session',
+                    lastSeq: 0,
+                    messages: messages,
+                    events: const [],
+                    pendingDialogs: const [],
+                    hasMore: true,
+                  ),
+                ).messages,
+              ),
+              child: const Text('打开提问历史'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开提问历史'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('question 40'));
+    await tester.pumpAndSettle();
+    expect(find.text('question 1'), findsNothing);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -6000));
+    await tester.pumpAndSettle();
+    expect(find.text('更早的消息'), findsNothing);
+  });
+
   testWidgets('legacy questions page locally and return to the live route', (
     tester,
   ) async {
@@ -213,6 +413,45 @@ const session = 'history-fixture';
 const leaf = 'leaf /?&';
 const anchor = 'question /?&';
 
+const _turn = <Json>[
+  {
+    'entryId': anchor,
+    'role': 'user',
+    'content': 'fixture question',
+    'timestamp': 1000,
+  },
+  {
+    'entryId': 'step',
+    'role': 'assistant',
+    'content': [
+      {'type': 'thinking', 'thinking': 'reviewing'},
+      {
+        'type': 'toolCall',
+        'id': 'call',
+        'name': 'edit',
+        'arguments': {'path': 'demo.dart'},
+      },
+    ],
+  },
+  {
+    'entryId': 'result',
+    'role': 'toolResult',
+    'toolCallId': 'call',
+    'toolName': 'edit',
+    'isError': false,
+    'content': 'ok',
+    'details': {
+      'patch': '--- a/demo.dart\n+++ b/demo.dart\n@@ -1 +1 @@\n-old\n+new\n',
+    },
+  },
+  {
+    'entryId': 'reply',
+    'role': 'assistant',
+    'content': 'fixture reply',
+    'timestamp': 7000,
+  },
+];
+
 Future<WorkNode> _historyNode([
   List<Map<String, String>>? requests,
   List<bool>? authenticated,
@@ -250,6 +489,14 @@ Future<WorkNode> _historyNode([
     final payload = switch (endpoint) {
       'health' => {'sharingEnabled': true, 'nodeId': nodeId},
       'auth' || 'redeem' => {'authenticated': true},
+      'snapshot' => {
+        'sessionId': session,
+        'firstId': query['limit'] == '1' ? 'bad' : anchor,
+        'lastId': 'reply',
+        'leafId': leaf,
+        'hasMore': true,
+        'messages': _turn,
+      },
       'message-summaries' => {
         'filtered': true,
         'role': 'user',
@@ -270,16 +517,29 @@ Future<WorkNode> _historyNode([
           },
         ],
       },
-      'message-window' when query['anchorId'] == older => {
+      'message-window' when query['afterId'] == 'reply' => {
         'leafId': leaf,
-        'firstId': older,
-        'lastId': older,
-        'hasMoreBefore': false,
+        'firstId': 'newer',
+        'lastId': 'newer',
+        'hasMoreBefore': true,
+        'nextBeforeId': 'newer',
         'hasMoreAfter': false,
         'messages': [
-          {'entryId': older, 'role': 'assistant', 'content': 'older reply'},
+          {'entryId': 'newer', 'role': 'user', 'content': 'newer question'},
         ],
       },
+      'message-window'
+          when query['anchorId'] == older || query['beforeId'] == anchor =>
+        {
+          'leafId': leaf,
+          'firstId': older,
+          'lastId': older,
+          'hasMoreBefore': false,
+          'hasMoreAfter': false,
+          'messages': [
+            {'entryId': older, 'role': 'assistant', 'content': 'older reply'},
+          ],
+        },
       'message-window' => {
         'leafId': query.containsKey('afterId') ? 'changed' : leaf,
         'firstId': anchor,
@@ -288,10 +548,7 @@ Future<WorkNode> _historyNode([
         'nextAfterId': 'reply',
         'hasMoreBefore': true,
         'hasMoreAfter': true,
-        'messages': [
-          {'entryId': anchor, 'role': 'user', 'content': 'fixture question'},
-          {'entryId': 'reply', 'role': 'assistant', 'content': 'fixture reply'},
-        ],
+        'messages': _turn,
       },
       _ => throw StateError('Unexpected endpoint: $endpoint'),
     };

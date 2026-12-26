@@ -64,7 +64,13 @@ impl Goal {
     // Counters can change between a click and its preflight without the user
     // having selected a different goal.
     pub fn matches(&self, other: &Self) -> bool {
-        self.id == other.id && self.status == other.status && self.title == other.title
+        self.id == other.id
+            && self.status == other.status
+            && self.title == other.title
+            && self.notes == other.notes
+            && self.token_budget == other.token_budget
+            && self.deadline_ms == other.deadline_ms
+            && self.max_turns == other.max_turns
     }
 }
 

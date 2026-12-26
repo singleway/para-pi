@@ -33,6 +33,7 @@ pub(super) use switching::configured_model_options;
 pub(super) struct Panel {
     pending: Option<Task<()>>,
     catalog: Option<Result<ProviderCatalog, Option<String>>>,
+    catalog_node: Option<String>,
     editor: Option<(String, CredentialChange)>,
     recover_credentials: Option<(usize, String)>,
     definition: Option<definition::Editor>,
@@ -222,6 +223,13 @@ impl Panel {
         true
     }
 
+    pub(super) fn saved_catalog(&self, node: &str) -> Option<&ProviderCatalog> {
+        if self.catalog_node.as_deref() != Some(node) || self.needs_refresh {
+            return None;
+        }
+        self.catalog.as_ref()?.as_ref().ok()
+    }
+
     fn writable_catalog(&self) -> Option<&ProviderCatalog> {
         if self.pending.is_some() || self.needs_refresh {
             return None;
@@ -290,7 +298,9 @@ impl Shell {
                 {
                     panel.leave();
                 }
+                panel.catalog_node = Some(origin);
                 panel.catalog = Some(result);
+                shell.refresh_saved_picker_models(cx);
                 cx.notify();
             });
         }));
@@ -642,11 +652,13 @@ impl Shell {
                     },
                     None => Notice::Unconfirmed,
                 });
+                panel.catalog_node = Some(origin);
                 panel.catalog = Some(observed.ok_or(None));
                 if !panel.needs_refresh {
                     if let Some(provider) = reveal {
                         panel.reveal_provider(provider);
                     }
+                    shell.refresh_saved_picker_models(cx);
                     if let Some((session, choice, level)) = requested_switch {
                         use work_viewmodel::config_requests::ConfigField;
                         if shell
@@ -1047,7 +1059,7 @@ impl Shell {
             let message = match notice {
                 Notice::Saved {
                     requires_restart: true,
-                } => self.tr("更改已保存并回读确认。点击「重载空闲宿主」，让空闲会话在下次使用时读取配置。", "Changes saved and confirmed. Use Reload Idle Hosts to read the saved provider settings the next time an idle session is used."),
+                } => self.tr("已保存。可在 RPI 会话输入栏选择新增模型。更新已有模型或凭据后，可点击「重载空闲宿主」。", "Saved. Choose new models in the RPI composer. Use Reload Idle Hosts to apply changes to existing models or credentials."),
                 Notice::Saved {
                     requires_restart: false,
                 } => self.tr("已回读确认保存状态。", "Save confirmed."),
@@ -1280,6 +1292,23 @@ impl Shell {
 #[cfg(test)]
 mod navigation_tests {
     use super::*;
+
+    #[test]
+    fn picker_uses_only_confirmed_models_from_the_selected_node() {
+        let mut panel = Panel {
+            catalog_node: Some("node-a".into()),
+            catalog: Some(Ok(serde_json::from_value(serde_json::json!({
+                "revision":"saved", "providers":[]
+            }))
+            .unwrap())),
+            ..Default::default()
+        };
+        panel.leave();
+        assert!(panel.saved_catalog("node-a").is_some());
+        assert!(panel.saved_catalog("node-b").is_none());
+        panel.needs_refresh = true;
+        assert!(panel.saved_catalog("node-a").is_none());
+    }
 
     #[test]
     fn unsaved_keys_are_confined_to_one_provider_and_setup_session() {

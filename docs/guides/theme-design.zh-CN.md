@@ -4,6 +4,12 @@
 
 主题是设备的外观设置。共享契约保存配色和视觉规格，客户端按各自的渲染能力消费字段。桌面端当前应用配色、对话字号、代码块字号和消息行高，并保留其他 v2 视觉字段。
 
+## 桌面字体
+
+打开「设置 → 外观 → 字体与阅读 → 自定义字体」，搜索本机字体，分别选择正文、标题、代码和中文回退字体。自定义正文后，标题默认跟随正文。可在「高级设置」中按优先级填写多个字体名，用英文逗号分隔。预览和会话使用相同的字体解析规则。点击「恢复默认」再保存即可重新跟随主题。
+
+本机偏好 `fontPreferences` 在切换主题后保留，不写入导出的主题，也不改变字号和行高。缺失字形的回退效果受平台限制。Linux 上的 GPUI 由系统选择缺失字形的回退字体。
+
 ## 使用方式
 
 可直接导入的完整示例：[Codex 阅读](../../examples/themes/codex-reading.json)。
@@ -47,7 +53,7 @@
 
 | 字段 | 含义 / 单位 | 允许范围 |
 | --- | --- | --- |
-| `bodyFont` / `headingFont` / `codeFont` | 正文、标题、代码的字体栈 | `system`、`humanist`、`code`、`serif` |
+| `bodyFont` / `headingFont` / `codeFont` | 正文、标题、代码的字体栈 | 内置字体栈或逗号分隔的本机字体回退链 |
 | `scale` | 全局字号倍率 | 0.85–1.5 |
 | `bodySize` | 正文基础字号，px | 整数 12–22 |
 | `navSize` | 导航基础字号，px | 整数 11–20 |
@@ -60,7 +66,7 @@
 
 `scale` 与角色字号相乘。其他已有组件的小字号经 `--type-scale` 统一缩放；独立业务语义强调（例如 Markdown strong）不强行变成正文或标题字重。
 
-字体栈为宿主固定值：`system` 使用系统 UI 字体（`system-ui` / macOS `-apple-system`）；`humanist` 优先本机 Inter；`code` 优先 Cascadia Code / SFMono / Menlo / Consolas；`serif` 优先 Georgia / 本机中文衬线字体。各栈均包含 PingFang SC / 微软雅黑等本机中文字体，Windows、macOS、Linux 均无需下载字体。不能填写任意 font-family 字符串或字体 URL。
+内置字体栈中，`system` 使用系统界面字体，`humanist` 优先使用 Inter，`code` 使用平台等宽字体，`serif` 优先使用 Georgia。也可用英文逗号分隔多个本机字体名。主题不下载字体，拒绝字体 URL、CSS 声明和控制字符。
 
 ### geometry
 

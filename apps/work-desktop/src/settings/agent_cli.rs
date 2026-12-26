@@ -2,7 +2,7 @@
 
 use gpui::{Context, div, prelude::*, px};
 
-use super::{Destination, Field, Section, SettingsRow, Shell, Updates};
+use super::{Destination, Field, Preferences, Section, SettingsRow, Shell, Updates};
 use crate::icons::icon;
 use crate::updates::HostPathStatus;
 #[path = "agent_setup.rs"]
@@ -10,18 +10,18 @@ mod setup;
 
 use work_host::managed_acp::{self, Check};
 
-pub(in crate::shell) fn agent_name(id: &str) -> &str {
-    local_agents()
-        .find(|item| item.0 == id)
-        .map_or(id, |item| item.1)
-}
-
 pub(in crate::shell) fn local_agents() -> impl Iterator<Item = (&'static str, &'static str)> {
     std::iter::once(("rpi", "RPI")).chain(
         managed_acp::BACKENDS
             .iter()
             .map(|spec| (spec.id, spec.name)),
     )
+}
+
+impl Preferences {
+    fn custom_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.agent_profiles.get(id).map_or(id, |p| p.name.as_str())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,17 @@ fn shorten_cli_path(value: &str) -> String {
 }
 
 impl Shell {
+    pub(in crate::shell) fn agent_display_name<'a>(&'a self, id: &'a str) -> &'a str {
+        if let Some((_, name)) = local_agents().find(|(key, _)| *key == id) {
+            return name;
+        }
+        if self.node.as_ref().is_none_or(crate::data::Node::is_local) {
+            self.preferences.custom_name(id)
+        } else {
+            id
+        }
+    }
+
     pub(super) fn agent_cli_path_setting(&self, cx: &Context<Self>) -> SettingsRow {
         let palette = self.palette;
         let update = cx.global::<Updates>();

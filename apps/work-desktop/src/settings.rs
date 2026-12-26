@@ -2,7 +2,7 @@
 
 #[path = "settings/agent_cli.rs"]
 mod agent_cli;
-pub(super) use agent_cli::{agent_name, local_agents};
+pub(super) use agent_cli::local_agents;
 #[path = "settings/avatars.rs"]
 mod avatars;
 #[path = "settings/file.rs"]
@@ -20,6 +20,8 @@ mod download_security;
 mod theme_files;
 #[path = "settings/desktop_tools.rs"]
 mod tool_controls;
+#[path = "settings/typography.rs"]
+mod typography;
 #[path = "settings/version_controls.rs"]
 mod version_controls;
 pub(super) use version_controls::network_fields;
@@ -155,6 +157,13 @@ impl MessageWidth {
 
 const DEFAULT_AGENT_BACKEND: &str = "rpi";
 
+pub(super) fn invalid_agent_profile(locale: Locale) -> &'static str {
+    locale.text(
+        "请检查智能体名称和启动参数，每行填写一个参数。",
+        "Check the agent name and enter one argument per line.",
+    )
+}
+
 pub(super) struct GitPanelPreferences {
     pub(super) tree_view: bool,
     pub(super) show_directory: bool,
@@ -173,6 +182,7 @@ pub(super) struct Preferences {
     pub(super) locale: Locale,
     pub(super) agent_backend: String,
     agent_cli_paths: std::collections::BTreeMap<String, String>,
+    agent_profiles: std::collections::BTreeMap<String, work_host::managed_acp::AgentProfile>,
     pub(super) favorite_models: std::collections::BTreeSet<(String, String, String)>,
     pub(super) recent_models: Vec<(String, String, String)>,
     pub(super) forget_closed_webpages: bool,
@@ -180,6 +190,8 @@ pub(super) struct Preferences {
     color: ColorMode,
     theme: String,
     custom_themes: CustomThemes,
+    font_preferences: typography::Overrides,
+    native_fonts: std::cell::OnceCell<typography::Fonts>,
     avatars: Avatars,
     pub(super) classic: bool,
     message_width: MessageWidth,
@@ -214,6 +226,7 @@ impl Default for Preferences {
             locale: Locale::default(),
             agent_backend: DEFAULT_AGENT_BACKEND.into(),
             agent_cli_paths: Default::default(),
+            agent_profiles: Default::default(),
             favorite_models: Default::default(),
             recent_models: Default::default(),
             forget_closed_webpages: false,
@@ -221,6 +234,8 @@ impl Default for Preferences {
             color: ColorMode::default(),
             theme: "codex".into(),
             custom_themes: CustomThemes::default(),
+            font_preferences: Default::default(),
+            native_fonts: Default::default(),
             avatars: Avatars::default(),
             classic: false,
             message_width: MessageWidth::default(),
@@ -264,13 +279,17 @@ impl Preferences {
         work_host::desktop_settings_path()
     }
 
+    fn locale_from(value: &Value) -> Locale {
+        Locale::OPTIONS
+            .into_iter()
+            .find(|locale| value["locale"].as_str() == Some(locale.id()))
+            .unwrap_or_default()
+    }
+
     fn from_value(value: &Value) -> Self {
         let default = Self::default();
         Self {
-            locale: Locale::OPTIONS
-                .into_iter()
-                .find(|locale| value["locale"].as_str() == Some(locale.id()))
-                .unwrap_or_default(),
+            locale: Self::locale_from(value),
             agent_backend: value["agentBackend"]
                 .as_str()
                 .filter(|id| !id.trim().is_empty())
@@ -285,6 +304,8 @@ impl Preferences {
                 value["disabledDesktopActions"].clone(),
             )
             .unwrap_or_default(),
+            agent_profiles: serde_json::from_value(value["agentProfiles"].clone())
+                .unwrap_or_default(),
             agent_cli_paths: serde_json::from_value(value["agentCliPaths"].clone())
                 .unwrap_or_default(),
             color: value["color"]
@@ -296,6 +317,9 @@ impl Preferences {
                 .map(str::to_owned)
                 .unwrap_or(default.theme),
             custom_themes: CustomThemes::parse(value.get("customThemes")).unwrap_or_default(),
+            font_preferences: serde_json::from_value(value["fontPreferences"].clone())
+                .unwrap_or_default(),
+            native_fonts: Default::default(),
             avatars: Avatars::parse(value.get("avatars")).unwrap_or_default(),
             classic: value["classic"].as_bool().unwrap_or(default.classic),
             message_width: MessageWidth::OPTIONS
@@ -378,6 +402,7 @@ impl Preferences {
             "locale": self.locale.id(),
             "agentBackend": self.agent_backend,
             "agentCliPaths": self.agent_cli_paths,
+            "agentProfiles": self.agent_profiles,
             "favoriteModels": self.favorite_models,
             "recentModels": self.recent_models,
             "forgetClosedWebpages": self.forget_closed_webpages,
@@ -385,6 +410,7 @@ impl Preferences {
             "color": self.color.id(),
             "theme": self.theme,
             "customThemes": self.custom_themes.value(),
+            "fontPreferences": self.font_preferences,
             "avatars": self.avatars.value(),
             "classic": self.classic,
             "messageWidth": self.message_width.id(),
@@ -451,7 +477,7 @@ impl Preferences {
     }
 
     pub(super) fn activity_size(&self) -> f32 {
-        self.font_size() - 1.0
+        self.font_size()
     }
 
     pub(super) fn line_height(&self) -> f32 {
@@ -500,12 +526,12 @@ struct SectionLink {
     labels: (&'static str, &'static str),
     terms: &'static str,
 }
-type SectionGroup = ((&'static str, &'static str), &'static [SectionLink]);
+type SectionGroup = (Option<(&'static str, &'static str)>, &'static [SectionLink]);
 
 impl Section {
-    const NAVIGATION: [SectionGroup; 3] = [
+    const NAVIGATION: [SectionGroup; 5] = [
         (
-            ("应用", "App"),
+            Some(("应用", "App")),
             &[
                 SectionLink {
                     section: Self::General,
@@ -529,6 +555,25 @@ impl Section {
                     terms: "notification",
                 },
                 SectionLink {
+                    section: Self::Shortcuts,
+                    id: "settings-shortcuts",
+                    glyph: "keyboard",
+                    labels: ("键盘快捷键", "Keyboard Shortcuts"),
+                    terms: "快捷键 shortcut keyboard",
+                },
+                SectionLink {
+                    section: Self::Archives,
+                    id: "settings-archives",
+                    glyph: "archive-box",
+                    labels: ("已归档的聊天", "Archived Chats"),
+                    terms: "归档 恢复 archive",
+                },
+            ],
+        ),
+        (
+            Some(("AI", "AI")),
+            &[
+                SectionLink {
                     section: Self::Configuration,
                     id: "settings-configuration",
                     glyph: "code-xml",
@@ -542,13 +587,11 @@ impl Section {
                     labels: ("智能体", "Agents"),
                     terms: "扩展功能入口 Extension Feature Visibility agent 设置",
                 },
-                SectionLink {
-                    section: Self::Shortcuts,
-                    id: "settings-shortcuts",
-                    glyph: "keyboard",
-                    labels: ("键盘快捷键", "Keyboard Shortcuts"),
-                    terms: "快捷键 shortcut keyboard",
-                },
+            ],
+        ),
+        (
+            Some(("连接与系统", "Connections & System")),
+            &[
                 SectionLink {
                     section: Self::Collaboration,
                     id: "settings-collaboration",
@@ -566,17 +609,7 @@ impl Section {
             ],
         ),
         (
-            ("数据与隐私", "Data & Privacy"),
-            &[SectionLink {
-                section: Self::Archives,
-                id: "settings-archives",
-                glyph: "archive-box",
-                labels: ("已归档的聊天", "Archived Chats"),
-                terms: "归档 恢复 archive",
-            }],
-        ),
-        (
-            ("集成", "Integrations"),
+            Some(("集成", "Integrations")),
             &[
                 SectionLink {
                     section: Self::Skills,
@@ -593,18 +626,18 @@ impl Section {
                     terms: "技能 扩展 插件 软件包 skill extension package packages plugin",
                 },
                 SectionLink {
-                    section: Self::PluginManagement,
-                    id: "settings-plugin-management",
-                    glyph: "plug",
-                    labels: ("插件管理", "Plugin Management"),
-                    terms: "桌面插件 插件设置 显示插件 隐藏插件 卸载插件 desktop plugins settings show hide uninstall",
-                },
-                SectionLink {
                     section: Self::ResourceConfiguration,
                     id: "settings-conversation-resources",
                     glyph: "folder",
                     labels: ("资源配置", "Resource Configuration"),
                     terms: "项目资源配置 会话资源配置 当前会话能力 管理能力 恢复项目默认 扩展 导入技能 主包 project resource configuration conversation resources capabilities package packages extension import skill",
+                },
+                SectionLink {
+                    section: Self::PluginManagement,
+                    id: "settings-plugin-management",
+                    glyph: "plug",
+                    labels: ("插件管理", "Plugin Management"),
+                    terms: "桌面插件 插件设置 显示插件 隐藏插件 卸载插件 desktop plugins settings show hide uninstall",
                 },
                 SectionLink {
                     section: Self::DesktopTools,
@@ -613,14 +646,19 @@ impl Section {
                     labels: ("工具与 MCP", "Tools & MCP"),
                     terms: "桌面工具 Desktop Tools desktop-tools 桌面内置 工具启用 停用 内置动作 workbench actions",
                 },
-                SectionLink {
-                    section: Self::About,
-                    id: "settings-about",
-                    glyph: "info",
-                    labels: ("关于", "About"),
-                    terms: "rpi 宿主 路径 可执行文件 host runtime executable path",
-                },
             ],
+        ),
+        // The final group uses its heading slot for plugin links. This keeps
+        // scroll and keyboard indices stable for any number of installed plugins.
+        (
+            None,
+            &[SectionLink {
+                section: Self::About,
+                id: "settings-about",
+                glyph: "info",
+                labels: ("关于", "About"),
+                terms: "rpi 宿主 路径 可执行文件 host runtime executable path",
+            }],
         ),
     ];
 
@@ -824,6 +862,16 @@ settings_fields! {
         terms: "配色 色板 导入主题 导出主题 theme color import export",
         control: ("settings-preset", 0usize),
     },
+    CustomFonts {
+        section: Appearance,
+        labels: ("自定义字体", "Custom Fonts"),
+        description: (
+            "设置正文、标题、代码和中文字体。切换主题时保留本机选择。",
+            "Choose fonts for body, headings, code and Chinese text across themes.",
+        ),
+        terms: "字体 中文字体 字体回退 自定义字体 Inter Noto Sans SC font family typography",
+        control: "settings-custom-typography",
+    },
     UserAvatar {
         section: Appearance,
         labels: ("用户头像", "User avatar"),
@@ -864,14 +912,14 @@ settings_fields! {
     GoalShortcut {
         section: General,
         labels: (Entry::Goal.label(Locale::ZhCn), Entry::Goal.label(Locale::EnUs)),
-        description: ("在侧栏显示目标模式的安装和使用指引。", "Show Goal Mode setup and usage in the sidebar."),
+        description: ("在侧栏打开当前会话的目标，可新建、暂停或继续。隐藏入口不会停止目标。", "Start, pause or resume a goal from the sidebar. Hiding the shortcut keeps the goal running."),
         terms: "快捷入口 功能开关 侧栏 Quick Access rpi-goal shortcut sidebar",
         control: Entry::Goal.key(),
     },
     GitShortcut {
         section: General,
         labels: (Entry::Git.label(Locale::ZhCn), Entry::Git.label(Locale::EnUs)),
-        description: ("在本机项目的变更面板中显示 Git 快捷操作。", "Show Git actions in the Changes panel of local projects."),
+        description: ("从侧栏打开本机项目的变更面板，暂存文件并提交。", "Open Changes from the sidebar to stage and commit local files."),
         terms: "快捷入口 功能开关 Quick Access git shortcut",
         control: Entry::Git.key(),
     },
@@ -1208,6 +1256,7 @@ pub(super) struct Panel {
     search_scroll: ScrollHandle,
     last_query: String,
     install_for: Option<Integration>,
+    return_to_goal: bool,
     title_focus: FocusHandle,
     content_focus: FocusHandle,
     row_focus: Vec<(Field, FocusHandle)>,
@@ -1222,6 +1271,7 @@ pub(super) struct Panel {
     notification_status: Option<Delivery>,
     scratch_directory_picker: Option<Task<()>>,
     git_draft: git_draft::Controls,
+    typography: Option<typography::Editor>,
     download_security: download_security::Controls,
     pub(super) update_network_form: Option<version_controls::NetworkForm>,
     file: SettingsFile,
@@ -1234,6 +1284,7 @@ pub(super) struct Panel {
 
 impl Panel {
     pub(super) fn new(cx: &Context<Shell>) -> (Self, Preferences) {
+        typography::load_installed_fonts(cx);
         let (file, preferences) = SettingsFile::load(Preferences::path());
         let watcher = file.path.clone().map(|path| {
             let executor = cx.background_executor().clone();
@@ -1291,6 +1342,7 @@ impl Panel {
             search_scroll: ScrollHandle::new(),
             last_query: String::new(),
             install_for: None,
+            return_to_goal: false,
             title_focus: cx.focus_handle(),
             content_focus: cx.focus_handle(),
             row_focus: Field::ALL
@@ -1308,6 +1360,7 @@ impl Panel {
             notification_status: None,
             scratch_directory_picker: None,
             git_draft: Default::default(),
+            typography: Default::default(),
             download_security: Default::default(),
             update_network_form: None,
             file,
@@ -1508,6 +1561,7 @@ impl Shell {
     ) {
         let git_enabled = self.preferences.entries.shows(Entry::Git);
         let network = self.preferences.update_network.clone();
+
         if !self.settings.file.reload(read, &mut self.preferences) {
             return;
         }
@@ -1521,6 +1575,7 @@ impl Shell {
             }
             self.sync_update_network(cx);
             Updates::set_automatic(self.preferences.automatic_updates, cx);
+
             if !self.settings.file.has_pending_changes(&self.preferences) {
                 self.settings.save_status = if self.settings.open {
                     SaveStatus::Reloaded
@@ -1642,6 +1697,7 @@ impl Shell {
         }
     }
 
+    #[cfg(all(test, feature = "ui-tests"))]
     pub(super) fn open_feature_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.navigation_keyboard_enabled() {
             return;
@@ -1914,6 +1970,7 @@ impl Shell {
         self.reset_node_share();
         self.reset_collaboration_modal();
         self.stop_nearby_discovery();
+        self.settings.typography = None;
         if !self.close_resource_catalog() {
             self.reset_resource_catalog();
         }
@@ -1924,6 +1981,7 @@ impl Shell {
         self.settings.open = false;
         self.agent_navigation = None;
         self.settings.install_for = None;
+        self.settings.return_to_goal = false;
         self.settings.git_draft = Default::default();
         self.settings.selected_desktop_actions.clear();
         self.settings.browse = false;
@@ -2094,6 +2152,7 @@ impl Shell {
             || panel.section == Section::ResourceCatalog
         {
             panel.install_for = None;
+            panel.return_to_goal = false;
         }
         panel.section = destination.section;
         panel.target = destination.field;
@@ -2287,7 +2346,7 @@ impl Shell {
             .overflow_y_scroll()
             .flex()
             .flex_col();
-        let plugin_links = self.plugin_settings_links(
+        let mut plugin_links = self.plugin_settings_links(
             query,
             &self.settings.search_focus[self.settings.search_results.len()..],
             cx,
@@ -2295,14 +2354,19 @@ impl Shell {
         if query.is_empty() {
             list = list.track_scroll(&self.settings.navigation_scroll);
             let mut focus = self.settings.navigation_focus.iter();
-            for (index, ((chinese, english), links)) in Section::NAVIGATION.into_iter().enumerate()
-            {
-                list = list.child(
-                    self.text(self.tr(chinese, english), 12.0, palette.muted)
+            for (index, (heading, links)) in Section::NAVIGATION.into_iter().enumerate() {
+                list = list.child(match heading {
+                    Some((chinese, english)) => self
+                        .text(self.tr(chinese, english), 12.0, palette.muted)
                         .px_2()
                         .pb_1()
                         .when(index > 0, |heading| heading.pt_3()),
-                );
+                    None => div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .children(plugin_links.drain(..)),
+                });
                 list = list.children(links.iter().zip(focus.by_ref()).map(
                     |(entry, (_, _, focus))| {
                         let tab = entry.section;
@@ -2476,6 +2540,7 @@ impl Shell {
             self.provider_settings
                 .modal_focus
                 .as_ref()
+                .or_else(|| self.settings.typography.as_ref().map(|m| &m.focus))
                 .or_else(|| self.settings_node_connection_focus())
                 .or_else(|| self.collaboration_modal_focus())
         }
@@ -2502,6 +2567,31 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
+        if key.key == "escape" && self.settings.typography.is_some() {
+            use gpui::{EntityInputHandler, Focusable};
+            // The GPUI select list handles Escape before its parent dialog.
+            if window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("List"))
+            {
+                return;
+            }
+            let marked = self
+                .settings
+                .typography
+                .iter()
+                .flat_map(typography::Editor::inputs)
+                .any(|input| {
+                    input.focus_handle(cx).is_focused(window)
+                        && input.update(cx, |state, cx| {
+                            state.marked_text_range(window, cx).is_some()
+                        })
+                });
+            if marked {
+                return;
+            }
+        }
         if matches!(key.key.as_str(), "escape" | "tab") && self.dismiss_catalog_menu(window, cx) {
             if key.key == "escape" {
                 cx.stop_propagation();
@@ -2541,7 +2631,8 @@ impl Shell {
                     // Keep provider search independent of the settings navigation search.
                 } else if self.provider_settings.editing() {
                     self.cancel_provider_edit(window, cx);
-                } else if self.close_settings_node_connection(window, cx)
+                } else if self.close_typography_modal(window, cx)
+                    || self.close_settings_node_connection(window, cx)
                     || self.close_collaboration_modal(window, cx)
                     || (!self
                         .settings
@@ -3196,6 +3287,7 @@ impl Shell {
             .children(self.provider_modal(width, height, cx))
             .children(self.settings_node_connection_modal((width, height), cx))
             .children(self.collaboration_modal((width, height), window, cx))
+            .children(self.typography_modal((width, height), cx))
             .into_any_element()
     }
 
@@ -4438,6 +4530,7 @@ impl Shell {
             self.settings_row(Field::GitCommitModel, self.git_model_controls(cx)),
             self.settings_heading(self.tr("字体与阅读", "Typography and Reading"), true),
         ]);
+        rows.push(self.settings_row(Field::CustomFonts, self.typography_controls(cx)));
         rows.extend(
             [
                 (
@@ -4586,6 +4679,7 @@ impl Shell {
                                 .text_center(),
                         )
                         .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.preferences.native_fonts.take();
                             shell.preferences.theme.clone_from(&id);
                             shell.save_preferences(window, cx);
                         }))
@@ -5114,6 +5208,7 @@ mod tests {
                             tool_call_id: None,
                             thinking_boundary: None,
                             compaction_active: None,
+                            output_tokens: None,
                             observed_at: Instant::now(),
                         }
                     };
@@ -5218,6 +5313,17 @@ mod tests {
                 .any(|pair| pair == [Section::DesktopTools, Section::About])
         );
         assert!(!visible.contains(&Section::Skills));
+        assert!(visible.last() == Some(&Section::About));
+        assert!(matches!(
+            Section::NAVIGATION.last(),
+            Some((
+                None,
+                [SectionLink {
+                    section: Section::About,
+                    ..
+                }]
+            ))
+        ));
     }
 
     #[test]

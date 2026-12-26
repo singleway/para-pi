@@ -65,6 +65,8 @@ pub struct Usage {
     pub output_tokens: Option<u64>,
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
 }
 
 pub use work_node_api::{AgentDescriptor, CapabilitySet, TransportIdentity};
@@ -139,6 +141,8 @@ pub enum EventKind {
         /// Empty start/update arrays are non-authoritative; explicit end arrays are not.
         authoritative: bool,
         failure: Option<String>,
+        /// Final provider usage carried by `message_end`, when reported.
+        usage: Option<Usage>,
     },
     ToolStarted {
         tool_id: String,
@@ -370,6 +374,7 @@ impl RunProjection {
                 thinking,
                 authoritative,
                 failure,
+                usage,
             } => {
                 self.phase = RunPhase::Text;
                 if authoritative {
@@ -414,6 +419,9 @@ impl RunProjection {
                     } else {
                         self.upsert_text(block_id, text);
                     }
+                }
+                if let Some(usage) = usage {
+                    self.usage = Some(usage);
                 }
                 if let Some(detail) = failure {
                     let id = format!("{message_id}-failure");
@@ -528,7 +536,9 @@ impl RunProjection {
                 self.tool_progress
                     .retain(|_, progress| matches!(progress, DelegateProgress::Reported(_)));
                 self.phase = RunPhase::Settled(outcome);
-                self.usage = usage;
+                if usage.is_some() {
+                    self.usage = usage;
+                }
             }
             EventKind::CancelRequested => {
                 self.compaction_active = Some(false);

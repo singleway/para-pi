@@ -304,10 +304,7 @@ class Transcript {
     for (var i = _projectedCount; i < _messages.length; i++) {
       final message = _messages[i];
       // Tool-only assistant messages already get their own tool cards.
-      if (message.role == 'assistant' &&
-          !message._blocks.hasText &&
-          !message._hasThinking &&
-          message._failure == null) {
+      if (!message.hasTimelineContent) {
         continue;
       }
       final previous = _rows.lastOrNull;
@@ -383,6 +380,8 @@ class Transcript {
   int get cursor => _cursor;
   bool _running = false;
   bool get running => _running;
+  bool _finishing = false;
+  bool get finishing => _finishing;
   int _settlementCount = 0;
   int get settlementCount => _settlementCount;
   int? _activeAssistant;
@@ -547,6 +546,7 @@ class Transcript {
       'agent_settled',
     }.contains(event.type)) {
       _activeUser = null;
+      _finishing = event.type == 'agent_end';
     }
     switch (event.type) {
       case 'operation_accepted':
@@ -1064,6 +1064,11 @@ class ChatMessage {
   late final _StructuredTool? _structuredTool = _parseStructuredTool(this);
   late final _ToolDiff? _diff = _ToolDiff.forMessage(this);
   final String? toolError;
+  bool get hasTimelineContent =>
+      role != 'assistant' ||
+      _blocks.hasText ||
+      _hasThinking ||
+      _failure != null;
   bool get isTool => role == 'tool';
   late final String? skillName = skillReadName(toolName, rawToolArguments);
   // Skill reads and answered questions have their own place in the timeline.
@@ -1073,6 +1078,13 @@ class ChatMessage {
       !(toolKind(toolName) == ToolKind.question &&
           (toolStatus == 'Completed' ||
               toolStatus == 'Unknown' && rawToolResult != null));
+
+  // Specialized cards, recorded answers and unknown plugins keep their own rows.
+  ToolKind? get minimalToolKind {
+    if (!groupWithTools) return null;
+    final kind = toolKind(toolName);
+    return kind.zh.isEmpty ? null : kind;
+  }
 
   late final bool opensToolGroup =
       (toolKind(toolName) == ToolKind.read &&
@@ -1328,6 +1340,8 @@ class ChatMessageTile extends StatelessWidget {
     this.replyFooter,
     this.hideThinking = false,
     this.expandActivity = false,
+    this.collapseActivity = false,
+    this.progressReply = false,
     this.earlierTodoUpdates = const [],
     this.onToolExpansionChanged,
   });
@@ -1353,6 +1367,8 @@ class ChatMessageTile extends StatelessWidget {
   final Widget? replyFooter;
   final bool hideThinking;
   final bool expandActivity;
+  final bool collapseActivity;
+  final bool progressReply;
   final List<ChatMessage> earlierTodoUpdates;
   final void Function(BuildContext, bool)? onToolExpansionChanged;
 
@@ -1388,7 +1404,7 @@ class ChatMessageTile extends StatelessWidget {
         child: details.isEmpty
             ? ListTile(title: title, subtitle: subtitle)
             : ExpansionTile(
-                trailing: const WorkDisclosureChevron(),
+                trailing: WorkDisclosureChevron(animate: collapseActivity),
                 expansionAnimationStyle: AnimationStyle.noAnimation,
                 onExpansionChanged: (open) =>
                     onToolExpansionChanged?.call(context, open),
@@ -1409,6 +1425,7 @@ class ChatMessageTile extends StatelessWidget {
         ? _ThinkingSection(
             message: message,
             expanded: expandActivity,
+            initiallyCollapsed: collapseActivity,
             onExpansionChanged: onToolExpansionChanged,
           )
         : null;
@@ -1547,24 +1564,67 @@ class ChatMessageTile extends StatelessWidget {
       ],
     );
     final showMetadata = fullWidth || avatar != null || stamp != null;
-    final shortcuts = Wrap(
-      alignment: user ? WrapAlignment.end : WrapAlignment.start,
-      children: [
-        for (final item in primaryActions)
+    Widget compactActions([bool playing = false, VoidCallback? toggle]) {
+      final menu = WorkContentActions(actions.title, [
+        ...actions.items,
+        if (toggle != null)
+          WorkMenuItem(
+            label: playing
+                ? context.tr('停止朗读', 'Stop reading')
+                : context.tr('朗读', 'Read aloud'),
+            value: toggle,
+            icon: playing ? LucideIcons300.square : LucideIcons300.volume2,
+          ),
+      ]);
+      return Wrap(
+        children: [
+          if (playing)
+            IconButton(
+              tooltip: context.tr('停止朗读', 'Stop reading'),
+              onPressed: toggle,
+              icon: const Icon(LucideIcons300.square, size: 16),
+            ),
           IconButton(
-            tooltip: item.label,
-            onPressed: item.enabled ? item.value : null,
-            icon: Icon(item.icon, size: 16),
+            tooltip: menu.title,
+            onPressed: () => menu.show(context),
+            icon: const Icon(LucideIcons300.ellipsis, size: 18),
           ),
-        if (!user && message._complete && synthesizeReply != null)
-          ReplyReadAloud(
-            text: text,
-            synthesize: synthesizeReply!,
-            sessionId: message.replyId == null ? null : message._sessionId,
-            replyId: message.replyId,
-          ),
-      ],
-    );
+        ],
+      );
+    }
+
+    final shortcuts = collapseActivity && message._complete
+        ? (!user && synthesizeReply != null
+              ? ReplyReadAloud(
+                  text: text,
+                  synthesize: synthesizeReply!,
+                  sessionId: message.replyId == null
+                      ? null
+                      : message._sessionId,
+                  replyId: message.replyId,
+                  controls: compactActions,
+                )
+              : compactActions())
+        : Wrap(
+            alignment: user ? WrapAlignment.end : WrapAlignment.start,
+            children: [
+              for (final item in primaryActions)
+                IconButton(
+                  tooltip: item.label,
+                  onPressed: item.enabled ? item.value : null,
+                  icon: Icon(item.icon, size: 16),
+                ),
+              if (!user && message._complete && synthesizeReply != null)
+                ReplyReadAloud(
+                  text: text,
+                  synthesize: synthesizeReply!,
+                  sessionId: message.replyId == null
+                      ? null
+                      : message._sessionId,
+                  replyId: message.replyId,
+                ),
+            ],
+          );
     Widget prompt() {
       final images = message._incompleteDraft
           ? const <_HistoryImage>[]
@@ -1636,6 +1696,43 @@ class ChatMessageTile extends StatelessWidget {
       );
     }
 
+    Widget reply() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showMetadata) metadata,
+        // Keep text selectable without competing with code and table swipes.
+        actions.region(
+          context,
+          SelectionArea(
+            key: message._complete ? ObjectKey(message) : null,
+            contextMenuBuilder: actions.items.isEmpty
+                ? workReadOnlyMenu
+                : (context, region) => actions.selectionMenu(
+                    context,
+                    region.contextMenuAnchors,
+                    region.contextMenuButtonItems,
+                    region.hideToolbar,
+                  ),
+            child: _ReplyMarkdown(
+              text: collapseActivity && !message._complete
+                  ? _streamingMarkdown(text)
+                  : text,
+              styleSheet: styles.markdown,
+              preferences: preferences,
+              openProjectLink: openProjectLink,
+              loadProjectImage: loadProjectImage,
+              projectRoot: projectRoot,
+              readImage: readImage,
+              allowLanImages: message.role == 'assistant',
+            ),
+          ),
+        ),
+        ?error,
+        ?replyFooter,
+        if (message._complete) shortcuts,
+      ],
+    );
+
     // In a short viewport keep the latest question at the bottom of the
     // timeline, even when the shortcuts and the bubble wrap onto two lines.
     return Padding(
@@ -1664,35 +1761,34 @@ class ChatMessageTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ?thinking,
-                if (showMetadata) metadata,
-                // Keep text selectable without competing with code and table swipes.
-                actions.region(
-                  context,
-                  SelectionArea(
-                    key: message._complete ? ObjectKey(message) : null,
-                    contextMenuBuilder: actions.items.isEmpty
-                        ? workReadOnlyMenu
-                        : (context, region) => actions.selectionMenu(
-                            context,
-                            region.contextMenuAnchors,
-                            region.contextMenuButtonItems,
-                            region.hideToolbar,
-                          ),
-                    child: _ReplyMarkdown(
-                      text: text,
-                      styleSheet: styles.markdown,
-                      preferences: preferences,
-                      openProjectLink: openProjectLink,
-                      loadProjectImage: loadProjectImage,
-                      projectRoot: projectRoot,
-                      readImage: readImage,
-                      allowLanImages: message.role == 'assistant',
+                if (progressReply && error == null)
+                  ExpansionTile(
+                    key: PageStorageKey((
+                      message._sessionId,
+                      'progress',
+                      message._displayIdentity,
+                    )),
+                    leading: const Icon(LucideIcons300.messageCircle, size: 16),
+                    title: Text(
+                      context.tr('进度消息', 'Progress update'),
+                      style: theme.textTheme.bodyLarge,
                     ),
-                  ),
-                ),
-                ?error,
-                ?replyFooter,
-                if (message._complete) shortcuts,
+                    trailing: WorkDisclosureChevron(animate: collapseActivity),
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                    minTileHeight: 44,
+                    expansionAnimationStyle: AnimationStyle.noAnimation,
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    onExpansionChanged: (open) =>
+                        onToolExpansionChanged?.call(context, open),
+                    children: [
+                      KeyedSubtree(
+                        key: const PageStorageKey('progress-body'),
+                        child: reply(),
+                      ),
+                    ],
+                  )
+                else
+                  reply(),
               ],
             ),
     );
@@ -1711,7 +1807,10 @@ class ChatMessageTile extends StatelessWidget {
         : null;
     final target = _toolTarget(message);
     final skill = message.skillName;
-    final title = skill == null
+    final kind = collapseActivity ? message.minimalToolKind : null;
+    final title = kind != null
+        ? context.tr(kind.zh, kind.en)
+        : skill == null
         ? displayToolName(message.toolName) ?? context.tr('工具', 'Tool')
         : switch (message.toolStatus) {
             'Running' || 'Pending' => context.tr('正在读取技能', 'Reading skill'),
@@ -1738,12 +1837,23 @@ class ChatMessageTile extends StatelessWidget {
       minLeadingWidth: 16,
       horizontalTitleGap: 8,
       child: ExpansionTile(
-        key: ValueKey((message._sessionId, message.id, expandActivity)),
+        key: collapseActivity
+            ? PageStorageKey((
+                message._sessionId,
+                'minimal-tool',
+                message.id ?? message._displayIdentity,
+              ))
+            : ValueKey((
+                message._sessionId,
+                message.id,
+                expandActivity,
+                collapseActivity,
+              )),
         initiallyExpanded: expandActivity,
         onExpansionChanged: onToolExpansionChanged == null
             ? null
             : (expanded) => onToolExpansionChanged!(context, expanded),
-        trailing: const WorkDisclosureChevron(),
+        trailing: WorkDisclosureChevron(animate: collapseActivity),
         expansionAnimationStyle: AnimationStyle.noAnimation,
         minTileHeight: 48,
         tilePadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1767,9 +1877,11 @@ class ChatMessageTile extends StatelessWidget {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style:
+                        (collapseActivity
+                                ? theme.textTheme.bodyLarge
+                                : theme.textTheme.bodySmall)
+                            ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   if (summary != null)
                     Tooltip(
@@ -1779,10 +1891,16 @@ class ChatMessageTile extends StatelessWidget {
                         summary,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          fontFamily: structured == null ? 'monospace' : null,
-                        ),
+                        style:
+                            (collapseActivity
+                                    ? theme.textTheme.bodySmall
+                                    : theme.textTheme.labelSmall)
+                                ?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                  fontFamily: structured == null
+                                      ? 'monospace'
+                                      : null,
+                                ),
                       ),
                     ),
                   if (observed != null)
@@ -1839,6 +1957,8 @@ class ChatMessageTile extends StatelessWidget {
         ),
         children: [
           _ToolDetailViewport(
+            // Keep inner text scroll offsets separate from the tile's bool.
+            key: collapseActivity ? const PageStorageKey('tool-body') : null,
             child: _toolSections([
               if (elapsed != null) _toolLabel(theme, elapsed),
               ?structured,
@@ -1863,7 +1983,7 @@ class ChatMessageTile extends StatelessWidget {
               if (diff != null) _toolDiffPreview(context, theme, diff),
               if (earlierTodoUpdates.isNotEmpty)
                 ExpansionTile(
-                  trailing: const WorkDisclosureChevron(),
+                  trailing: WorkDisclosureChevron(animate: collapseActivity),
                   expansionAnimationStyle: AnimationStyle.noAnimation,
                   tilePadding: EdgeInsets.zero,
                   title: Text(
@@ -1876,7 +1996,9 @@ class ChatMessageTile extends StatelessWidget {
                   children: [
                     for (final (index, update) in earlierTodoUpdates.indexed)
                       ExpansionTile(
-                        trailing: const WorkDisclosureChevron(),
+                        trailing: WorkDisclosureChevron(
+                          animate: collapseActivity,
+                        ),
                         expansionAnimationStyle: AnimationStyle.noAnimation,
                         key: ValueKey(update.id),
                         leading: ToolStatusIcon(
@@ -1979,7 +2101,7 @@ class ToolDetailBounds extends InheritedWidget {
 }
 
 class _ToolDetailViewport extends StatefulWidget {
-  const _ToolDetailViewport({required this.child});
+  const _ToolDetailViewport({super.key, required this.child});
 
   final Widget child;
 
@@ -2053,7 +2175,9 @@ class _ToolRawDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) => structured
       ? ExpansionTile(
-          trailing: const WorkDisclosureChevron(),
+          trailing: WorkDisclosureChevron(
+            animate: WorkPreferences.of(context).minimalActivity,
+          ),
           expansionAnimationStyle: AnimationStyle.noAnimation,
           title: Text(context.tr('原始参数和结果', 'Raw arguments and results')),
           tilePadding: EdgeInsets.zero,

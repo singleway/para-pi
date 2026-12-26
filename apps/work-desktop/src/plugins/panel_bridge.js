@@ -88,16 +88,26 @@
     globalThis.workInspectorPanelMount = html => {
         if (frame) return;
         frame = document.createElement('iframe');
-        frame.setAttribute('sandbox', 'allow-scripts');
+        // Only the native host sets the document mode in the trusted main world.
+        // Documents never participate in the plugin handshake or receive a port.
+        const documentOnly = typeof globalThis.workDocumentScripts === 'boolean';
+        const scripts = !documentOnly || globalThis.workDocumentScripts;
+        frame.setAttribute('sandbox', scripts ? 'allow-scripts' : '');
         frame.setAttribute('title', 'Inspector panel');
         frame.referrerPolicy = 'no-referrer';
-        window.addEventListener('message', ready);
+        if (documentOnly) {
+            frame.addEventListener('load', () => {
+                window.webkit.messageHandlers.workInspectorPanel.postMessage('ready');
+            }, { once: true });
+        } else {
+            window.addEventListener('message', ready);
+        }
         // Policy and hardening precede the component's first token. The component HTML is
         // assigned as a string to srcdoc and is never parsed in the trusted parent.
         frame.srcdoc = '<!doctype html><meta charset="utf-8">' +
             '<meta http-equiv="Content-Security-Policy" content="' + csp + '">' +
             '<meta http-equiv="x-dns-prefetch-control" content="off">' +
-            '<script>(' + restrictComponentGlobals.toString() + ')();</script>' + html;
+            (scripts ? '<script>(' + restrictComponentGlobals.toString() + ')();</script>' : '') + html;
         document.body.append(frame);
     };
 

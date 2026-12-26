@@ -68,6 +68,10 @@ pub(crate) struct SubmittedDraft {
 }
 
 struct Submission {
+    // Event cursors restart with a session host. A separate identity fences
+    // asynchronous checks even if the next prompt reuses the same cursor.
+    identity: Arc<()>,
+    previous_entry: Option<String>,
     kind: &'static str,
     after: Option<u64>,
     previous_settlement: Option<Arc<SessionSettlement>>,
@@ -322,6 +326,8 @@ impl Draft {
             self.attachment_notice = None;
         }
         self.request = Some(Submission {
+            identity: Arc::new(()),
+            previous_entry: None,
             kind,
             after,
             previous_settlement,
@@ -423,6 +429,56 @@ impl Draft {
         }
     }
 
+    pub(crate) fn remember_prompt_tail(&mut self, history: &[Value]) {
+        if let Some(request) = self.request.as_mut() {
+            request.previous_entry = history
+                .last()
+                .and_then(work_client::canonical_entry_id)
+                .map(str::to_owned);
+        }
+    }
+
+    pub(crate) fn submission_identity(&self) -> Option<Arc<()>> {
+        self.request
+            .as_ref()
+            .map(|request| request.identity.clone())
+    }
+
+    pub(crate) fn can_verify_final_entry(&self, entry: &str) -> bool {
+        self.request.as_ref().is_some_and(|request| {
+            request.kind == "prompt"
+                && matches!(request.stage, Stage::Accepted)
+                && !request.settled
+                && request.saw_activity
+                && request.previous_entry.as_deref() != Some(entry)
+        })
+    }
+
+    pub(crate) fn confirm_final_entry(
+        &mut self,
+        identity: &Arc<()>,
+        entry: &str,
+        run_id: &str,
+    ) -> bool {
+        if !self.can_verify_final_entry(entry) {
+            return false;
+        }
+        let Some(request) = self.request.as_ref() else {
+            return false;
+        };
+        if !Arc::ptr_eq(identity, &request.identity)
+            || request
+                .previous_settlement
+                .as_ref()
+                .and_then(|s| s.run_id.as_deref())
+                == Some(run_id)
+        {
+            return false;
+        }
+        self.confirm_settlement(request.after);
+        true
+    }
+
     pub fn confirm_settlement(&mut self, after: Option<u64>) {
         if let Some(request) = self
             .request
@@ -487,10 +543,7 @@ impl Draft {
                     // Older hosts may report identical settlements without an ID.
                     None => return gap,
                 }
-            } else if !request.saw_activity
-                && !compact_settled
-                && !(event == "agent_settled" && gap.is_some())
-            {
+            } else if !request.saw_activity && !compact_settled && event != "agent_settled" {
                 // A reconnect snapshot can contain the previous turn's settlement.
                 // Verify a settlement inside the new cursor range before unlocking.
                 return gap;
@@ -630,6 +683,18 @@ mod tests {
     }
 
     #[test]
+    fn explicit_settlement_finishes_without_a_prior_activity_frame() {
+        let mut draft = Draft::default();
+        draft.input.replace(None, "hello");
+        draft.begin(true, "prompt", None, None);
+        draft.accept();
+        assert!(draft.pending().awaiting_reply);
+        draft.observe("agent_settled", &run(COMPLETED), None);
+        assert!(!draft.pending().awaiting_reply);
+        assert!(draft.input.text.is_empty());
+    }
+
+    #[test]
     fn recovering_a_missed_settlement_still_requires_the_original_acknowledgement() {
         let mut draft = Draft::default();
         draft.input.replace(None, "keep this message");
@@ -668,6 +733,39 @@ mod tests {
             execution_id: Some(format!("execution-{id}")),
             request_id: Some(Value::String(format!("native-{id}"))),
             seq: None,
+        }
+    }
+
+    #[test]
+    fn persisted_reply_recovers_a_reset_cursor_without_reusing_a_previous_receipt() {
+        let mut draft = Draft::default();
+        let mut frame = run(COMPLETED);
+        frame.cursor = Some(0);
+        for attempt in 0..2 {
+            let older = draft.submission_identity();
+            draft.begin(
+                true,
+                "prompt",
+                Some(123),
+                Some(Arc::new(native_settlement("old"))),
+            );
+            draft.remember_prompt_tail(&[serde_json::json!({"entryId":"old-answer"})]);
+            let current = draft.submission_identity().unwrap();
+            draft.accept();
+            assert!(!draft.can_verify_final_entry("answer"));
+            draft.observe("agent_start", &run(RunPhase::Accepted), None);
+            draft.observe("connection_online", &frame, None);
+            assert!(draft.pending().awaiting_reply);
+            assert!(!draft.confirm_final_entry(&current, "old-answer", "new-run"));
+            assert!(!draft.confirm_final_entry(&current, "answer", "run-old"));
+            if attempt == 0 {
+                continue;
+            }
+            draft.input.replace(None, "next question");
+            assert!(!draft.confirm_final_entry(&older.unwrap(), "answer", "new-run"));
+            assert!(draft.confirm_final_entry(&current, "answer", "new-run"));
+            assert!(!draft.pending().awaiting_reply);
+            assert_eq!(draft.input.text, "next question");
         }
     }
 

@@ -1,5 +1,6 @@
 //! Native preview of the document body using the shared rich-text layout.
 
+use super::message_attachments::{MAX_RASTER_PIXELS, document_raster};
 use html5ever::{parse_document, tendril::TendrilSink};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use work_viewmodel::conversation::markdown::{Element, MarkdownView, Node, safe_href};
@@ -28,24 +29,37 @@ fn visible(node: &Node) -> bool {
 fn project(source: &str, allow_links: bool) -> MarkdownView {
     let document = parse_document(RcDom::default(), Default::default()).one(source);
     let mut remaining = 8_000;
+    let mut pixels = MAX_RASTER_PIXELS;
     MarkdownView {
-        nodes: nodes(&document.document, 0, &mut remaining, allow_links),
+        nodes: nodes(
+            &document.document,
+            0,
+            &mut remaining,
+            allow_links,
+            &mut pixels,
+        ),
         copy_text: String::new(),
         plain: false,
     }
 }
 
-fn nodes(handle: &Handle, depth: usize, remaining: &mut usize, allow_links: bool) -> Vec<Node> {
+fn nodes(
+    handle: &Handle,
+    depth: usize,
+    remaining: &mut usize,
+    allow_links: bool,
+    pixels: &mut u64,
+) -> Vec<Node> {
     if depth > 48 || *remaining == 0 {
         return Vec::new();
     }
     *remaining -= 1;
-    let children = |remaining: &mut usize| {
+    let mut children = |remaining: &mut usize| {
         handle
             .children
             .borrow()
             .iter()
-            .flat_map(|child| nodes(child, depth + 1, remaining, allow_links))
+            .flat_map(|child| nodes(child, depth + 1, remaining, allow_links, pixels))
             .collect::<Vec<_>>()
     };
     match &handle.data {
@@ -106,6 +120,13 @@ fn nodes(handle: &Handle, depth: usize, remaining: &mut usize, allow_links: bool
                     alt: attr("alt").unwrap_or_default(),
                     href: None,
                     project_path: None,
+                    // Plugin inspector projections remain text-only. A document
+                    // image never becomes a navigable link or a file request.
+                    embedded: if allow_links {
+                        attr("src").and_then(|src| document_raster(&src, pixels))
+                    } else {
+                        None
+                    },
                 },
                 _ => {
                     let kind = match tag {
@@ -179,6 +200,77 @@ fn code_text(handle: &Handle, depth: usize, remaining: &mut usize, code: &mut St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    fn png_url() -> String {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(80, 40)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(bytes.into_inner())
+        )
+    }
+
+    #[test]
+    fn document_embeds_rasters_without_exposing_the_source_or_enabling_plugins() {
+        let url = png_url();
+        let source = format!(r#"<p><img src="{url}" alt="Chart" onload="ignored()"></p>"#);
+        let view = present(&source);
+        let [Node::Element { children, .. }] = view.nodes.as_slice() else {
+            panic!()
+        };
+        let [
+            Node::Image {
+                embedded: Some(bytes),
+                href: None,
+                project_path: None,
+                ..
+            },
+        ] = children.as_slice()
+        else {
+            panic!()
+        };
+        let image = crate::shell::message_attachments::raster_bytes(bytes).unwrap();
+        assert_eq!((image.size(0).width.0, image.size(0).height.0), (80, 40));
+        let serialized = serde_json::to_string(&view).unwrap();
+        assert!(serialized.contains("Chart"));
+        assert!(!serialized.contains("base64") && !serialized.contains("embedded"));
+        assert!(present_inspector(&format!(r#"<img src="{url}">"#)).is_none());
+        let inspector = present_inspector(&source).unwrap();
+        let [Node::Element { children, .. }] = inspector.nodes.as_slice() else {
+            panic!()
+        };
+        assert!(matches!(
+            children.as_slice(),
+            [Node::Image { embedded: None, .. }]
+        ));
+    }
+
+    #[test]
+    fn document_image_budget_and_type_checks_preserve_alt_text() {
+        let url = png_url();
+        let mut budget = 80 * 40;
+        for invalid in [
+            "https://example.org/track.png",
+            "file:///private.png",
+            "../other.png",
+            "data:image/png;base64,broken",
+            "data:image/svg+xml;base64,PHN2Zy8+",
+            &url.replace("image/png", "image/jpeg"),
+        ] {
+            assert!(document_raster(invalid, &mut budget).is_none());
+            let view = present(&format!(r#"<img src="{invalid}" alt="Fallback">"#));
+            assert!(
+                matches!(view.nodes.as_slice(), [Node::Image { embedded: None, href: None, project_path: None, alt }] if alt == "Fallback")
+            );
+        }
+        assert!(document_raster(&url, &mut budget).is_some());
+        assert_eq!(budget, 0);
+        assert!(document_raster(&url, &mut budget).is_none());
+    }
 
     #[test]
     fn inspector_projects_rich_content_without_browser_capabilities() {

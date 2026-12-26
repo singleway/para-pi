@@ -1597,18 +1597,29 @@ impl LocalWorkspace {
     ) -> Result<Snapshot, WorkspaceError> {
         let service = self.session_service(session_id)?;
         let _read = self.native_read(session_id).await?;
+        self.read_native_snapshot(&service, session_id, options)
+            .await
+    }
+
+    // Caller holds the session's native read lease.
+    async fn read_native_snapshot(
+        &self,
+        service: &Service,
+        session_id: &str,
+        options: service::SnapshotOptions,
+    ) -> Result<Snapshot, WorkspaceError> {
         let owner = service.live_session(session_id).await;
         let mut snapshot: Snapshot =
-            decode(service::snapshot_with_options(&service, session_id.into(), options).await)?;
+            decode(service::snapshot_with_options(service, session_id.into(), options).await)?;
         self.inner.user_activity.observe_history(&snapshot);
+        // Only the owner present on both sides of the snapshot can attest its cursor.
+        let current = service.live_session(session_id).await;
+        let owner = owner.filter(|host| current.as_ref().is_some_and(|now| Arc::ptr_eq(now, host)));
+        snapshot.event_epoch = owner.as_ref().map(|host| host.event_epoch().to_string());
         if matches!(
             snapshot.status.as_deref(),
             Some("running" | "awaiting_input")
         ) && let Some(owner) = owner
-            && service
-                .live_session(session_id)
-                .await
-                .is_some_and(|current| Arc::ptr_eq(&current, &owner))
         {
             // The service includes events emitted during the read. Restore the
             // active assistant from before the read, preserving sequence order.
@@ -1724,6 +1735,12 @@ impl LocalWorkspace {
         if command_allowlist::is_slash_invocation(&command.kind) {
             slash::validate_invocation(&command.kind, &payload)?;
         }
+        // Provider I/O takes its own lifecycle lease. Do it before command admission.
+        let stale_host = if remember_default && command.kind == "set_model" {
+            self.stale_model_host(session_id, &command).await
+        } else {
+            None
+        };
         let lease = self.inner.lifecycle.read().await;
         let service = self.session_service(session_id)?;
         let _read = if command_allowlist::is_native_read(&command.kind) {
@@ -1731,7 +1748,9 @@ impl LocalWorkspace {
         } else {
             None
         };
-        let (_, host, selection) = self.open_native_session(&service, session_id).await?;
+        let (_, host, selection) = self
+            .open_native_session_for_model(&service, session_id, stale_host)
+            .await?;
         selection.check_run(&command.kind)?;
         let selection = session_selection::changes_selection(&command.kind).then_some(selection);
         if !host.supports_command(&command.kind) {
@@ -2022,13 +2041,11 @@ impl LocalWorkspace {
                 .await;
         }
         let service = self.session_service(session_id)?;
-        self.open_native_session(&service, session_id).await?;
-        let subscription = service
-            .subscribe_events(session_id, Some(after))
-            .await
-            .ok_or_else(|| {
-                WorkspaceError::Local(LocalError::NotFound(format!("session {session_id}")))
-            })?;
+        let (_, host, _selection) = self.open_native_session(&service, session_id).await?;
+        // Bind the generation to the exact host supplying replay and live events.
+        let mut subscription = events::Subscription::new(&host, Some(after)).await;
+        subscription.ready[work_node_api::api::EVENT_EPOCH_FIELD] =
+            json!(host.event_epoch().to_string());
         Ok(Self::project_subscription(subscription, Some(service)))
     }
 

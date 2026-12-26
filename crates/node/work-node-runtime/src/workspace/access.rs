@@ -54,6 +54,10 @@ impl LocalWorkspace {
         let service = self.session_service(id)?;
         let _read = self.native_read(id).await?;
         let (_, host, _) = self.open_native_host(&service, id).await?;
+        Ok(self.native_access(&host))
+    }
+
+    pub(super) fn native_access(&self, host: &super::HostSession) -> SessionAccess {
         let supported_commands: Vec<String> = super::command_allowlist::allowed_commands()
             .filter(|command| host.supports_command(command))
             .map(str::to_owned)
@@ -66,7 +70,7 @@ impl LocalWorkspace {
         if ready["clientProfileVersion"] == 1 {
             prompt_content["clientProfileVersion"] = json!(1);
         }
-        Ok(SessionAccess {
+        SessionAccess {
             descriptor: self.descriptor(),
             dialog_reply: supported_commands
                 .iter()
@@ -77,7 +81,7 @@ impl LocalWorkspace {
             snapshot_limit: true,
             prompt_content: Some(prompt_content),
             supported_commands,
-        })
+        }
     }
 
     /// None means RPI: the caller retains its original command behavior.

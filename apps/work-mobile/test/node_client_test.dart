@@ -505,6 +505,39 @@ void main() {
     },
   );
 
+  test(
+    'reading positions survive restart and follow session and node cleanup',
+    () async {
+      final folder = await Directory.systemTemp.createTemp('workrpi-reading.');
+      addTearDown(() => folder.delete(recursive: true));
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = RecentNodes(directory: () async => folder);
+      final node = await (await _Fixture.start(reply: _cacheReply)).connect();
+      await store.remember(node);
+      const position = (
+        role: 'assistant',
+        id: 'message one',
+        top: -32.5,
+        limit: 180,
+      );
+      await node.saveReadingPosition(_sessionId, position);
+      final restarted = RecentNodes(directory: () async => folder);
+      final restored = restarted.open((await restarted.load()).single);
+      addTearDown(restored.close);
+      expect(await restored.cachedReadingPosition(_sessionId), position);
+      expect(await restored.cachedReadingPosition('other'), isNull);
+      await restored.saveReadingPosition(_sessionId, null);
+      expect(await restored.cachedReadingPosition(_sessionId), isNull);
+      await restored.saveReadingPosition(_sessionId, position);
+      await restarted.clearOfflineStorage(restored.recentNode);
+      expect(await restored.cachedReadingPosition(_sessionId), isNull);
+      await node.saveReadingPosition(_sessionId, position);
+      await node.deleteSession(_sessionId, projectId: null);
+      await node.saveReadingPosition(_sessionId, position);
+      expect(await restored.cachedReadingPosition(_sessionId), isNull);
+    },
+  );
+
   test('clear waits behind a snapshot already writing to disk', () async {
     final folder = await Directory.systemTemp.createTemp('parapi-writing.');
     addTearDown(() => folder.delete(recursive: true));

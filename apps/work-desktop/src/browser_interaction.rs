@@ -7,8 +7,112 @@ use tokio::sync::oneshot;
 
 pub(super) type Sender = oneshot::Sender<Result<Vec<u8>, String>>;
 
+const DEFAULT_SCREENSHOT_QUALITY: u8 = 84;
+const MAX_SCREENSHOT_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_SCREENSHOT_PIXELS: u64 = 16_000_000;
+pub(super) const MAX_SCREENSHOT_DIMENSION: u32 = 16_384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::shell) enum ScreenshotFormat {
+    Jpeg,
+    Png,
+}
+
+impl ScreenshotFormat {
+    fn mime_type(self) -> &'static str {
+        match self {
+            Self::Jpeg => "image/jpeg",
+            Self::Png => "image/png",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::shell) struct ScreenshotOptions {
+    scale: f64,
+    width: Option<u32>,
+    format: ScreenshotFormat,
+    quality: u8,
+    full_page: bool,
+}
+
+impl Default for ScreenshotOptions {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            width: None,
+            format: ScreenshotFormat::Jpeg,
+            quality: DEFAULT_SCREENSHOT_QUALITY,
+            full_page: false,
+        }
+    }
+}
+
+impl ScreenshotOptions {
+    pub(in crate::shell) fn from_args(args: &Value) -> Self {
+        Self {
+            scale: args.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
+            width: args
+                .get("width")
+                .and_then(Value::as_u64)
+                .and_then(|width| u32::try_from(width).ok()),
+            format: match args.get("format").and_then(Value::as_str) {
+                Some("png") => ScreenshotFormat::Png,
+                _ => ScreenshotFormat::Jpeg,
+            },
+            quality: args
+                .get("quality")
+                .and_then(Value::as_u64)
+                .and_then(|quality| u8::try_from(quality).ok())
+                .unwrap_or(DEFAULT_SCREENSHOT_QUALITY),
+            full_page: args
+                .get("full_page")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        }
+    }
+
+    fn scale_for(&self, viewport_width: u32) -> f64 {
+        self.width.map_or(self.scale, |width| {
+            f64::from(width) / f64::from(viewport_width.max(1))
+        })
+    }
+
+    fn target_dimensions(
+        &self,
+        viewport_width: u32,
+        viewport_height: u32,
+        source_width: u32,
+        source_height: u32,
+    ) -> Result<(u32, u32), String> {
+        if viewport_width == 0 || viewport_height == 0 || source_width == 0 || source_height == 0 {
+            return Err("Invalid webpage screenshot dimensions".into());
+        }
+        let scale = self.scale_for(viewport_width);
+        let width = self
+            .width
+            .unwrap_or_else(|| (f64::from(viewport_width) * scale).round().max(1.0) as u32);
+        let ratio = if self.full_page {
+            f64::from(source_height) / f64::from(source_width)
+        } else {
+            f64::from(viewport_height) / f64::from(viewport_width)
+        };
+        let height = (f64::from(width) * ratio).round().max(1.0) as u32;
+        if width > MAX_SCREENSHOT_DIMENSION
+            || height > MAX_SCREENSHOT_DIMENSION
+            || u64::from(width) * u64::from(height) > MAX_SCREENSHOT_PIXELS
+        {
+            return Err(
+                "Screenshot exceeds the pixel limit; reduce the scale, width or page capture size"
+                    .into(),
+            );
+        }
+        Ok((width, height))
+    }
+}
+
 pub(in crate::shell) enum Interaction {
-    Screenshot,
+    Screenshot(ScreenshotOptions),
     ConsoleErrors,
     Dom(Value),
     Click { x: u32, y: u32 },
@@ -54,18 +158,33 @@ impl Pending {
                 let script = format!("{}({args})", include_str!("browser_dom.js").trim());
                 surface.page_operation(&script, tx)?;
             }
-            Interaction::Screenshot => {
+            Interaction::Screenshot(options) => {
                 if u64::from(width) * u64::from(height) > 8_000_000 {
                     return Err("Reduce the browser viewport before taking a screenshot".into());
                 }
-                surface.screenshot(tx)?;
+                if !options.full_page {
+                    options.target_dimensions(width, height, width, height)?;
+                }
+                let scale = options.scale_for(width);
+                surface.screenshot(
+                    scale,
+                    options.full_page,
+                    MAX_SCREENSHOT_PIXELS,
+                    MAX_SCREENSHOT_DIMENSION,
+                    tx,
+                )?;
             }
             Interaction::Click { x, y } => {
-                if *x >= width || *y >= height {
-                    return Err("Click is outside the webpage viewport".into());
-                }
+                let (click_x, click_y) =
+                    click_position(*x, *y, width, height, surface.screenshot_scale())?;
                 gesture(
-                    json!({"kind":"click","x":x,"y":y,"width":width,"height":height}),
+                    json!({
+                        "kind":"click",
+                        "x":click_x,
+                        "y":click_y,
+                        "width":width,
+                        "height":height
+                    }),
                     tx,
                 )?;
             }
@@ -99,15 +218,34 @@ impl Pending {
         match action {
             Interaction::ConsoleErrors => console_reply(id, &data),
             Interaction::Dom(args) => dom_reply(id, &args, &data),
-            Interaction::Screenshot => {
-                let jpeg = viewport_jpeg(data, w, h)?;
-                Ok(json!({"status":"captured","id":id,"width":w,"height":h,
-                    "image":{"type":"image","mimeType":"image/jpeg","data":STANDARD.encode(jpeg)}}))
+            Interaction::Screenshot(options) => {
+                let (width, height, format, bytes) = process_screenshot(data, w, h, options)?;
+                Ok(
+                    json!({"status":"captured","id":id,"width":width,"height":height,
+                    "image":{"type":"image","mimeType":format.mime_type(),"data":STANDARD.encode(bytes)}}),
+                )
             }
             Interaction::Click { x, y } => Ok(json!({"status":"clicked","id":id,"x":x,"y":y})),
             Interaction::Scroll { .. } => Ok(json!({"status":"scroll_dispatched","id":id})),
         }
     }
+}
+
+fn click_position(
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    scale: f64,
+) -> Result<(u32, u32), String> {
+    let target_width = (f64::from(width) * scale).round().max(1.0) as u32;
+    let target_height = (f64::from(height) * scale).round().max(1.0) as u32;
+    if x >= target_width || y >= target_height {
+        return Err("Click is outside the webpage viewport".into());
+    }
+    let click_x = ((f64::from(x) + 0.5) / scale).floor() as u32;
+    let click_y = ((f64::from(y) + 0.5) / scale).floor() as u32;
+    Ok((click_x.min(width - 1), click_y.min(height - 1)))
 }
 
 fn dom_selector(value: &Value) -> Result<&str, String> {
@@ -369,29 +507,53 @@ fn console_reply(id: u64, data: &[u8]) -> Reply {
     Ok(json!({"id": id, "errors": result.errors, "dropped": result.dropped}))
 }
 
-// Native backends normally supply an already encoded JPEG of the right size.
-// Only decode if display scaling or the transport limit requires another pass.
-fn viewport_jpeg(data: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>, String> {
-    const MAX_JPEG: usize = 4 * 1024 * 1024;
-    let reader =
-        image::ImageReader::with_format(std::io::Cursor::new(&data), image::ImageFormat::Jpeg);
-    if data.len() <= MAX_JPEG && reader.into_dimensions().ok() == Some((width, height)) {
-        return Ok(data);
-    }
-    let image = image::load_from_memory(&data).map_err(|_| "Invalid native browser snapshot")?;
-    let pixels = image
-        .resize_exact(width, height, image::imageops::FilterType::Triangle)
-        .into_rgb8();
-    for quality in [80, 58, 36] {
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
-            .encode_image(&pixels)
-            .map_err(|_| "Could not encode browser snapshot")?;
-        if jpeg.len() <= MAX_JPEG {
-            return Ok(jpeg);
+fn process_screenshot(
+    data: Vec<u8>,
+    viewport_width: u32,
+    viewport_height: u32,
+    options: ScreenshotOptions,
+) -> Result<(u32, u32, ScreenshotFormat, Vec<u8>), String> {
+    let source = image::load_from_memory(&data).map_err(|_| "Invalid native browser snapshot")?;
+    let (width, height) = options.target_dimensions(
+        viewport_width,
+        viewport_height,
+        source.width(),
+        source.height(),
+    )?;
+    let image = if source.width() == width && source.height() == height {
+        source
+    } else {
+        source.resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+    };
+    let bytes = encode_screenshot(&image, options.format, options.quality)?;
+    Ok((width, height, options.format, bytes))
+}
+
+fn encode_screenshot(
+    image: &image::DynamicImage,
+    format: ScreenshotFormat,
+    quality: u8,
+) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder as _;
+    let pixels = image.to_rgb8();
+    let mut bytes = Vec::new();
+    match format {
+        ScreenshotFormat::Jpeg => {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
+                .encode_image(&pixels)
         }
+        ScreenshotFormat::Png => image::codecs::png::PngEncoder::new(&mut bytes).write_image(
+            pixels.as_raw(),
+            pixels.width(),
+            pixels.height(),
+            image::ExtendedColorType::Rgb8,
+        ),
     }
-    Err("Reduce the viewport before taking a screenshot of this page".into())
+    .map_err(|_| "Could not encode browser screenshot")?;
+    if bytes.len() > MAX_SCREENSHOT_BYTES {
+        return Err("Screenshot exceeds 4 MiB; reduce the scale, width or JPEG quality".into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -481,5 +643,104 @@ mod tests {
         }
         args["text"] = Value::Null;
         assert!(dom_arguments(&args).is_err());
+    }
+
+    fn synthetic_png(width: u32, height: u32) -> Vec<u8> {
+        use image::ImageEncoder as _;
+        let pixels = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([
+                (x.wrapping_mul(7).wrapping_add(y.wrapping_mul(3))) as u8,
+                (x.wrapping_mul(13)) as u8,
+                (y.wrapping_mul(17)) as u8,
+            ])
+        });
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(
+                pixels.as_raw(),
+                width,
+                height,
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        bytes
+    }
+
+    fn encoded_dimensions(bytes: &[u8], format: ScreenshotFormat) -> (u32, u32) {
+        let image = image::load_from_memory(bytes).unwrap();
+        assert!(!image.color().has_alpha());
+        match format {
+            ScreenshotFormat::Png => assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
+            ScreenshotFormat::Jpeg => {
+                assert!(bytes.starts_with(b"\xff\xd8") && bytes.ends_with(b"\xff\xd9"));
+            }
+        }
+        (image.width(), image.height())
+    }
+
+    #[test]
+    fn scaled_screenshot_coordinates_map_back_to_webpage_pixels() {
+        assert_eq!(click_position(0, 0, 512, 693, 1.0).unwrap(), (0, 0));
+        assert_eq!(click_position(511, 692, 512, 693, 1.0).unwrap(), (511, 692));
+        assert_eq!(click_position(120, 80, 512, 693, 2.0).unwrap(), (60, 40));
+        assert_eq!(
+            click_position(1023, 1385, 512, 693, 2.0).unwrap(),
+            (511, 692)
+        );
+        assert!(click_position(1024, 0, 512, 693, 2.0).is_err());
+        assert!(click_position(0, 1386, 512, 693, 2.0).is_err());
+    }
+
+    #[test]
+    fn screenshot_options_scale_width_format_and_page_size() {
+        assert_eq!(
+            ScreenshotOptions::default()
+                .target_dimensions(512, 693, 512, 693)
+                .unwrap(),
+            (512, 693)
+        );
+        let scaled = ScreenshotOptions::from_args(&json!({"scale":2.0}));
+        assert_eq!(
+            scaled.target_dimensions(512, 693, 1024, 1386).unwrap(),
+            (1024, 1386)
+        );
+        let width = ScreenshotOptions::from_args(&json!({
+            "width":1280, "format":"png", "quality":96, "full_page":true
+        }));
+        assert!(width.full_page);
+        assert_eq!(width.format, ScreenshotFormat::Png);
+        assert_eq!(width.quality, 96);
+        assert_eq!(
+            width.target_dimensions(512, 693, 2048, 2400).unwrap(),
+            (1280, 1500)
+        );
+        let oversized = ScreenshotOptions::from_args(&json!({"scale":4.0}));
+        assert!(
+            oversized
+                .target_dimensions(3000, 2000, 12000, 8000)
+                .is_err()
+        );
+        let tall = ScreenshotOptions::from_args(&json!({"full_page":true}));
+        assert!(tall.target_dimensions(512, 693, 512, 20000).is_err());
+    }
+
+    #[test]
+    fn screenshot_output_honors_scale_format_and_quality() {
+        let source = synthetic_png(320, 180);
+        let png = ScreenshotOptions::from_args(&json!({"scale":2.0, "format":"png"}));
+        let (width, height, format, bytes) =
+            process_screenshot(source.clone(), 160, 90, png).unwrap();
+        assert_eq!((width, height, format), (320, 180, ScreenshotFormat::Png));
+        assert_eq!(encoded_dimensions(&bytes, format), (320, 180));
+        let jpeg = ScreenshotOptions::from_args(&json!({"width":64, "quality":90}));
+        let (width, height, format, bytes) =
+            process_screenshot(source.clone(), 160, 90, jpeg).unwrap();
+        assert_eq!((width, height, format), (64, 36, ScreenshotFormat::Jpeg));
+        assert_eq!(encoded_dimensions(&bytes, format), (64, 36));
+        let low = ScreenshotOptions::from_args(&json!({"format":"jpeg", "quality":20}));
+        let high = ScreenshotOptions::from_args(&json!({"format":"jpeg", "quality":95}));
+        let low = process_screenshot(source.clone(), 160, 90, low).unwrap().3;
+        let high = process_screenshot(source, 160, 90, high).unwrap().3;
+        assert!(low.len() < high.len());
     }
 }

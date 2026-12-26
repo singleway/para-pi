@@ -36,8 +36,17 @@ impl PartialEq for EntryNode {
     }
 }
 
+/// Non-secret reference only. Desktop stores the authorization in the OS vault.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopResume {
+    pub automatic: bool,
+    pub key: String,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct NodeHistory {
+    pub desktop_resume: std::collections::BTreeMap<String, DesktopResume>,
     pub recent: Vec<String>,
     pub selected: Option<String>,
     /// Canonical address to stable node identity, used only to collapse aliases.
@@ -51,7 +60,17 @@ impl NodeHistory {
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn restore_desktop(value: &Value) -> Self {
-        Self::restore_with_limit(value, usize::MAX)
+        let mut history = Self::restore_with_limit(value, usize::MAX);
+        for address in history.node_ids.keys() {
+            if let Ok(record) =
+                serde_json::from_value::<DesktopResume>(value["desktopResume"][address].clone())
+                && record.key.len() == 32
+                && record.key.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                history.desktop_resume.insert(address.clone(), record);
+            }
+        }
+        history
     }
 
     fn restore_with_limit(value: &Value, limit: usize) -> Self {
@@ -110,6 +129,8 @@ impl NodeHistory {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn remember_desktop(&mut self, address: &str, node_id: Option<&str>) {
         self.select_with_limit(address, node_id, usize::MAX);
+        self.desktop_resume
+            .retain(|key, _| self.recent.contains(key) && key != address);
     }
 
     /// Remove a remote node and its known aliases. A reused address with a
@@ -130,6 +151,8 @@ impl NodeHistory {
             self.selected = None;
         }
         self.node_ids.retain(|key, _| self.recent.contains(key));
+        self.desktop_resume
+            .retain(|key, _| self.recent.contains(key));
         selected || count != self.recent.len()
     }
 
@@ -203,7 +226,11 @@ impl NodeHistory {
     }
 
     pub fn value(&self) -> Value {
-        json!({"version":1,"recent":self.recent,"selected":self.selected,"nodeIds":self.node_ids})
+        let mut value = json!({"version":1,"recent":self.recent,"selected":self.selected,"nodeIds":self.node_ids});
+        if !self.desktop_resume.is_empty() {
+            value["desktopResume"] = json!(self.desktop_resume);
+        }
+        value
     }
 }
 
@@ -458,6 +485,19 @@ pub async fn open_with_code(
     password: Option<String>,
     verification_code: Option<String>,
 ) -> Result<ConnectionOutcome, String> {
+    open_with_progress(client, password, verification_code, None, || {}).await
+}
+
+/// Notify the renderer after authentication, before fetching the workspace.
+/// `confirmed_qr` must be the cookie-authenticated result of redeeming a QR
+/// code with this client. The server still authorizes every workspace read.
+pub async fn open_with_progress(
+    client: WorkspaceClient,
+    password: Option<String>,
+    verification_code: Option<String>,
+    confirmed_qr: Option<AuthState>,
+    syncing: impl FnOnce(),
+) -> Result<ConnectionOutcome, String> {
     with_timeout(async move {
         let descriptor = client.descriptor();
         if !descriptor.supports("sessions") || !descriptor.supports("prompt") {
@@ -466,7 +506,12 @@ pub async fn open_with_code(
                 descriptor.identity.protocol
             ));
         }
-        let auth = if client.is_local() {
+        let auth = if let Some(auth) = confirmed_qr {
+            if !auth.authenticated {
+                return Ok(ConnectionOutcome::PasswordRequired(auth));
+            }
+            auth
+        } else if client.is_local() {
             AuthState {
                 required: false,
                 authenticated: true,
@@ -483,43 +528,66 @@ pub async fn open_with_code(
                 Err(error) => return Err(format!("登录失败：{error}")),
             }
         } else {
-            let health = client.health().await.map_err(|_| {
+            let health = sync_read(|| client.health()).await.map_err(|_| {
                 "连接失败：请检查电脑节点是否启动、节点地址、网络与允许来源。".to_owned()
             })?;
             if !health.ok {
                 return Err("节点未就绪，请稍后重试。".into());
             }
-            client
-                .auth()
+            sync_read(|| client.auth())
                 .await
                 .map_err(|error| format!("认证状态读取失败：{error}"))?
         };
         if auth.required && !auth.authenticated {
             return Ok(ConnectionOutcome::PasswordRequired(auth));
         }
-        // All three resources must be available before reporting a usable node.
-        let capabilities = client
-            .capabilities()
-            .await
-            .map_err(|error| format!("协议读取失败：{error}"))?;
-        if capabilities.protocol.trim().is_empty() {
-            return Err("节点能力响应缺少协议版本，未启用会话功能。".into());
-        }
-        let sessions = client
-            .sessions()
-            .await
-            .map_err(|error| format!("会话加载失败：{error}"))?;
-        let projects = client
-            .projects()
-            .await
-            .map_err(|error| format!("项目加载失败：{error}"))?;
-        // Identity is a best-effort alias key. Older nodes may not expose it;
-        // that must not make an otherwise usable connection fail.
-        let identity = if client.is_local() {
-            None
-        } else {
-            client.node_identity_with_name().await.ok()
+        syncing();
+        let capabilities = async {
+            let caps = sync_read(|| client.capabilities())
+                .await
+                .map_err(|error| format!("协议读取失败：{error}"))?;
+            if caps.protocol.trim().is_empty() {
+                return Err("节点能力响应缺少协议版本，未启用会话功能。".to_owned());
+            }
+            Ok(caps)
         };
+        let sessions = async {
+            sync_read(|| client.sessions())
+                .await
+                .map_err(|error| format!("会话加载失败：{error}"))
+        };
+        let projects = async {
+            sync_read(|| client.projects())
+                .await
+                .map_err(|error| format!("项目加载失败：{error}"))
+        };
+        // Identity remains optional for legacy nodes. The QR caller independently
+        // requires a match before publishing an authenticated workspace.
+        let identity = async {
+            Ok::<_, String>(if client.is_local() {
+                None
+            } else {
+                sync_read(|| client.node_identity_with_name()).await.ok()
+            })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (capabilities, sessions, projects, identity) = if client.is_local() {
+            (
+                capabilities.await?,
+                sessions.await?,
+                projects.await?,
+                identity.await?,
+            )
+        } else {
+            tokio::try_join!(capabilities, sessions, projects, identity)?
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (capabilities, sessions, projects, identity) = (
+            capabilities.await?,
+            sessions.await?,
+            projects.await?,
+            identity.await?,
+        );
         let (node_id, device_name) = identity.unzip();
         Ok(ConnectionOutcome::Ready(Box::new(Workspace {
             transport: descriptor,
@@ -532,6 +600,35 @@ pub async fn open_with_code(
         })))
     })
     .await?
+}
+
+/// Retry only transient failures of idempotent reads during initial sync.
+/// The caller owns the overall deadline. Never wrap a login, QR exchange or send.
+pub async fn sync_read<T, F: Future<Output = Result<T, work_client::ClientError>>>(
+    mut read: impl FnMut() -> F,
+) -> Result<T, work_client::ClientError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use work_client::ClientError;
+        const RETRY_DELAYS_MS: [u64; 2] = [250, 750];
+        for delay in RETRY_DELAYS_MS {
+            let error = match read().await {
+                Ok(value) => return Ok(value),
+                Err(error) => error,
+            };
+            let transient = match &error {
+                ClientError::Http(e) => e.is_connect() || e.is_timeout() || e.is_body(),
+                ClientError::Api { status, .. } => matches!(status.as_u16(), 408 | 502..=504),
+                ClientError::WebSocket { status } => matches!(status, None | Some(408 | 502..=504)),
+                _ => false,
+            };
+            if !transient {
+                return Err(error);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
+    }
+    read().await
 }
 
 pub async fn with_timeout<T>(future: impl Future<Output = T>) -> Result<T, String> {
@@ -699,6 +796,95 @@ pub fn normalize_remote_address(raw: &str, phone: bool, port: u16) -> Result<Str
 mod tests {
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn authenticated_sync_starts_all_catalog_reads_before_any_response() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let client = WorkspaceClient::Remote(work_client::WorkClient::new(&address).unwrap());
+        let syncing = Arc::new(AtomicBool::new(false));
+        let observed = Arc::clone(&syncing);
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for _ in 0..4 {
+                let (stream, _) = listener.accept().unwrap();
+                assert!(observed.load(Ordering::Acquire));
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                let line = lines.next().unwrap().unwrap();
+                let body = match line.split_whitespace().nth(1).unwrap() {
+                    "/api/v1/capabilities" => json!({"protocol":"test"}),
+                    "/api/v1/projects" => json!({"projects":[]}),
+                    "/api/v1/sessions" => json!({"sessions":[]}),
+                    "/api/v1/health" => json!({"nodeId":"node"}),
+                    other => panic!("unexpected request: {other}"),
+                }
+                .to_string();
+                for header in lines {
+                    if header.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                requests.push((stream, body));
+            }
+            for (mut stream, body) in requests {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let auth = AuthState {
+            required: true,
+            authenticated: true,
+        };
+        let opened = open_with_progress(client, None, None, Some(auth), || {
+            syncing.store(true, Ordering::Release);
+        });
+        let result = tokio::time::timeout(Duration::from_secs(5), opened)
+            .await
+            .unwrap()
+            .unwrap();
+        server.join().unwrap();
+        assert!(
+            matches!(result, ConnectionOutcome::Ready(workspace) if workspace.node_id.as_deref() == Some("node"))
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn sync_reads_retry_transient_failures_only_and_stop_at_the_limit() {
+        use work_client::ClientError;
+        for (status, recover, expected) in [
+            (None, true, 2),
+            (Some(503), false, 3),
+            (Some(401), false, 1),
+            (Some(403), false, 1),
+        ] {
+            let mut attempts = 0;
+            let result = sync_read(|| {
+                attempts += 1;
+                std::future::ready(if recover && attempts > 1 {
+                    Ok(())
+                } else {
+                    Err(ClientError::WebSocket { status })
+                })
+            })
+            .await;
+            assert_eq!(result.is_ok(), recover);
+            assert_eq!(attempts, expected);
+        }
+    }
+
     #[test]
     fn default_session_selects_latest_visible_without_creating_or_preferring_pins() {
         let session = |id: &str, updated: u64, project: Option<&str>, archived: bool| {
@@ -854,6 +1040,28 @@ mod tests {
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     #[test]
+    fn desktop_resume_records_are_scoped_to_known_nodes_and_forget_aliases() {
+        let address = "https://node.test";
+        let mut history = NodeHistory::default();
+        history.remember_desktop(address, Some("node"));
+        assert!(history.desktop_resume.is_empty());
+        let mut data = history.value();
+        let record = json!({"automatic":true,"key":"a".repeat(32)});
+        data["desktopResume"] = json!({address:record,"https://unknown.test":record});
+        let mut restored = NodeHistory::restore_desktop(&data);
+        assert_eq!(restored.desktop_resume.len(), 1);
+        assert!(restored.desktop_resume[address].automatic);
+        restored.desktop_resume.get_mut(address).unwrap().automatic = false;
+        let mut paused = NodeHistory::restore_desktop(&restored.value());
+        assert!(!paused.desktop_resume[address].automatic);
+        assert!(paused.forget_desktop(Some(address), Some("node")));
+        assert!(paused.desktop_resume.is_empty());
+        restored.remember_desktop("https://new.test", Some("node"));
+        assert!(restored.desktop_resume.is_empty());
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
     fn desktop_history_restores_older_nodes_and_collapses_aliases() {
         let mut history = NodeHistory::restore_desktop(&json!({
             "version": 1,
@@ -931,7 +1139,12 @@ mod tests {
         );
         assert_eq!(current.recent[0], "https://entry.test:13031");
         assert_eq!(current.recent.len(), 8);
-        assert!(current.recent.contains(&"https://old-a.test".to_string()));
+        assert!(
+            current
+                .recent
+                .iter()
+                .any(|item| item == "https://old-a.test")
+        );
     }
 
     #[test]

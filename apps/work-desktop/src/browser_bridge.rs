@@ -124,6 +124,7 @@ pub(in crate::shell) fn preview(mut reply: Value) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
         if bytes.len() <= 46 * 1024 {
             reply["image"]["data"] = json!(STANDARD.encode(bytes));
+            reply["image"]["mimeType"] = json!("image/jpeg");
             reply["previewWidth"] = json!(small.width());
             reply["previewHeight"] = json!(small.height());
             return Ok(reply);

@@ -40,6 +40,8 @@ mod conversation_preview;
 mod desktop_plugins;
 #[path = "desktop_tools.rs"]
 mod desktop_tools;
+#[path = "document_preview.rs"]
+mod document_preview;
 #[path = "draft_storage.rs"]
 mod draft_storage;
 #[path = "composer.rs"]
@@ -184,7 +186,6 @@ use gpui::{
 use session_creation::{CreationError, SessionCreation};
 use work_client::ClientError;
 use work_viewmodel::conversation::transcript_view::{ActivityItem, ToolView};
-use work_viewmodel::observability::metrics::{percent, tokens};
 
 use crate::data::{Node, Snapshot};
 use crate::icons::icon;

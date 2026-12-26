@@ -141,10 +141,19 @@ mod mac {
             html: &str,
             on_call: impl Fn(String) + 'static,
         ) -> Result<Self, String> {
-            let host = host(window).ok_or("Inspector panels require an AppKit window")?;
             if html.len() > MAX_HTML {
                 return Err("Inspector panel HTML exceeds 64 KiB".into());
             }
+            Self::with_bridge(window, html, BRIDGE, on_call)
+        }
+
+        pub(super) fn with_bridge(
+            window: &Window,
+            html: &str,
+            bridge: &'static str,
+            on_call: impl Fn(String) + 'static,
+        ) -> Result<Self, String> {
+            let host = host(window).ok_or("Inspector panels require an AppKit window")?;
             let calls = Rc::new(Calls {
                 on_call: Box::new(on_call),
                 pending: RefCell::new(HashSet::new()),
@@ -156,8 +165,8 @@ mod mac {
                     host.as_ptr(),
                     html.as_ptr(),
                     html.len(),
-                    BRIDGE.as_ptr(),
-                    BRIDGE.len(),
+                    bridge.as_ptr(),
+                    bridge.len(),
                     Rc::as_ptr(&calls).cast(),
                     called,
                 )
@@ -247,4 +256,46 @@ impl View {
     pub(crate) fn event(&self, _event: &serde_json::Value) {}
 
     pub(crate) fn reply(&self, _response: &serde_json::Value) {}
+}
+
+impl View {
+    /// Standalone files have no plugin identity, message channel or action handler.
+    pub(in crate::shell) fn document(
+        window: &mut gpui::Window,
+        html: &str,
+        scripts: bool,
+        failed: impl Fn() + 'static,
+    ) -> Option<Self> {
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        {
+            // Allow a base64-encoded SVG plus its fixed wrapper. Plugin views
+            // retain their own smaller limit through View::new.
+            const MAX_DOCUMENT: usize = work_core::api::PROJECT_TEXT_MAX_BYTES * 2;
+            if html.len() > MAX_DOCUMENT {
+                return None;
+            }
+            let bridge = if scripts {
+                concat!(
+                    "globalThis.workDocumentScripts = true;\n",
+                    include_str!("panel_bridge.js")
+                )
+            } else {
+                concat!(
+                    "globalThis.workDocumentScripts = false;\n",
+                    include_str!("panel_bridge.js")
+                )
+            };
+            Self::with_bridge(window, html, bridge, move |message| {
+                if message.is_empty() {
+                    failed();
+                }
+            })
+            .ok()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        {
+            let _ = (window, html, scripts, failed);
+            None
+        }
+    }
 }

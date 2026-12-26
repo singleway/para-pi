@@ -12,6 +12,12 @@ use work_core::api::{
 use super::{CredentialChange, Notice, ProviderSearch, Shell};
 use crate::shell::gateway::{PROVIDER_ID, PROVIDER_MANAGEMENT_VISIBLE, PROVIDER_NAME};
 
+#[path = "provider_callback.rs"]
+mod callback;
+
+const START_TIMEOUT: Duration = Duration::from_secs(25);
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(50);
+
 const SUBSCRIPTIONS: [SubscriptionProvider; 2] = [
     SubscriptionProvider::OpenaiCodex,
     SubscriptionProvider::Antigravity,
@@ -110,6 +116,7 @@ pub(super) enum QuickSetup {
 
 struct Authorization {
     challenge: SubscriptionChallenge,
+    deadline: tokio::time::Instant,
     client: WorkspaceClient,
     runtime: tokio::runtime::Handle,
 }
@@ -144,6 +151,8 @@ pub(super) enum ExtensionInstall {
 pub(super) struct Dialog {
     provider: SubscriptionProvider,
     state: LoginState,
+    // Dropping the dialog cancels both the UI delivery and the loopback socket.
+    listener: Option<(Task<()>, crate::data::AbortRead)>,
 }
 
 enum LoginState {
@@ -152,12 +161,14 @@ enum LoginState {
     CheckFailed,
     Starting { _task: Task<()> },
     Authorize(Box<Authorization>),
+    CallbackFailed(callback::Failure),
     Unavailable,
 }
 
 impl Dialog {
     pub(super) fn accepting_callback(&self) -> bool {
-        matches!(self.state, LoginState::Authorize(_))
+        self.provider != SubscriptionProvider::OpenaiCodex
+            && matches!(self.state, LoginState::Authorize(_))
     }
 }
 
@@ -804,6 +815,7 @@ impl Shell {
         self.provider_settings.subscription = Some(Dialog {
             provider,
             state: LoginState::Checking { _task: task },
+            listener: None,
         });
         cx.notify();
     }
@@ -824,15 +836,15 @@ impl Shell {
         let runtime = node.provider_request_runtime().handle().clone();
         let request_runtime = runtime.clone();
         let start = runtime.spawn(async move {
-            let challenge = tokio::time::timeout(
-                Duration::from_secs(25),
-                client.provider_subscription_start(request),
-            )
-            .await
-            .ok()?
-            .ok()?;
+            let deadline = tokio::time::Instant::now() + work_core::api::SUBSCRIPTION_LOGIN_TIMEOUT;
+            let challenge =
+                tokio::time::timeout(START_TIMEOUT, client.provider_subscription_start(request))
+                    .await
+                    .ok()?
+                    .ok()?;
             Some(Authorization {
                 challenge,
+                deadline,
                 client,
                 runtime: request_runtime,
             })
@@ -865,11 +877,84 @@ impl Shell {
         panel.subscription = Some(Dialog {
             provider,
             state: LoginState::Starting { _task: task },
+            listener: None,
         });
     }
 
+    fn open_subscription_authorization(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let messages = callback::Messages {
+            received: self.tr(
+                "已收到授权，请返回 ParaPi 查看登录结果。",
+                "Authorization received. Return to ParaPi to check your sign-in.",
+            ),
+            rejected: self.tr(
+                "授权未完成，请返回 ParaPi 检查登录状态。",
+                "Authorization incomplete. Return to ParaPi to check your sign-in.",
+            ),
+        };
+        let Some(dialog) = self.provider_settings.subscription.as_mut() else {
+            return;
+        };
+        let LoginState::Authorize(auth) = &dialog.state else {
+            return;
+        };
+        if self
+            .node
+            .as_ref()
+            .is_none_or(|node| node.provider_request_runtime().handle().id() != auth.runtime.id())
+        {
+            dialog.state = LoginState::Unavailable;
+            dialog.listener = None;
+            cx.notify();
+            return;
+        }
+        let url = &auth.challenge.url;
+        if dialog.accepting_callback() {
+            cx.open_url(url);
+            self.search.focus.focus(window);
+            return;
+        }
+        if dialog.listener.is_none() {
+            let listener = if tokio::time::Instant::now() >= auth.deadline {
+                Err(callback::Failure::Expired)
+            } else {
+                callback::Callback::bind(url)
+            };
+            let listener = match listener {
+                Ok(listener) => listener,
+                Err(reason) => {
+                    dialog.state = LoginState::CallbackFailed(reason);
+                    cx.notify();
+                    return;
+                }
+            };
+            let flow = auth.challenge.flow_id.clone();
+            let wait = auth.runtime.spawn(listener.wait(auth.deadline, messages));
+            let abort = crate::data::AbortRead(wait.abort_handle());
+            let delivery = cx.spawn(async move |this, cx| {
+                let result = wait.await.unwrap_or(Err(callback::Failure::Unavailable));
+                let _ = this.update(cx, |shell, cx| {
+                    let Some(dialog) = shell.provider_settings.subscription.as_mut() else { return };
+                    if !matches!(&dialog.state, LoginState::Authorize(auth) if auth.challenge.flow_id == flow) {
+                        return;
+                    }
+                    match result {
+                        Ok(callback) => shell.exchange_subscription(callback, cx),
+                        Err(reason) => {
+                            dialog.state = LoginState::CallbackFailed(reason);
+                            dialog.listener = None;
+                            cx.notify();
+                        }
+                    }
+                });
+            });
+            dialog.listener = Some((delivery, abort));
+        }
+        cx.open_url(url);
+        cx.notify();
+    }
+
     pub(super) fn submit_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let origin = self.navigation_node_key();
         let panel = &mut self.provider_settings;
         if !panel.entering_subscription_callback()
             || !self.search.buffer.is_committed()
@@ -879,14 +964,32 @@ impl Shell {
         }
         let callback = std::mem::take(&mut self.search.buffer.text);
         self.search.clear();
+        self.exchange_subscription(callback, cx);
+        self.focus_settings_title(window);
+    }
+
+    fn exchange_subscription(&mut self, callback: String, cx: &mut Context<Self>) {
+        let origin = self.navigation_node_key();
+        let panel = &mut self.provider_settings;
         let Some(Dialog {
             provider,
             state: LoginState::Authorize(auth),
+            ..
         }) = panel.subscription.take()
         else {
             return;
         };
         let runtime = auth.runtime.clone();
+        let runtime_id = runtime.id();
+        if self
+            .node
+            .as_ref()
+            .is_none_or(|node| node.provider_request_runtime().handle().id() != runtime_id)
+        {
+            panel.leave();
+            cx.notify();
+            return;
+        }
         let exchange = runtime.spawn({
             let client = auth.client.clone();
             async move {
@@ -895,7 +998,7 @@ impl Shell {
                     callback,
                 };
                 let receipt = tokio::time::timeout(
-                    Duration::from_secs(50),
+                    EXCHANGE_TIMEOUT,
                     client.provider_subscription_exchange(request),
                 )
                 .await;
@@ -921,7 +1024,10 @@ impl Shell {
         panel.pending = Some(cx.spawn(async move |this, cx| {
             let result = exchange.await.ok().flatten();
             let _ = this.update(cx, |shell, cx| {
-                let same_node = origin == shell.navigation_node_key();
+                let same_node = origin == shell.navigation_node_key()
+                    && shell.node.as_ref().is_some_and(|node| {
+                        node.provider_request_runtime().handle().id() == runtime_id
+                    });
                 let panel = &mut shell.provider_settings;
                 panel.pending = None;
                 panel.writing = false;
@@ -935,6 +1041,7 @@ impl Shell {
                 panel.needs_refresh = result.is_none();
                 panel.notice = Some(match result {
                     Some((receipt, catalog)) => {
+                        panel.catalog_node = Some(origin);
                         panel.catalog = Some(Ok(catalog));
                         panel.reveal_provider(provider.id().to_owned());
                         Notice::Saved {
@@ -943,10 +1050,12 @@ impl Shell {
                     }
                     None => Notice::SubscriptionUnconfirmed,
                 });
+                if !panel.needs_refresh {
+                    shell.refresh_saved_picker_models(cx);
+                }
                 cx.notify();
             });
         }));
-        self.focus_settings_title(window);
         cx.notify();
     }
 
@@ -990,18 +1099,33 @@ impl Shell {
                         palette.muted,
                     ))
                 }),
-            LoginState::Authorize(auth) => {
-                let url = auth.challenge.url.clone();
+            LoginState::CallbackFailed(reason) => {
+                let message = match reason {
+                    callback::Failure::Unavailable => self.tr("无法监听本机授权端口。请关闭其他正在登录 Codex 的窗口后重试。", "The local sign-in port is unavailable. Close other Codex sign-in windows and retry."),
+                    callback::Failure::InvalidChallenge => self.tr("授权链接缺少有效的本机回调信息。请检查节点的供应商扩展。", "The sign-in link has invalid callback details. Check the node’s provider extension."),
+                    callback::Failure::Expired => self.tr("本次授权已过期，请重新登录。", "Authorization expired. Sign in again."),
+                    callback::Failure::Declined => self.tr("浏览器授权未通过，请重新登录。", "Browser authorization was declined. Sign in again."),
+                };
+                form.child(self.text(message, 13.0, palette.danger))
+            }
+            LoginState::Authorize(_) => {
                 let replacing = self.provider_settings.writable_catalog().is_some_and(|catalog| {
                     catalog.providers.iter().any(|entry| {
                         entry.id == dialog.provider.id() && entry.stored_credential != StoredCredential::None
                     })
                 });
-                form.child(self.text(
+                let instructions = if dialog.listener.is_some() {
+                    self.tr("正在等待浏览器授权。完成后将自动保存订阅。", "Waiting for browser authorization. Your subscription will be saved automatically.")
+                } else if !dialog.accepting_callback() {
+                    self.tr("请在这台电脑的浏览器中登录 ChatGPT，授权后将自动保存订阅。", "Sign in to ChatGPT in a browser on this computer. Your subscription will be saved automatically.")
+                } else {
                     self.tr(
                         "在浏览器完成授权，然后粘贴回调地址或授权码。如果 localhost 页面无法打开，请复制浏览器地址栏中的完整地址。",
                         "Authorize in your browser, then paste the callback URL or code. If the localhost page cannot load, copy the full URL from the address bar.",
-                    ),
+                    )
+                };
+                form.child(self.text(
+                    instructions,
                     13.0,
                     palette.text,
                 ))
@@ -1014,13 +1138,12 @@ impl Shell {
                 })
                 .child(div().child(
                     self.provider_button("open-subscription-authorization", self.tr("打开授权页面", "Open Authorization Page"))
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            cx.open_url(&url);
-                            shell.search.focus.focus(window);
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.open_subscription_authorization(window, cx);
                         })),
                 ))
-                .child(div().flex().items_center().h(px(44.0)).px_2().rounded(px(8.0))
-                    .border_1().border_color(palette.strong_line).child(self.search_input_element(cx)))
+                .when(dialog.accepting_callback(), |form| form.child(div().flex().items_center().h(px(44.0)).px_2().rounded(px(8.0))
+                    .border_1().border_color(palette.strong_line).child(self.search_input_element(cx))))
             }
         };
         form.child(
@@ -1038,7 +1161,9 @@ impl Shell {
                 .when(
                     matches!(
                         dialog.state,
-                        LoginState::CheckFailed | LoginState::Unavailable
+                        LoginState::CheckFailed
+                            | LoginState::Unavailable
+                            | LoginState::CallbackFailed(_)
                     ),
                     |actions| {
                         actions.child(

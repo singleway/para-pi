@@ -771,7 +771,7 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.toggle_config(window, cx)));
         let hint = format!(
             "{} · {} · {}",
-            super::settings::agent_name(backend),
+            self.agent_display_name(backend),
             model,
             self.tr(
                 "选择智能体、模型和思考等级",

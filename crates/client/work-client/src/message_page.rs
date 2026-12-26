@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
-pub const MESSAGE_PAGE_SIZE: u64 = 48;
+pub use work_core::api::MESSAGE_PAGE_SIZE;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MessagePageInfo {

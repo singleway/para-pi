@@ -214,6 +214,7 @@ pub fn normalize_event(event_type: &str, data: &Value) -> Result<EventKind, Even
                 message().and_then(|map| map.get("content")),
                 false,
                 None,
+                None,
             ))
         }
         "message_start" | "message_end" => Ok(message_text_snapshot(
@@ -222,6 +223,9 @@ pub fn normalize_event(event_type: &str, data: &Value) -> Result<EventKind, Even
             event_type == "message_end",
             (event_type == "message_end")
                 .then(|| assistant_failure(&data["message"]))
+                .flatten(),
+            (event_type == "message_end")
+                .then(|| usage(message().and_then(|map| map.get("usage"))))
                 .flatten(),
         )),
         "connection_reconnecting" => {
@@ -255,25 +259,31 @@ fn message_text_snapshot(
     content: Option<&Value>,
     complete: bool,
     failure: Option<&str>,
+    usage: Option<Usage>,
 ) -> EventKind {
     let Some(content) = content.filter(|value| !value.is_null()) else {
-        return failure.map_or(EventKind::Ignored, |failure| EventKind::TextSnapshots {
+        if failure.is_none() && usage.is_none() {
+            return EventKind::Ignored;
+        }
+        return EventKind::TextSnapshots {
             message_id: message_id.into(),
             snapshots: Vec::new(),
             thinking: Vec::new(),
             authoritative: false,
-            failure: Some(failure.into()),
-        });
+            failure: failure.map(str::to_owned),
+            usage,
+        };
     };
     let Some(items) = content.as_array() else {
         let block_id = format!("{message_id}-text-0");
-        return if let Some(failure) = failure {
+        return if failure.is_some() || usage.is_some() {
             EventKind::TextSnapshots {
                 message_id: message_id.into(),
                 snapshots: vec![(block_id, content_text(content))],
                 thinking: Vec::new(),
                 authoritative: true,
-                failure: Some(failure.into()),
+                failure: failure.map(str::to_owned),
+                usage,
             }
         } else {
             EventKind::TextSnapshot {
@@ -301,6 +311,7 @@ fn message_text_snapshot(
         // An empty start/update is commonly a stream placeholder, not deletion.
         authoritative: !items.is_empty() || complete,
         failure: failure.map(str::to_owned),
+        usage,
     }
 }
 
@@ -364,6 +375,8 @@ pub fn usage(value: Option<&Value>) -> Option<Usage> {
         output_tokens: number(object, "output").or_else(|| number(object, "outputTokens")),
         cache_read_tokens: number(object, "cache_read").or_else(|| number(object, "cacheRead")),
         cache_write_tokens: number(object, "cache_write").or_else(|| number(object, "cacheWrite")),
+        reasoning_tokens: number(object, "reasoning").or_else(|| number(object, "reasoningTokens")),
+        total_tokens: number(object, "total").or_else(|| number(object, "totalTokens")),
     })
 }
 

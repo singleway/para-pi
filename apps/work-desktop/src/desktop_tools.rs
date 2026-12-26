@@ -95,7 +95,7 @@ actions! {
     Viewport => ("browser.viewport", "mode, id?", "调整网页视口：fit 自适应，mobile 最大 390 像素", "Switch between fit-to-window and mobile viewport widths"),
     External => ("browser.open_external", "id?", "在系统默认浏览器打开标签当前的 HTTP(S) 地址", "Open the tab's HTTP or HTTPS address in the system browser"),
     ConsoleErrors => ("browser.console_errors", "id?", "读取当前可见网页的控制台错误和未处理异常", "Read console errors and unhandled exceptions from the visible webpage"),
-    Screenshot => ("browser.screenshot", "id?", "截取当前可见网页，返回图片和像素宽高", "Capture the visible page and return its image and dimensions"),
+    Screenshot => ("browser.screenshot", "id?, scale?, width?, format?, quality?, full_page?", "截取当前网页，可设缩放倍率、输出宽度、jpeg/png、质量或整页", "Capture the page with optional scale, width, format, quality and full-page options"),
     Click => ("browser.click", "x, y, id?", "点击当前可见网页，坐标以网页截图左上角为原点", "Click the visible page at screenshot coordinates"),
     Scroll => ("browser.scroll", "dy, dx?, id?", "按像素滚动当前网页，正数向下或向右", "Scroll the visible page by a pixel offset"),
     Elements => ("browser.elements", "selector?, limit?, id?", "列出可见元素、勾选状态及下拉选项的值和标签，可指定 CSS 选择器和数量（1–100）", "List visible elements, check states and select option values and labels, with an optional CSS selector and limit (1–100)"),
@@ -168,6 +168,10 @@ impl Action {
         if values.contains_key("path") && values.contains_key("paths") {
             return Err("Supply either path or paths".into());
         }
+        if self == Self::Screenshot && values.contains_key("scale") && values.contains_key("width")
+        {
+            return Err("Supply either scale or width".into());
+        }
         for key in values.keys() {
             if !parameters.clone().any(|p| p.trim_end_matches('?') == key) {
                 return Err(format!("Unknown argument: {key}"));
@@ -237,6 +241,19 @@ impl Action {
                 "mode" if self == Self::Viewport => {
                     matches!(value.as_str(), Some("fit" | "mobile"))
                 }
+                "scale" if self == Self::Screenshot => value
+                    .as_f64()
+                    .is_some_and(|scale| scale.is_finite() && (1.0..=4.0).contains(&scale)),
+                "width" if self == Self::Screenshot => value
+                    .as_u64()
+                    .is_some_and(|width| (1..=4096).contains(&width)),
+                "format" if self == Self::Screenshot => {
+                    matches!(value.as_str(), Some("jpeg" | "jpg" | "png"))
+                }
+                "quality" if self == Self::Screenshot => value
+                    .as_u64()
+                    .is_some_and(|quality| (1..=100).contains(&quality)),
+                "full_page" if self == Self::Screenshot => value.is_boolean(),
                 "x" | "y" => value.as_u64().is_some_and(|v| u32::try_from(v).is_ok()),
                 "dx" | "dy" => value.as_i64().is_some_and(|v| i32::try_from(v).is_ok()),
                 "id" if self.id().starts_with("browser.") => value.as_u64().is_some_and(|n| n > 0),
@@ -430,7 +447,9 @@ impl Shell {
         self.record_browser_action(action, cx);
         let args = &request.arguments;
         let interaction = match action {
-            Action::Screenshot => Some(super::browser::Interaction::Screenshot),
+            Action::Screenshot => Some(super::browser::Interaction::Screenshot(
+                super::browser::ScreenshotOptions::from_args(args),
+            )),
             Action::ConsoleErrors => Some(super::browser::Interaction::ConsoleErrors),
             Action::Click => Some(super::browser::Interaction::Click {
                 x: args["x"].as_u64().unwrap() as u32,
@@ -1357,6 +1376,31 @@ mod tests {
         assert!(Action::Viewport.validate(&json!({"mode":"mobile"})).is_ok());
         assert!(Action::Viewport.validate(&json!({"mode":"wide"})).is_err());
         assert!(Action::Screenshot.validate(&json!({"id":0})).is_err());
+        let screenshot = Action::Screenshot;
+        for args in [
+            json!({}),
+            json!({"scale":2}),
+            json!({"scale":4.0,"format":"png","full_page":true}),
+            json!({"width":1280,"format":"jpeg","quality":92}),
+            json!({"format":"jpg"}),
+        ] {
+            assert!(screenshot.validate(&args).is_ok(), "{args}");
+        }
+        for args in [
+            json!({"scale":0.5}),
+            json!({"scale":5}),
+            json!({"scale":"2"}),
+            json!({"width":0}),
+            json!({"width":4097}),
+            json!({"width":1280.0}),
+            json!({"format":"webp"}),
+            json!({"quality":0}),
+            json!({"quality":101}),
+            json!({"full_page":"yes"}),
+            json!({"scale":2,"width":1280}),
+        ] {
+            assert!(screenshot.validate(&args).is_err(), "{args}");
+        }
         assert!(Action::ConsoleErrors.validate(&json!({"id":1})).is_ok());
         assert!(Action::ConsoleErrors.validate(&json!({"id":0})).is_err());
         assert!(Action::Click.validate(&json!({"x":0,"y":0})).is_ok());

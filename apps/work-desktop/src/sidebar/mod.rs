@@ -266,17 +266,32 @@ impl Shell {
                 |sidebar| {
                     sidebar.child(
                         self.navigation_control(self.button("mobile-goal", ""), true)
+                            .debug_selector(|| "mobile-goal".into())
                             .h(px(36.0))
                             .gap_2()
                             .justify_start()
                             .child(icon("goal", 16.0, palette.muted))
                             .child(self.text(self.tr("目标模式", "Goal Mode"), 13.0, palette.text))
                             .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.open_feature_settings(window, cx);
+                                shell.open_goal_dialog(window, cx);
                             })),
                     )
                 },
             )
+            .when(self.git_plugin_available(), |sidebar| {
+                sidebar.child(
+                    self.navigation_control(self.button("mobile-git", ""), true)
+                        .debug_selector(|| "mobile-git".into())
+                        .h(px(36.))
+                        .gap_2()
+                        .justify_start()
+                        .child(icon("git-branch", 16., palette.muted))
+                        .child(self.text(self.tr("Git 变更", "Git Changes"), 13., palette.text))
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.open_git_shortcut(window, cx)),
+                        ),
+                )
+            })
             .when(
                 self.preferences
                     .entries

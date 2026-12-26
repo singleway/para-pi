@@ -391,6 +391,7 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn scheduled_jobs_work_through_both_generations_of_the_panel() {
     use serde_json::json;
     use std::time::Duration;
@@ -490,6 +491,40 @@ async fn scheduled_jobs_work_through_both_generations_of_the_panel() {
             .unwrap();
         assert_eq!(call(list, json!({})).await.unwrap()["jobs"], json!([]));
     }
+    let custom = root.path().join("custom-work");
+    std::fs::create_dir(&custom).unwrap();
+    let page = call("node.jobs.list", json!({})).await.unwrap();
+    let cwd_job = call(
+        "node.jobs.create",
+        json!({"revision":page["revision"],"requestId":"custom-cwd","title":"Custom cwd",
+            "cwd":custom,"schedule":{"type":"manual"},"action":{"type":"command","argv":["pwd"]}}),
+    )
+    .await
+    .unwrap();
+    let run = call(
+        "node.jobs.run",
+        json!({"id":cwd_job["id"],"revision":cwd_job["revision"],"requestId":"custom-run"}),
+    )
+    .await
+    .unwrap();
+    for _ in 0..120 {
+        let detail = call("node.jobs.get", json!({"id":cwd_job["id"]}))
+            .await
+            .unwrap();
+        if !matches!(
+            detail["lastRun"]["status"].as_str(),
+            Some("queued" | "running")
+        ) {
+            assert_eq!(detail["lastRun"]["id"], run["runId"]);
+            assert_eq!(
+                std::fs::canonicalize(detail["lastRun"]["stdout"].as_str().unwrap().trim())
+                    .unwrap(),
+                std::fs::canonicalize(&custom).unwrap()
+            );
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
     owner.shutdown().await;
 }
 
@@ -542,5 +577,6 @@ async fn prompt_job_returns_main_agent_result_instead_of_acceptance() {
     })
     .await
     .unwrap();
+    assert!(!root.path().join("data/rpc/job-work").exists());
     owner.shutdown().await;
 }

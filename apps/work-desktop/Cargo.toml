@@ -4,7 +4,7 @@ members = ["agent-extension", "desktop-tools-protocol"]
 
 [package]
 name = "work-desktop"
-version = "0.1.81"
+version = "0.1.87"
 edition = "2024"
 license = "MIT"
 rust-version = "1.92"
@@ -75,6 +75,7 @@ desktop-tools-protocol = { path = "desktop-tools-protocol" }
 notify = "7"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+csv = "1.4"
 futures-util = "0.3"
 gpui-component = { version = "0.5.1", features = ["tree-sitter-languages"] }
 gpui-component-assets = "0.5.1"

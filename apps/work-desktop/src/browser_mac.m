@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -82,7 +83,7 @@ static NSString *annotationScript(NSNumber *token) {
 @interface WorkBrowser : NSView <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic, strong) WKWebView *page;
 @property(nonatomic, strong) NSTextField *address;
-@property(nonatomic, strong) id addressKeyMonitor;
+@property(nonatomic, strong) id addressEventMonitor;
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSButton *back;
 @property(nonatomic, strong) NSButton *forward;
@@ -165,14 +166,23 @@ static NSString *annotationScript(NSNumber *token) {
     self.address.cell.allowsUndo = YES;
     self.address.usesSingleLineMode = YES;
     [self.addressWell addSubview:self.address];
-    // Route shortcuts before GPUI handles key equivalents for the workbench.
+    // The shared AppKit field editor receives clicks once editing begins.
     __weak WorkBrowser *owner = self;
     __weak NSTextField *address = self.address;
-    self.addressKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+    self.addressEventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
+        if (!address.window || event.window != address.window) return event;
+        if (event.type == NSEventTypeLeftMouseDown) {
+            if (event.clickCount != 2 || address.hiddenOrHasHiddenAncestor) return event;
+            NSView *root = event.window.contentView;
+            NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
+            if (!hit || (hit != address.currentEditor && ![hit isDescendantOf:address])) return event;
+            [address selectText:nil];
+            return nil;
+        }
+        // Route shortcuts before GPUI handles key equivalents for the workbench.
         NSEventModifierFlags modifiers = event.modifierFlags & (NSEventModifierFlagCommand |
             NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
-        if ((modifiers & ~NSEventModifierFlagShift) != NSEventModifierFlagCommand ||
-            event.window != address.window) return event;
+        if ((modifiers & ~NSEventModifierFlagShift) != NSEventModifierFlagCommand) return event;
         // GPUI may consume Cmd+V before WebKit receives it. Keep the paste
         // entirely within the focused WebView, including secure text fields.
         NSResponder *target = event.window.firstResponder;
@@ -730,11 +740,20 @@ bool work_browser_page_size(void *raw, uint32_t *width, uint32_t *height) {
 
 typedef void (*WorkBrowserCompletion)(void *, bool, const uint8_t *, size_t);
 
-void work_browser_snapshot(void *raw, void *context, WorkBrowserCompletion done) {
-    WorkBrowser *browser = (__bridge WorkBrowser *)raw;
+static void work_browser_snapshot_rect(WorkBrowser *browser, CGRect rect, double scale,
+        uint64_t maxPixels, uint32_t maxDimension, void *context, WorkBrowserCompletion done) {
+    double pixelWidth = ceil(rect.size.width * scale);
+    double pixelHeight = ceil(rect.size.height * scale);
+    if (!browser.window || browser.hidden || browser.page.hidden || !browser.hasLoadedPage ||
+        !(rect.size.width > 0) || !(rect.size.height > 0) || !isfinite(scale) || scale <= 0 ||
+        !isfinite(pixelWidth) || !isfinite(pixelHeight) || pixelWidth > maxDimension ||
+        pixelHeight > maxDimension || pixelWidth * pixelHeight > maxPixels) {
+        done(context,false,NULL,0);
+        return;
+    }
     WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
-    config.rect = browser.page.bounds;
-    config.snapshotWidth = @(NSWidth(config.rect) / MAX(1,browser.window.backingScaleFactor));
+    config.rect = rect;
+    config.snapshotWidth = @(rect.size.width * scale / MAX(1,browser.window.backingScaleFactor));
     [browser.page takeSnapshotWithConfiguration:config completionHandler:^(NSImage *image, NSError *error) {
         CGImageRef cg = error || !image ? NULL : [image CGImageForProposedRect:NULL context:nil hints:nil];
         if (!cg) { done(context,false,NULL,0); return; }
@@ -742,11 +761,37 @@ void work_browser_snapshot(void *raw, void *context, WorkBrowserCompletion done)
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
             @autoreleasepool {
                 NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
-                NSData *data = [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @0.84}];
+                NSData *data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
                 CGImageRelease(cg);
                 done(context,data.length != 0,data.bytes,data.length);
             }
         });
+    }];
+}
+
+void work_browser_snapshot(void *raw, double scale, bool fullPage, uint64_t maxPixels,
+        uint32_t maxDimension, void *context, WorkBrowserCompletion done) {
+    WorkBrowser *browser = (__bridge WorkBrowser *)raw;
+    if (!browser.window || !browser.page || browser.hidden || browser.page.hidden || !browser.hasLoadedPage) {
+        done(context,false,NULL,0);
+        return;
+    }
+    [browser layoutSubtreeIfNeeded];
+    CGRect bounds = browser.page.bounds;
+    if (!fullPage) {
+        work_browser_snapshot_rect(browser, NSMakeRect(0,0,bounds.size.width,bounds.size.height), scale,
+            maxPixels, maxDimension, context, done);
+        return;
+    }
+    NSString *script = @"(() => { const d = document.documentElement, b = document.body; return JSON.stringify({height: Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0)}); })()";
+    [browser.page evaluateJavaScript:script inFrame:nil inContentWorld:annotationWorld() completionHandler:^(id result, NSError *error) {
+        if (error || ![result isKindOfClass:NSString.class]) { done(context,false,NULL,0); return; }
+        NSData *rawMetrics = [(NSString *)result dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *metrics = rawMetrics ? [NSJSONSerialization JSONObjectWithData:rawMetrics options:0 error:nil] : nil;
+        double contentHeight = [metrics isKindOfClass:NSDictionary.class] ? [metrics[@"height"] doubleValue] : 0;
+        double height = MAX(bounds.size.height, contentHeight);
+        work_browser_snapshot_rect(browser, NSMakeRect(0,0,bounds.size.width,height), scale,
+            maxPixels, maxDimension, context, done);
     }];
 }
 
@@ -829,7 +874,7 @@ void work_browser_hide(void *raw) {
 void work_browser_destroy(void *raw) {
     WorkBrowser *browser = (__bridge_transfer WorkBrowser *)raw;
     browser.selectionCallback = NULL;
-    [NSEvent removeMonitor:browser.addressKeyMonitor];
+    [NSEvent removeMonitor:browser.addressEventMonitor];
     [browser.page removeObserver:browser forKeyPath:@"title"];
     [browser.page removeObserver:browser forKeyPath:@"URL"];
     [browser hideAndRestoreFocus];

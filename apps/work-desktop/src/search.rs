@@ -199,6 +199,28 @@ pub(super) static COMMANDS: &[Command] = &[
         execute: Shell::open_collaboration_settings,
     },
     Command {
+        id: "workbench.goal.open",
+        label: ("目标模式", "Goal Mode"),
+        shortcut: None,
+        search: Some((
+            "goal",
+            ("goal 新建目标 继续目标 暂停目标", "goal start resume pause"),
+        )),
+        available: None,
+        execute: Shell::open_goal_dialog,
+    },
+    Command {
+        id: "workbench.git.changes",
+        label: ("Git 变更", "Git Changes"),
+        shortcut: None,
+        search: Some((
+            "git-branch",
+            ("git 提交 暂存 变更", "git commit stage changes"),
+        )),
+        available: Some(|shell, _| shell.git_plugin_available()),
+        execute: Shell::open_git_shortcut,
+    },
+    Command {
         id: "workbench.context.open",
         label: ("查看上下文", "View Context"),
         shortcut: None,

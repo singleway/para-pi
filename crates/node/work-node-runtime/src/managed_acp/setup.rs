@@ -22,6 +22,24 @@ pub enum Check {
 }
 
 pub async fn check_connection(settings: &Path, id: &str) -> Check {
+    probe(Probe::Saved(settings, id)).await
+}
+
+/// Probe an unsaved, locally supplied ACP command without changing the node catalog.
+pub async fn check_custom(path: &Path, profile: &super::AgentProfile) -> Check {
+    if !super::valid_executable(path) || !profile.valid() {
+        return Check::Failed;
+    }
+    probe(Probe::Draft(path, profile)).await
+}
+
+enum Probe<'a> {
+    Saved(&'a Path, &'a str),
+    Draft(&'a Path, &'a super::AgentProfile),
+}
+
+async fn probe(source: Probe<'_>) -> Check {
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(40);
     let check = async {
         let temp = tempfile::tempdir()
             .map_err(|_| RuntimeError::Process("temporary directory unavailable".into()))?;
@@ -29,12 +47,17 @@ pub async fn check_connection(settings: &Path, id: &str) -> Check {
             .path()
             .canonicalize()
             .map_err(|_| RuntimeError::Process("test path unavailable".into()))?;
-        let client = agents::check_agent(settings, id, &path).await?;
+        let client = match source {
+            Probe::Saved(settings, id) => agents::check_agent(settings, id, &path).await?,
+            Probe::Draft(program, profile) => {
+                crate::runtime::AcpClient::spawn(program, &profile.args, path.clone()).await?
+            }
+        };
         let result = client
             .new_session(path.to_string_lossy().into_owned())
             .await;
         if let Ok(session) = &result
-            && id == "pi"
+            && matches!(source, Probe::Saved(_, "pi"))
             && !session.is_empty()
         {
             let _ = tokio::time::timeout(
@@ -46,7 +69,7 @@ pub async fn check_connection(settings: &Path, id: &str) -> Check {
         let _ = client.stop().await;
         Ok::<_, WorkspaceError>(result?)
     };
-    match tokio::time::timeout(Duration::from_secs(40), check).await {
+    match tokio::time::timeout(PROBE_TIMEOUT, check).await {
         Ok(Ok(session)) if !session.trim().is_empty() => Check::Ready,
         Ok(Err(WorkspaceError::Runtime(ref err))) if err.acp_auth_required() => Check::SignIn,
         Err(_) | Ok(Err(WorkspaceError::Runtime(RuntimeError::RequestTimeout(_)))) => {

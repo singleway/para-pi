@@ -121,6 +121,16 @@ impl Plugin {
 }
 
 impl Shell {
+    pub(super) fn open_git_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.navigation_keyboard_enabled() || !self.git_plugin_available() {
+            return;
+        }
+        self.dismiss_drawer(window);
+        self.reveal_inspector(window);
+        self.show_project_tab(Tab::Changes, cx);
+        cx.notify();
+    }
+
     pub(super) fn git_plugin_available(&self) -> bool {
         self.preferences.entries.shows(Entry::Git)
             && self.node.as_ref().is_some_and(crate::data::Node::is_local)

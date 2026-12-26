@@ -519,6 +519,39 @@ async fn tls_auth_is_isolated_and_both_entrances_revoke_together() {
             .unwrap()
             .authenticated
     );
+    // A new desktop process has a new cookie jar. Restore only on the same
+    // pinned origin, with a fresh identity probe and authoritative auth read.
+    let stored = serde_json::to_vec(&desktop.pinned_session(100).unwrap()).unwrap();
+    let saved = || serde_json::from_slice(&stored).unwrap();
+    let restarted =
+        work_client::WorkClient::new_with_certificate_pin(&mobile_origin, &pin).unwrap();
+    assert!(
+        wrong_pin
+            .resume_pinned_session(&saved(), &grant.node_id, 101)
+            .await
+            .is_err()
+    );
+    assert!(
+        restarted
+            .resume_pinned_session(&saved(), "another-node", 101)
+            .await
+            .is_err()
+    );
+    assert!(
+        restarted
+            .resume_pinned_session(&saved(), &grant.node_id, u64::MAX)
+            .await
+            .is_err()
+    );
+    assert!(!restarted.auth().await.unwrap().authenticated);
+    assert!(
+        restarted
+            .resume_pinned_session(&saved(), &grant.node_id, 101)
+            .await
+            .unwrap()
+            .authenticated
+    );
+    assert_eq!(restarted.projects().await.unwrap(), vec![project.clone()]);
     assert_eq!(desktop.projects().await.unwrap(), vec![project]);
     let mut events = timeout(Duration::from_secs(3), desktop.subscribe(&session, 0))
         .await
@@ -554,6 +587,14 @@ async fn tls_auth_is_isolated_and_both_entrances_revoke_together() {
     sharing.revoke_access();
     assert!(sharing.enabled());
     assert!(desktop.projects().await.is_err());
+    let after_revoke =
+        work_client::WorkClient::new_with_certificate_pin(&mobile_origin, &pin).unwrap();
+    assert!(
+        after_revoke
+            .resume_pinned_session(&saved(), &grant.node_id, 102)
+            .await
+            .is_err()
+    );
     timeout(Duration::from_secs(3), async {
         while events.next().await.is_some() {}
     })
@@ -1038,6 +1079,58 @@ async fn device_invitations_enforce_expiry_scope_and_revocation_over_tls() {
 }
 
 #[tokio::test]
+async fn desktop_pairing_renews_after_both_processes_restart() {
+    use work_client::WorkClient;
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let (owner, config) = test_node(&root, &data);
+    let start = || {
+        let identity = MobileTlsIdentity::load_or_create(&data).unwrap();
+        let pin = identity.certificate_sha256().to_owned();
+        let server = HttpServer::start_mobile_tls(
+            owner.clone(),
+            config.clone(),
+            None,
+            work_node_service::SharingControl::new(true),
+            identity,
+        )
+        .unwrap();
+        server.set_device_registry(DeviceRegistry::open(&data).unwrap());
+        let client =
+            WorkClient::new_with_certificate_pin(&format!("https://{}", server.address()), &pin)
+                .unwrap();
+        (server, client)
+    };
+    let (mut server, client) = start();
+    let key = SigningKey::from_bytes(&[82; 32]);
+    let public = key.verifying_key().to_bytes();
+    let ticket = server.qr_authorization_issuer_with_relay(true)().unwrap();
+    assert!(
+        client
+            .pair_desktop(&ticket.ticket, &public)
+            .await
+            .unwrap()
+            .authenticated
+    );
+    drop(client);
+    server.drain().await.unwrap();
+    let (mut server, restarted) = start();
+    assert!(
+        restarted
+            .renew_desktop(&ticket.node_id, &public, |message| key
+                .sign(message)
+                .to_bytes()
+                .to_vec())
+            .await
+            .unwrap()
+            .authenticated
+    );
+    assert!(restarted.projects().await.is_ok());
+    server.drain().await.unwrap();
+    owner.shutdown().await;
+}
+
+#[tokio::test]
 async fn desktop_redeems_a_shared_invitation_through_the_bridge() {
     use work_client::WorkClient;
     use work_node_service::{InvitationBridge, InvitationEndpoint, InvitationRequest};
@@ -1125,10 +1218,21 @@ async fn desktop_redeems_a_shared_invitation_through_the_bridge() {
             .await
             .is_err()
     );
+    let restarted =
+        WorkClient::via_node_extension(&origin, Some(&pin), proxy, token.to_owned()).unwrap();
+    let renew = || {
+        restarted.renew_desktop("mobile-tls-test-node", public_key, |message| {
+            key.sign(message).to_bytes().to_vec()
+        })
+    };
+    assert!(renew().await.unwrap().authenticated);
+    assert!(restarted.projects().await.is_ok());
     manage(InvitationRequest::RevokeDevice {
         id: hex(&Sha256::digest(key.verifying_key().as_bytes())),
     })
     .unwrap();
+    assert!(renew().await.is_err());
+    assert!(restarted.projects().await.is_err());
     assert!(client.projects().await.is_err());
 }
 

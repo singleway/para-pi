@@ -43,7 +43,7 @@ impl Shell {
                 continue;
             }
             let id = self.snapshot.sessions[index].id.clone();
-            let (mut updates, abort) = node.watch(id.clone());
+            let (mut updates, abort) = node.watch(id.clone(), None);
             let watch = Watch(abort);
             let executor = cx.background_executor().clone();
             let task = cx.spawn(async move |this, cx| {

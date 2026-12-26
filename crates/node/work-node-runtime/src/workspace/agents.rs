@@ -723,7 +723,7 @@ pub(crate) async fn check_agent(
     discovery::start(id, cwd, Some(settings)).await
 }
 
-pub(crate) use discovery::managed_pi;
+pub(crate) use discovery::{executable, managed_pi};
 
 async fn restore_session(
     client: &AcpClient,

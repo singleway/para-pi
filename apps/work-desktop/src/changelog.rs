@@ -8,7 +8,7 @@ use work_viewmodel::conversation::markdown;
 use super::{
     Shell,
     project_management::trap_dialog_focus,
-    rich_text::{CODE_FONT, ReadingScroll, selectable_plain},
+    rich_text::{ReadingScroll, selectable_plain},
 };
 
 struct Notes {
@@ -325,7 +325,7 @@ impl Shell {
                                 .border_color(gpui::transparent_black())
                                 .px_5()
                                 .py_3()
-                                .font_family(CODE_FONT)
+                                .font(self.preferences.code_font())
                                 .text_size(px(12.0))
                                 .line_height(px(18.0))
                                 .text_color(palette.text)

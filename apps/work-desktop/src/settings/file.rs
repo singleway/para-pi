@@ -254,6 +254,23 @@ pub(super) fn validate(value: &Value) -> io::Result<()> {
     {
         return Err(invalid("agentCliPaths 必须是后端 ID 到绝对路径的映射。"));
     }
+    if let Some(profiles) = object.get("agentProfiles") {
+        let valid = serde_json::from_value::<
+            std::collections::BTreeMap<String, work_host::managed_acp::AgentProfile>,
+        >(profiles.clone())
+        .is_ok_and(|entries| {
+            entries.iter().all(|(id, profile)| {
+                profile.valid()
+                    && !super::local_agents().any(|(builtin, _)| builtin == id)
+                    && value["agentCliPaths"].get(id).is_some()
+            })
+        });
+        if !valid {
+            return Err(invalid(super::invalid_agent_profile(
+                super::Preferences::locale_from(value),
+            )));
+        }
+    }
     if object.get("scratchProjectDirectory").is_some_and(|path| {
         !path.is_null()
             && !path
@@ -270,6 +287,14 @@ pub(super) fn validate(value: &Value) -> io::Result<()> {
     Avatars::parse(value.get("avatars")).map_err(invalid)?;
     read_update_network(value.get("updateNetwork"))?;
     work_host::remote_access::Settings::from_json(value.get("remoteAccess")).map_err(invalid)?;
+    if let Some(fonts) = object.get("fontPreferences")
+        && !serde_json::from_value::<super::typography::Overrides>(fonts.clone())
+            .is_ok_and(|f| f.valid())
+    {
+        return Err(invalid(super::typography::invalid_fonts(
+            Preferences::locale_from(value),
+        )));
+    }
     let themes = CustomThemes::parse(value.get("customThemes")).map_err(invalid)?;
     if let Some(selected) = value.get("theme")
         && !selected
@@ -472,8 +497,8 @@ fn merge_changes(document: &mut Value, baseline: &Value, edited: &Value) {
     }
     for (key, edited) in edited {
         let baseline = baseline.get(key).unwrap_or(&Value::Null);
-        if key == "commitModel" && baseline != edited {
-            // A provider and its model ID are one selection across concurrent edits.
+        if matches!(key.as_str(), "commitModel" | "args") && baseline != edited {
+            // Model pairs and ordered ACP arguments (including duplicates) are atomic values.
             document.insert(key.clone(), edited.clone());
         } else if baseline != edited {
             merge_changes(

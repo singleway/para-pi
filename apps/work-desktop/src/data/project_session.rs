@@ -383,6 +383,7 @@ mod tests {
                 .await
                 .unwrap();
             let node = Node {
+                pages: Default::default(),
                 runtime: runtime.clone(),
                 client: client.clone(),
                 #[cfg(feature = "agent-flow-preview")]

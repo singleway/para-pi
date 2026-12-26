@@ -81,6 +81,7 @@ impl Panel {
     fn start(
         page: webkit2gtk::WebView,
         html: &str,
+        bridge: &str,
         on_call: impl Fn(String) + 'static,
     ) -> Result<Rc<Self>, String> {
         let context = page
@@ -135,7 +136,7 @@ impl Panel {
         controller.unregister_script_message_handler("ipc");
         controller.remove_all_scripts();
         controller.add_script(&UserScript::for_world(
-            BRIDGE,
+            bridge,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::Start,
             WORLD,
@@ -498,13 +499,22 @@ impl View {
         if html.len() > MAX_HTML {
             return Err("Inspector panel HTML exceeds 64 KiB".into());
         }
+        Self::with_bridge(window, html, BRIDGE, on_call)
+    }
+
+    pub(super) fn with_bridge(
+        window: &mut Window,
+        html: &str,
+        bridge: &'static str,
+        on_call: impl Fn(String) + 'static,
+    ) -> Result<Self, String> {
         let builder = WebViewBuilder::new()
             .with_incognito(true)
             .with_focused(false)
             .with_visible(false);
         let (x11, _) = x11rb::connect(None).map_err(|error| error.to_string())?;
         let view = crate::shell::browser::build_embedded_child(window, builder)?;
-        let panel = Panel::start(view.webview(), html, on_call)?;
+        let panel = Panel::start(view.webview(), html, bridge, on_call)?;
         Ok(Self {
             view,
             host: window.window_handle(),

@@ -50,6 +50,8 @@ struct Job {
     enabled: bool,
     schedule: Schedule,
     action: Action,
+    #[serde(default)]
+    cwd: Option<String>,
     revision: u64,
     #[serde(default)]
     next_at: Option<DateTime<Utc>>,
@@ -264,6 +266,7 @@ impl JobService {
             serde_json::from_value(object.get("action").cloned().ok_or("缺少任务动作。")?)
                 .map_err(|_| "任务动作无效。")?;
         validate_action(&action)?;
+        let cwd = normalize_cwd(object.get("cwd").and_then(Value::as_str))?;
         let expected = object.get("revision").and_then(Value::as_u64).unwrap_or(0);
         let id = object
             .get("id")
@@ -299,6 +302,7 @@ impl JobService {
             title.clone_into(&mut job.title);
             job.schedule = schedule;
             job.action = action;
+            job.cwd = cwd;
             job.next_at = next_at;
             job.revision = next_revision;
         } else {
@@ -309,6 +313,7 @@ impl JobService {
                 enabled: true,
                 schedule,
                 action,
+                cwd,
                 revision: next_revision,
                 next_at,
                 last_run: None,
@@ -527,6 +532,45 @@ impl JobService {
         }
     }
 
+    async fn prompt_project(
+        &self,
+        owner: &LocalWorkspace,
+        _project: &str,
+        job_id: &str,
+        cwd: Option<&str>,
+    ) -> Result<(String, Option<(String, Option<PathBuf>)>), RunFailure> {
+        if let Some(cwd) = cwd {
+            let requested =
+                fs::canonicalize(cwd).map_err(|error| RunFailure::Error(error.to_string()))?;
+            if let Some(existing) = owner
+                .projects()
+                .await
+                .map_err(|error| RunFailure::Error(error.to_string()))?
+                .into_iter()
+                .find(|project| fs::canonicalize(&project.path).is_ok_and(|root| root == requested))
+            {
+                return Ok((existing.id, None));
+            }
+            let project = owner
+                .create_project("job-work", Some(cwd), false)
+                .await
+                .map_err(|error| RunFailure::Error(error.to_string()))?;
+            return Ok((project.id.clone(), Some((project.id, None))));
+        }
+        let path = self
+            .path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("job-work")
+            .join(job_id);
+        fs::create_dir_all(&path).map_err(|error| RunFailure::Error(error.to_string()))?;
+        let project = owner
+            .create_project("job-work", path.to_str(), false)
+            .await
+            .map_err(|error| RunFailure::Error(error.to_string()))?;
+        Ok((project.id.clone(), Some((project.id, Some(path)))))
+    }
+
     fn spawn_run(&self, project: String, id: String, run_id: String) {
         let Some(owner) = self
             .owner()
@@ -600,15 +644,19 @@ impl JobService {
                 run.started_at = Some(Utc::now());
             }
             let action = job.action.clone();
+            let cwd = job.cwd.clone();
             self.persist_locked(&state)
                 .map_err(|error| RunFailure::Error(error.to_string()))?;
-            action
+            (action, cwd)
         };
+        let (action, cwd) = action;
         match action {
             Action::Command { argv } => {
-                let root = owner
-                    .project_root(project)
-                    .map_err(|error| RunFailure::Error(error.to_string()))?;
+                let root = cwd
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .map_or_else(|| owner.project_root(project), Ok)
+                    .map_err(|error: LocalError| RunFailure::Error(error.to_string()))?;
                 let mut command = tokio::process::Command::new(&argv[0]);
                 command
                     .args(&argv[1..])
@@ -635,8 +683,11 @@ impl JobService {
                 if self.is_cancelled(run_id) {
                     return Err(RunFailure::Cancelled);
                 }
+                let (prompt_project, temporary) = self
+                    .prompt_project(&owner, project, id, cwd.as_deref())
+                    .await?;
                 let session = owner
-                    .create_session(Some(project))
+                    .create_session(Some(&prompt_project))
                     .await
                     .map_err(|error| RunFailure::Error(error.to_string()))?;
                 let result = tokio::select! {
@@ -644,13 +695,19 @@ impl JobService {
                     () = wait_for_cancellation(self.cancellation_token(run_id)) => Err(RunFailure::Cancelled),
                     () = tokio::time::sleep(RUN_TIMEOUT) => Err(RunFailure::TimedOut),
                 };
-                if result.is_err() {
-                    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, owner.abort(&session)).await;
+                let _ = tokio::time::timeout(CLEANUP_TIMEOUT, owner.delete_session(&session)).await;
+                if let Some((temporary_id, path)) = temporary {
+                    let _ = owner.remove_project(&temporary_id).await;
+                    if let Some(path) = path {
+                        let parent = path.parent().map(Path::to_owned);
+                        let _ = fs::remove_dir_all(path);
+                        if let Some(parent) = parent {
+                            let _ = fs::remove_dir(parent);
+                        }
+                    }
                 }
-                // This run owns a fresh session. Release its writer before the job runtime exits.
-                let _ =
-                    tokio::time::timeout(CLEANUP_TIMEOUT, owner.close_idle_session(&session)).await;
-                let (stdout, truncated) = bounded_string(result?);
+                let text = result?;
+                let (stdout, truncated) = bounded_string(text);
                 Ok((0, stdout, String::new(), truncated))
             }
         }
@@ -858,6 +915,22 @@ fn bounded_string(mut value: String) -> (String, bool) {
 fn bounded_output(bytes: &[u8]) -> (String, bool) {
     bounded_string(String::from_utf8_lossy(bytes).into_owned())
 }
+fn normalize_cwd(value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let path = Path::new(value);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err("工作目录必须是存在的绝对目录。".into());
+    }
+    Ok(Some(
+        fs::canonicalize(path)
+            .map_err(|_| "工作目录无法访问。")?
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
 fn validate_schedule(schedule: &Schedule) -> Result<(), String> {
     match schedule {
         Schedule::Manual | Schedule::At { .. } => Ok(()),

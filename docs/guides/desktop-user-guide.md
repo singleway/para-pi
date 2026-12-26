@@ -17,10 +17,13 @@ Managed local Pi supports its own login or a supported local custom provider. Co
 
 ## Install extensions from Settings
 
-- Turn on **General → Quick Access → Goal Mode** to check for `rpi-goal`. Git actions and the Collaboration shortcut are in the same group.
+- Use **Search and actions** (Cmd/Ctrl+K) to open **Goal Mode**. In a supported RPI conversation, enter the objective, optional notes and token budget, then choose **Start goal**. This leaves the chat draft intact. Click the goal above the composer to pause, resume, edit or clear it. The composer **+** menu also offers Goal Mode when available.
+- **Settings → General → Quick Access** controls sidebar shortcuts. Hiding Goal Mode leaves the current goal running. Git Changes opens the local project's changes panel. Collaboration opens connection and sharing settings.
 - Open **Tools & MCP → MCP Servers** to check for `rpi-mcp-adapter` and add a server on the computer running the node. The **Desktop Tools** tab manages built-in actions.
 
-Click **Install Extension** to review the release. Check its source, choose the node and scope, then click **Trust and Install**. After the download, return to the feature to recheck installation. Alternatively, copy the install command, run it on the execution node and click **Recheck**. For Goal Mode and MCP, enable the extension in **Resource Configuration** and test in a new RPI chat.
+Open **Goal Mode** to check the execution node. If the extension is missing, choose **Install rpi-goal**, review the source, node and scope, then select **Trust and Install**. Once the download finishes, choose **Back to Goal Mode**, enable it in **Resource Configuration** and start a new RPI chat. Use **Recheck** if the installation status is unknown.
+
+For other extensions, choose **Install Extension** to review the release or copy the install command and run it on the execution node. Enable MCP in **Resource Configuration** before testing in a new chat.
 
 In the local **MCP Servers** editor, select **Fixed tools**, **Direct**, **Deferred** or **CodeMode** for an HTTP endpoint. The last three modes offer **Enable automatic discovery and reconnect**, off by default. After saving, a compatible runtime and live adapter can contact the endpoint in the background with your configured headers. Exact sessions still require individual grants. Turning it off retires the automatic connection. Recovery restores the catalog without replaying calls.
 
@@ -85,7 +88,7 @@ With `rpi-btw` loaded, use `/btw question` for a separate answer while work cont
 ## Files, Git and review
 
 - In **Files**, right-click a file to copy its path, inspect changes or add a reference. Right-click a directory or project heading to create files or folders, or paste a copied or cut file within the project. A cut moves the file on successful paste. Resolve unsaved edits before renaming or confirming deletion.
-- Use the editor menu to find text or jump to a line or supported function. Use the tab menu to locate or close the file. Switch Markdown and HTML between source and preview. Click Markdown thumbnails to enlarge them. Preview supports relative project images and public HTTP(S) images. Image servers can see the requested URL and client IP.
+- Use the editor menu to find text or jump to a line or supported function. Use the tab menu to locate or close the file. Switch between source and preview for Markdown, HTML, SVG, CSV, TSV, JSON and Mermaid, including read-only file links. HTML displays inline styles. For a trusted report, choose **Enable interaction** to run inline scripts in an isolated view. External resources and plugin actions stay blocked. Click Markdown thumbnails to enlarge them. Markdown supports relative project images and public HTTP(S) images. Image servers can see the requested URL and client IP.
 - Save with **⌘S** or **Ctrl+S** when permitted. Disconnect checks that node for edits. Quitting or restarting for an update checks every window. Save all, discard or cancel. A failed save keeps the window and edits open. Hiding on macOS skips this prompt.
 - Use **⌘P** / **Ctrl+P** to open by filename and **⌘⇧F** / **Ctrl+Shift+F** for project text. Right-click a folder to limit the search. Results open at the matching line.
 - In **Changes**, compare staged and unstaged diffs. Local edits refresh automatically and remote projects refresh periodically. Right-click a diff line to open source or attach feedback to the next message. File and change lists offer commit history and comparison with the last commit.
@@ -124,6 +127,7 @@ In **Settings → Integrations → Plugin Management**, select a plugin’s sett
 On the host, open **Settings → Collaboration**, enable local collaboration, prepare `rpi-node` and restart as prompted. Turn on **Allow ParaPi Connections**. Check the address and certificate fingerprint on the host.
 
 - **Settings → Collaboration → Connect to Another Computer** offers nearby nodes, manual addresses, recent connections and QR images. Enable **LAN Discovery** on the host for local announcements. Disconnect to keep the recent entry. Removing the node from the sidebar also clears that entry, even offline. Saved passwords and remote data remain.
+- On restart, remembered nodes reconnect in the background. Choose **Bind and Reconnect Automatically** for pairing codes and invitations, or **Authorize and Remember Sign-in** for the lifetime of a direct QR session. **This Time Only** keeps the node entry. **Disconnect** pauses automatic reconnection.
 - Click **Show QR Code** in Collaboration. Scan with ParaPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
 - Under **Settings → Collaboration → Remote Discovery**, enable **Allow Remote Pairing and Reconnection** and restart when prompted. With a working pairing service, Android and iOS can pair over Wi-Fi or mobile data. The phone saves its device key in secure storage and renews access automatically. Open the computer from **Recent connections** and check the binding ID in **Connection diagnostics**. On the computer, choose **Requirements** before setup, **Bind Device** to display the code or **Manage Devices** to review and revoke access.
 - Under **Sign-in and Security → Shared Password**, use **Set Password** or **Change Password**. Saving invalidates existing logins and unused codes immediately. For **Two-Factor Authentication**, scan with an authenticator and enter six digits. This applies to desktop and mobile password logins. QR and Web sign-in remain independent of 2FA.
@@ -146,7 +150,7 @@ Open **Settings → General → Background Mode** in the local workbench on macO
 | --- | --- |
 | Check versions | Settings → About lists app and local host updates separately. New sessions use an updated host immediately. Restart idle sessions to migrate them. |
 | Slow downloads | Set a proxy or CDN mirror root in **Settings → Download Network**. The GitHub accelerator stays at the compile-time default `gh-proxy.org` and is changed only in source. The target node downloads resources. |
-| Session still uses the old model | Wait for idle. The session picks up the new default automatically. Reload idle hosts if necessary. |
+| Session still uses the old model | Select the saved model in the RPI composer. The switch waits for the current run to finish. On older nodes, use **Reload Idle Hosts** if needed. |
 | Resource installed but missing | Verify node, project scope and the session's resource selection. |
 | Unsupported `rpi-node` after launching v0.1.39 from Finder | Quit and launch the bundle's `Contents/MacOS/work-gpui` from your home directory in Terminal. Refresh Collaboration. Check the host path and version in About if it persists. |
 | Missing Chinese glyphs on Linux | Install a CJK font such as `fonts-noto-cjk` on Debian or Ubuntu and restart. |

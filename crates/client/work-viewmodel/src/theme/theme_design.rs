@@ -35,38 +35,71 @@ impl ToolRendering {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontFamily {
     System,
     Humanist,
     Code,
     Serif,
+    Custom(String),
 }
 impl FontFamily {
     pub fn legacy(value: &str) -> Self {
         match value {
             "humanist" => Self::Humanist,
             "code" => Self::Code,
+            "serif" => Self::Serif,
+            value if value != "system" => Self::custom(value).unwrap_or(Self::System),
             _ => Self::System,
         }
     }
-    pub fn stack(self) -> &'static str {
-        // Host-provided fonts only: macOS must not fall through Windows-only
-        // families to Helvetica/Menlo and lose CJK glyphs or 550/600 weights.
-        match self {
-            Self::System => {
-                "system-ui,-apple-system,\"Segoe UI\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif"
-            }
-            Self::Humanist => {
-                "\"Inter\",system-ui,-apple-system,\"Segoe UI\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif"
-            }
-            Self::Code => {
-                "\"Cascadia Code\",\"SFMono-Regular\",Menlo,Consolas,\"PingFang SC\",\"Microsoft YaHei\",monospace"
-            }
-            Self::Serif => "Georgia,\"Noto Serif SC\",\"Songti SC\",SimSun,serif",
+    pub fn custom(value: &str) -> Option<Self> {
+        let value = value.trim();
+        match value {
+            "system" => Some(Self::System),
+            "humanist" => Some(Self::Humanist),
+            "code" => Some(Self::Code),
+            "serif" => Some(Self::Serif),
+            value if is_valid_font_stack(value) => Some(Self::Custom(value.to_owned())),
+            _ => None,
         }
     }
+    pub fn stack(&self) -> String {
+        match self {
+            Self::System => "system-ui,-apple-system,\"Segoe UI\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif".to_owned(),
+            Self::Humanist => "\"Inter\",system-ui,-apple-system,\"Segoe UI\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif".to_owned(),
+            Self::Code => "\"Cascadia Code\",\"SFMono-Regular\",Menlo,Consolas,\"PingFang SC\",\"Microsoft YaHei\",monospace".to_owned(),
+            Self::Serif => "Georgia,\"Noto Serif SC\",\"Songti SC\",SimSun,serif".to_owned(),
+            Self::Custom(value) => value.clone(),
+        }
+    }
+}
+
+impl Serialize for FontFamily {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::System => "system",
+            Self::Humanist => "humanist",
+            Self::Code => "code",
+            Self::Serif => "serif",
+            Self::Custom(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for FontFamily {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::custom(&value).ok_or_else(|| serde::de::Error::custom("invalid font family"))
+    }
+}
+
+fn is_valid_font_stack(value: &str) -> bool {
+    value.len() <= 256
+        && !value.is_empty()
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c == ';' || c == '{' || c == '}' || c == ':')
+        && !value.to_ascii_lowercase().contains("url(")
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -248,10 +281,17 @@ impl ThemeDesign {
             ("sans", t.body_font.stack()),
             ("mono", t.code_font.stack()),
             ("font-heading", t.heading_font.stack()),
-            ("shadow", self.shadow.css()),
-            ("density-factor", if compact { ".86" } else { "1" }),
+            ("shadow", self.shadow.css().to_owned()),
+            (
+                "density-factor",
+                if compact {
+                    ".86".to_owned()
+                } else {
+                    "1".to_owned()
+                },
+            ),
         ] {
-            out.insert(key.into(), value.into());
+            out.insert(key.into(), value);
         }
         for (key, value) in [
             ("type-scale", t.scale),

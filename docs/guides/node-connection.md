@@ -30,13 +30,24 @@ Get an authorization QR code directly from the target computer or through a trus
 
 Use the phone camera or photo picker. On macOS, Windows or Linux import the QR image under Connect to Another Computer. Confirm the address. Clients check the TLS fingerprint and node identity before exchanging the ticket. Click **Generate New Code** for another device or after expiry. Ordinary authorization codes require a reachable node address. A plain address QR only fills the address.
 
-Desktop authorization lasts for this node window. After closing it, scan again or use the normal collaboration address and password. [Mobile](../../apps/work-mobile/README.md) can reopen cached sessions and resync. HTTPS defaults to `13033`. Set `PARA_PI_APP_TLS_PUBLIC_URL` to a reachable HTTPS origin for forwarding or multiple interfaces. [HTTP settings](desktop-http.md)
+### Reconnect after a desktop restart
+
+Connected computers stay in the sidebar and Recent Connections. On normal startup, ParaPi opens the local workspace first and reconnects remembered nodes in the background. If a node is offline, retry from the sidebar when it is reachable.
+
+- For a direct QR login, choose **Authorize and Remember Sign-in**. The original session lasts up to 12 hours. Sign in again if the host restarts or the session expires or is revoked.
+- For a pairing code or device invitation, choose **Bind and Reconnect Automatically**. ParaPi keeps the device key in the system credential store. It verifies the node identity and certificate fingerprint before renewing the login. Pair again if the binding expires or is revoked.
+- **This Time Only** keeps the node entry without saving the login. For password sign-in, choose **Remember password and reconnect at startup**. With two-factor authentication, reconnect manually and enter a fresh code.
+- **Disconnect** pauses automatic reconnection until you reconnect. **Remove Node** and **Clear History** clear the corresponding recovery records. Separately saved passwords remain. Revoke device access on the host computer.
+
+Scan again or get a new invitation once after upgrading if the older desktop never saved the connection. ParaPi never stores the original QR ticket or invitation link in Recent Connections.
+
+[Mobile](../../apps/work-mobile/README.md) can reopen cached sessions and resync. HTTPS defaults to `13033`. Set `PARA_PI_APP_TLS_PUBLIC_URL` to a reachable HTTPS origin for forwarding or multiple interfaces. [HTTP settings](desktop-http.md)
 
 ## Desktop invitations across networks
 
-Enable collaboration and **Allow Remote Pairing and Reconnection** on the host. With the pairing service available, create an invitation under **Show QR Code → Share Invitations**. On the other computer, open **Settings → Collaboration → Connect to Another Computer** and choose **Paste Invitation Link** or import the invitation QR image. Check the node and choose **Authorize and Open**. The receiving desktop can use an invitation without installing `rpi-node`.
+Enable collaboration and **Allow Remote Pairing and Reconnection** on the host. With the pairing service available, create an invitation under **Show QR Code → Share Invitations**. On the other computer, open **Settings → Collaboration → Connect to Another Computer** and choose **Paste Invitation Link** or import the invitation QR image. Check the node and choose **Bind and Reconnect Automatically** or **This Time Only**. The receiving desktop can use an invitation without installing `rpi-node`.
 
-The desktop tries the node’s HTTPS address first and uses the invitation’s WSS bridge if the direct dial fails. It verifies the node’s certificate fingerprint and identity on either path. The desktop keeps this authorization for the current node window. After closing it, use a fresh invitation to reconnect.
+The desktop tries the node’s HTTPS address first and uses the invitation’s WSS bridge if the direct dial fails. It verifies the node’s certificate fingerprint and identity on either path. A bound desktop uses the device credential and stable bridge returned by the node on subsequent launches. After **This Time Only**, use a fresh invitation to reconnect.
 
 ## Shared password and two-factor authentication
 

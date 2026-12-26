@@ -2,6 +2,7 @@
 #[cfg(target_os = "linux")]
 mod panel_linux;
 mod panel_native;
+pub(super) use panel_native::View as SandboxedView;
 #[cfg(target_os = "windows")]
 mod panel_windows;
 mod ui;

@@ -37,7 +37,7 @@ mod download;
 mod interaction;
 #[path = "browser_upload.rs"]
 mod upload;
-pub(super) use interaction::{Interaction, Pending};
+pub(super) use interaction::{Interaction, Pending, ScreenshotOptions};
 
 const CONSOLE_SCRIPT: &str = include_str!("browser_console.js");
 const READ_CONSOLE: &str = "window.__parapiReadConsoleErrors?.() ?? null";
@@ -1169,7 +1169,6 @@ impl Shell {
         surface: &Surface,
         cx: &Context<Self>,
     ) -> AnyElement {
-        use gpui_component::input::Input;
         let address = surface.address.clone();
         let external = surface.clone();
         let mobile = surface.mobile();
@@ -1254,14 +1253,7 @@ impl Shell {
                             )),
                         )
                     })
-                    .child(
-                        gpui::div()
-                            .id("browser-address-input")
-                            .key_context("BrowserAddress")
-                            .flex_1()
-                            .min_w(px(92.0))
-                            .child(Input::new(&address)),
-                    )
+                    .child(browser_address_input(address))
                     .when(system::can_embed(), |bar| {
                         let mode = if mobile {
                             self.tr("切换到自适应视口", "Use Full Width")
@@ -1324,6 +1316,76 @@ impl Shell {
             })
             .into_any_element()
     }
+}
+
+#[cfg(any(not(target_os = "macos"), all(test, feature = "ui-tests")))]
+fn browser_address_input(address: Entity<gpui_component::input::InputState>) -> impl IntoElement {
+    use gpui_component::input::{Input, SelectAll};
+    gpui::div()
+        .id("browser-address-input")
+        .key_context("BrowserAddress")
+        .flex_1()
+        .min_w(px(92.0))
+        .child(Input::new(&address))
+        .capture_any_mouse_down(move |event, window, cx| {
+            if event.button != MouseButton::Left || event.click_count != 2 {
+                return;
+            }
+            // Let Input focus and complete its built-in word selection first.
+            let focus = address.focus_handle(cx);
+            window.defer(cx, move |window, cx| {
+                if focus.is_focused(window) {
+                    window.dispatch_action(Box::new(SelectAll), cx);
+                }
+            });
+        })
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+#[gpui::test]
+fn browser_address_double_click_replaces_the_whole_url(cx: &mut gpui::TestAppContext) {
+    use gpui_component::input::InputState;
+    struct Address(Entity<InputState>);
+    impl gpui::Render for Address {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div()
+                .flex()
+                .w_full()
+                .debug_selector(|| "url-field".into())
+                .child(browser_address_input(self.0.clone()))
+        }
+    }
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |state, cx| {
+            state.set_value("https://example.org/path?q=1#part", window, cx)
+        });
+        gpui_component::Root::new(cx.new(|_| Address(input)), window, cx)
+    });
+    cx.simulate_resize(gpui::size(px(500.), px(160.)));
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("url-field").unwrap();
+    let position = gpui::point(bounds.left() + px(88.), bounds.center().y);
+    cx.simulate_click(position, Default::default());
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    cx.simulate_input("replacement");
+    cx.update(|_, cx| {
+        let field = view.read(cx).view().clone().downcast::<Address>().unwrap();
+        assert_eq!(field.read(cx).0.read(cx).value().as_ref(), "replacement");
+    });
 }
 
 #[cfg(all(test, feature = "ui-tests"))]
@@ -1433,7 +1495,15 @@ mod mac {
         fn work_browser_annotation(view: *mut c_void, enabled: bool, scope: u64) -> bool;
         fn work_browser_open_external(view: *mut c_void) -> bool;
         fn work_browser_page_size(view: *mut c_void, width: *mut u32, height: *mut u32) -> bool;
-        fn work_browser_snapshot(view: *mut c_void, context: *mut c_void, done: Completion);
+        fn work_browser_snapshot(
+            view: *mut c_void,
+            scale: f64,
+            full_page: bool,
+            max_pixels: u64,
+            max_dimension: u32,
+            context: *mut c_void,
+            done: Completion,
+        );
         fn work_browser_gesture(
             view: *mut c_void,
             script: *const c_char,
@@ -1501,6 +1571,7 @@ mod mac {
         profile: Profile,
         _sender: Box<Sender<Option<Selection>>>,
         _store: crate::file_lock::FileLock,
+        screenshot_scale: std::cell::Cell<f64>,
     }
 
     impl Surface {
@@ -1529,6 +1600,7 @@ mod mac {
                 profile,
                 _sender: sender,
                 _store: store,
+                screenshot_scale: std::cell::Cell::new(1.0),
             })))
         }
 
@@ -1644,10 +1716,26 @@ mod mac {
             Ok(())
         }
 
-        pub(super) fn screenshot(&self, tx: super::interaction::Sender) -> Result<(), String> {
+        pub(super) fn screenshot_scale(&self) -> f64 {
+            self.0.screenshot_scale.get()
+        }
+
+        pub(super) fn screenshot(
+            &self,
+            scale: f64,
+            full_page: bool,
+            max_pixels: u64,
+            max_dimension: u32,
+            tx: super::interaction::Sender,
+        ) -> Result<(), String> {
+            self.0.screenshot_scale.set(scale);
             unsafe {
                 work_browser_snapshot(
                     self.0.native.as_ptr(),
+                    scale,
+                    full_page,
+                    max_pixels,
+                    max_dimension,
                     Box::into_raw(Box::new(tx)).cast(),
                     completed,
                 )

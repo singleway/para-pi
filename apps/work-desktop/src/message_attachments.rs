@@ -26,6 +26,7 @@ use super::{
     attachments::{
         Attachment, attachment_work_dir, project_attachment, steer_files, stored_attachment_path,
     },
+    document_preview::{Document, Format},
     file_format::FileFormat,
     rich_text::ReadingScroll,
     tool_preview::ToolDiff,
@@ -44,6 +45,8 @@ pub(super) const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_TEXT_PREVIEW: usize = 32 * 1024;
 const PREVIEW_IMAGE_SIDE: u32 = 1280;
+// Bound a single raster and the aggregate source pixels in one HTML fallback.
+pub(super) const MAX_RASTER_PIXELS: u64 = 16_000_000;
 const SWATCH_IMAGE_SIDE: u32 = 96;
 const FILE_TILE_WIDTH: f32 = 176.0;
 const IMAGE_TILE_WIDTH: f32 = 208.0;
@@ -373,6 +376,27 @@ fn decode(data: &str, limit: usize) -> Option<Vec<u8>> {
     (bytes.len() <= limit).then_some(bytes)
 }
 
+/// Inspect only the header while projecting HTML. The background image loader
+/// decodes pixels only when the native fallback is actually displayed.
+pub(super) fn document_raster(source: &str, remaining: &mut u64) -> Option<Arc<[u8]>> {
+    let (header, encoded) = source.trim().split_once(',')?;
+    let header = header.to_ascii_lowercase();
+    let mime = header.strip_prefix("data:")?.strip_suffix(";base64")?;
+    let format = image_format(mime)?;
+    let bytes = decode(encoded, MAX_IMAGE_BYTES)?;
+    if image::guess_format(&bytes).ok()? != format {
+        return None;
+    }
+    let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    *remaining = remaining.checked_sub(u64::from(width) * u64::from(height))?;
+    Some(bytes.into())
+}
+
 fn encoded_raster(encoded: &str, mime: &str) -> Option<Arc<RenderImage>> {
     decode_image(encoded, preview_format(mime)?, PREVIEW_IMAGE_SIDE)
 }
@@ -438,7 +462,7 @@ fn decode_raster(bytes: &[u8], format: ImageFormat) -> Option<image::DynamicImag
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_000_000 {
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_RASTER_PIXELS {
         return None;
     }
     image::DynamicImage::from_decoder(decoder).ok()
@@ -726,10 +750,10 @@ enum PreviewContent {
         body: String,
         truncated: bool,
     },
-    Markdown {
+    Document {
         source: String,
         truncated: bool,
-        view: Box<markdown::MarkdownView>,
+        document: Box<Document>,
         show_source: bool,
     },
     File(Option<PathBuf>),
@@ -742,6 +766,10 @@ fn text_preview_excerpt(text: &str) -> (&str, bool) {
 
 impl PreviewContent {
     fn source(path: &str, text: &str, line: Option<u32>) -> Self {
+        Self::document(Format::attachment(path, ""), text, line)
+    }
+
+    fn document(format: Option<Format>, text: &str, line: Option<u32>) -> Self {
         let start = text
             .split_inclusive('\n')
             .take(line.unwrap_or(1).saturating_sub(1) as usize)
@@ -752,14 +780,15 @@ impl PreviewContent {
         } else {
             text
         };
-        if work_viewmodel::source_language::from_path(path) != Some("markdown") {
+        let Some(format) = format.filter(|_| text.len() <= work_core::api::PROJECT_TEXT_MAX_BYTES)
+        else {
             return Self::text(excerpt);
-        }
+        };
         let (source, truncated) = text_preview_excerpt(excerpt);
-        Self::Markdown {
+        Self::Document {
             source: source.to_owned(),
             truncated,
-            view: Box::new(markdown::present(text)),
+            document: Box::new(format.present(text, |_| None)),
             show_source: line.is_some(),
         }
     }
@@ -821,12 +850,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_attachment(
-            label.to_owned(),
-            OpenAttachment::Preview(PreviewContent::text(text)),
-            window,
-            cx,
-        );
+        // A tool snapshot can already start at an offset. Use the path only for
+        // its format, without seeking a second time or reopening the current file.
+        let format = markdown::FileReference::parse(label)
+            .and_then(|file| Format::attachment(&file.path, ""));
+        let text = text.to_owned();
+        self.load_attachment(label.to_owned(), window, cx, move || {
+            Ok(OpenAttachment::Preview(PreviewContent::document(
+                format, &text, None,
+            )))
+        });
     }
 
     pub(super) fn preview_encoded_image(
@@ -856,6 +889,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let id = self.show_attachment(label, OpenAttachment::Loading, window, cx);
+        self.load_preview_raster(id, load, is_current, cx);
+    }
+
+    fn load_preview_raster(
+        &mut self,
+        id: u64,
+        load: impl FnOnce() -> Option<Arc<RenderImage>> + Send + 'static,
+        is_current: impl FnOnce(&Self) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let decode = cx.background_spawn(async move { load() });
         cx.spawn(async move |this, cx| {
             let image = decode.await;
@@ -965,14 +1008,14 @@ where
     }
 }
 
-fn preview_bytes(bytes: &[u8], path: Option<PathBuf>) -> PreviewContent {
+fn preview_bytes(bytes: &[u8], path: Option<PathBuf>, format: Option<Format>) -> PreviewContent {
     if let Some(image) = raster_bytes(bytes) {
         return PreviewContent::Image(image);
     }
     if !bytes.contains(&0)
         && let Ok(text) = std::str::from_utf8(bytes)
     {
-        return PreviewContent::text(text);
+        return PreviewContent::document(format, text, None);
     }
     PreviewContent::File(path)
 }
@@ -993,7 +1036,7 @@ fn staged_preview(
     let content = if bytes.len() > MAX_FILE_BYTES {
         PreviewContent::File(Some(path))
     } else {
-        preview_bytes(&bytes, Some(path))
+        preview_bytes(&bytes, Some(path), Format::attachment(relative_path, ""))
     };
     Ok(OpenAttachment::Preview(content))
 }
@@ -1101,7 +1144,11 @@ fn encoded_preview(block: &Block, extension: Option<&str>) -> std::io::Result<Op
             .encoded()
             .and_then(|encoded| decode(encoded, MAX_FILE_BYTES))
             .ok_or(std::io::ErrorKind::InvalidData)?;
-        Ok(OpenAttachment::Preview(preview_bytes(&bytes, None)))
+        let format = block.value().and_then(|value| {
+            let (filename, _) = block_display(value);
+            Format::attachment(filename.as_deref().unwrap_or_default(), block_mime(value))
+        });
+        Ok(OpenAttachment::Preview(preview_bytes(&bytes, None, format)))
     }
 }
 
@@ -1134,6 +1181,7 @@ struct BlockCard {
     project: Option<Arc<Path>>,
     inline_text: bool,
     wrap_code: bool,
+    code_font: gpui::Font,
     tiled: bool,
     max_width: f32,
     fallback_name: Option<SharedString>,
@@ -1328,6 +1376,7 @@ impl BlockCard {
             let filename = label.to_owned();
             let system = system_preview_extension(label, mime, kind);
             let is_text = text.is_some();
+            let format = Format::attachment(label, mime);
             PreviewLink {
                 button: file_open_button(
                     "file-preview",
@@ -1340,7 +1389,12 @@ impl BlockCard {
                 keyboard: self.keyboard,
                 open: move |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
                     if let Some(text) = is_text.then(|| source.text()).flatten() {
-                        shell.preview_tool_text(&filename, text, window, cx);
+                        let text = text.to_owned();
+                        shell.load_attachment(filename.clone(), window, cx, move || {
+                            Ok(OpenAttachment::Preview(PreviewContent::document(
+                                format, &text, None,
+                            )))
+                        });
                     } else {
                         let (source, system) = (source.clone(), system.clone());
                         shell.load_attachment(filename.clone(), window, cx, move || {
@@ -1475,7 +1529,7 @@ impl BlockCard {
                         .bg(palette.subtle)
                         .px_2()
                         .py_1()
-                        .font_family(super::rich_text::CODE_FONT)
+                        .font(self.code_font.clone())
                         .text_size(px(12.0))
                         .text_color(palette.text)
                         .when(self.wrap_code, |view| view.whitespace_normal())
@@ -1645,6 +1699,61 @@ pub(super) enum ImagePolicy {
     Answer,
 }
 
+#[derive(IntoElement)]
+struct DocumentImage {
+    bytes: Arc<[u8]>,
+    alt: String,
+    palette: Palette,
+    keyboard: bool,
+}
+
+impl RenderOnce for DocumentImage {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            bytes,
+            alt,
+            palette,
+            keyboard,
+        } = self;
+        // ImageLoad holds the bytes for this key's lifetime, including a file switch.
+        let key = ("document-image", bytes.as_ptr() as usize);
+        let state = window.use_keyed_state(key, cx, |_, cx| {
+            ImageLoad::new(bytes.clone(), |bytes| raster_bytes(&bytes), cx)
+        });
+        let Some(Some(image)) = state.read(cx).result.clone() else {
+            return div()
+                .text_color(palette.muted)
+                .child(alt)
+                .into_any_element();
+        };
+        let size = image.size(0);
+        let mut button = div()
+            .id("embedded-image")
+            .debug_selector(|| "embedded-image".into())
+            .w_full()
+            .max_w(px(size.width.0 as f32))
+            .cursor_pointer()
+            .focus(|button| button.shadow_md())
+            .child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            );
+        button.style().aspect_ratio = Some(size.width.0 as f32 / size.height.0 as f32);
+        let entries = Arc::from([image_viewer::ImageEntry::new(alt, move || {
+            original_raster(&bytes)
+        })]);
+        PreviewLink {
+            button,
+            keyboard,
+            open: move |shell: &mut Shell, window, cx| {
+                shell.open_image_viewer(Arc::clone(&entries), 0, image.clone(), false, window, cx);
+            },
+        }
+        .into_any_element()
+    }
+}
+
 /// Preserve ordinary links in prose and give standalone downloads a card.
 pub(super) fn markdown_link(
     children: &[Node],
@@ -1655,11 +1764,27 @@ pub(super) fn markdown_link(
     if let [
         Node::Image {
             alt,
-            project_path: Some(path),
+            embedded: Some(bytes),
             ..
         },
     ] = children
         && preview_images == ImagePolicy::Public
+    {
+        return Some(div().min_w_0().child(DocumentImage {
+            bytes: bytes.clone(),
+            alt: alt.clone(),
+            palette,
+            keyboard,
+        }));
+    }
+    if let [
+        Node::Image {
+            alt,
+            project_path: Some(path),
+            ..
+        },
+    ] = children
+        && preview_images != ImagePolicy::LinksOnly
     {
         return Some(div().min_w_0().child(remote_image::ProjectCard {
             label: if alt.trim().is_empty() {
@@ -1668,6 +1793,7 @@ pub(super) fn markdown_link(
                 alt.clone()
             },
             path: path.clone(),
+            answer: preview_images == ImagePolicy::Answer,
             palette,
             keyboard,
         }));
@@ -1729,7 +1855,8 @@ fn attachment_link_kind(filename: &str) -> Option<Kind> {
         "mp3" | "wav" | "m4a" | "aac" | "ogg" | "oga" | "opus" | "flac" => Kind::Audio,
         ext => {
             let format = FileFormat::detect(filename, "");
-            if format == FileFormat::Generic && !matches!(ext, "txt" | "md") {
+            if format == FileFormat::Generic && ext != "txt" && Format::for_path(filename).is_none()
+            {
                 return None;
             }
             Kind::File(format)
@@ -1775,6 +1902,97 @@ fn live_image_result(output: &str) -> Option<Value> {
 
 pub(super) fn live_tool_has_images(output: &str) -> bool {
     live_image_result(output).is_some()
+}
+
+// Resolve a tool card by call ID, or a missing checkout image by its full
+// path. Never turn a model-supplied absolute path into a local filesystem read.
+fn read_image_snapshot(
+    rows: &[super::Row],
+    history: &Arc<Vec<Value>>,
+    path: &str,
+    call: Option<&str>,
+) -> Option<Block> {
+    let path = path.strip_prefix('@').unwrap_or(path);
+    let block = rows
+        .iter()
+        .flat_map(|row| match row {
+            super::Row::Activity { items, .. } => items.as_slice(),
+            _ => &[],
+        })
+        .rev()
+        .find_map(|item| {
+            let super::ActivityItem::Tool { block, .. } = item else {
+                return None;
+            };
+            if call.is_some_and(|id| id != block.id)
+                || !super::tool_result::show_read_preview(block)
+            {
+                return None;
+            }
+            let file = super::tool_files::FileLocation::from_call(
+                &block.name,
+                &block.display_arguments(history),
+            )?;
+            (file.path.strip_prefix('@').unwrap_or(&file.path) == path).then_some(block)
+        })?;
+    // A newer read without pixels must not silently show an older version.
+    if block.result_message.is_some() {
+        Block::history(history, &block.attachments).find(|source| {
+            source.value().and_then(block_kind) == Some(Kind::Image) && source.encoded().is_some()
+        })
+    } else {
+        live_tool_images(&block.output)?
+            .blocks
+            .into_iter()
+            .find(|image| image["data"].is_string())
+            .map(|image| Block::Inline(Arc::new(image)))
+    }
+}
+
+impl Block {
+    fn snapshot_raster(&self) -> Option<Arc<RenderImage>> {
+        encoded_raster(self.encoded()?, block_mime(self.value()?))
+    }
+}
+
+impl Shell {
+    fn read_image_snapshot(&self, path: &str, call: Option<&str>) -> Option<Block> {
+        if self.session.is_none() || self.transcript.session != self.session {
+            return None;
+        }
+        let transcript = &self.transcript;
+        if let Some(page) = &transcript.user_history.context {
+            read_image_snapshot(&page.rows, &page.messages, path, call)
+        } else {
+            read_image_snapshot(&transcript.rows, &transcript.history, path, call)
+        }
+    }
+
+    fn read_snapshot_label(&self, path: &str) -> String {
+        format!("{} · {path}", self.tr("读取快照", "Read Snapshot"))
+    }
+
+    pub(super) fn preview_read_image(
+        &mut self,
+        path: &str,
+        call: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let label = self.read_snapshot_label(path);
+        let Some(snapshot) = self.read_image_snapshot(path, Some(call)) else {
+            self.show_attachment(label, OpenAttachment::Failed, window, cx);
+            return;
+        };
+        let session = self.session;
+        self.preview_raster_image(
+            label,
+            move || snapshot.snapshot_raster(),
+            move |shell| shell.session == session,
+            window,
+            cx,
+        );
+    }
 }
 
 fn block_display(value: &Value) -> (Option<String>, Kind) {
@@ -1966,6 +2184,7 @@ impl Shell {
                                 project: project.clone(),
                                 inline_text,
                                 wrap_code: self.preferences.wrap_code,
+                                code_font: self.preferences.code_font(),
                                 tiled,
                                 max_width,
                                 fallback_name: fallback_name.clone(),
@@ -1985,6 +2204,43 @@ mod tests {
         conversation::transcript_view::{self, Part},
         transcript::TranscriptOrder,
     };
+
+    #[test]
+    fn read_images_match_the_call_or_latest_exact_path_in_the_loaded_rows() {
+        use work_core::{MessageBlock, ToolStatus};
+        let path = "/outside/report.png";
+        let read = |id: &str, path: &str, data: &str| MessageBlock::ToolCall {
+            id: id.into(),
+            name: "functions.read".into(),
+            arguments: json!({"path":path}).to_string(),
+            output: json!({"content":[{"type":"image","mediaType":"image/png","data":data}]})
+                .to_string(),
+            status: ToolStatus::Completed,
+        };
+        let blocks = [
+            read("a", path, "first"),
+            read("b", path, "second"),
+            read("c", "/other/report.png", "other"),
+        ];
+        let rows = crate::shell::present_rows(
+            &mut Default::default(),
+            "test",
+            &[],
+            &blocks,
+            None,
+            Default::default(),
+            &[],
+        );
+        let history = Arc::default();
+        let find = |path, id| read_image_snapshot(&rows, &history, path, id);
+        assert_eq!(find(path, Some("a")).unwrap().encoded(), Some("first"));
+        assert_eq!(find(path, None).unwrap().encoded(), Some("second"));
+        assert!(find(path, Some("c")).is_none());
+        assert!(find("report.png", None).is_none());
+        assert!(find("/missing/report.png", None).is_none());
+        assert!(read_image_snapshot(&[], &history, path, None).is_none());
+        assert!(find(path, None).unwrap().snapshot_raster().is_none());
+    }
 
     #[test]
     fn tool_images_keep_encoded_data_out_of_the_visible_output() {
@@ -2139,6 +2395,50 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         drop(file);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn readonly_html_defaults_to_preview_unless_targeting_a_line() {
+        let path = "/checkout/.bench/comparison/comparison.html";
+        let html = "<!doctype html>\n<h1>Results</h1>\n<script>draw()</script>";
+        for line in [None, Some(2)] {
+            let PreviewContent::Document {
+                document,
+                source,
+                show_source,
+                ..
+            } = PreviewContent::source(path, html, line)
+            else {
+                panic!("expected a document")
+            };
+            assert_eq!(show_source, line.is_some());
+            assert_eq!(source.starts_with("<h1>"), show_source);
+            assert!(
+                serde_json::to_string(&document.view)
+                    .unwrap()
+                    .contains("Results")
+            );
+        }
+        let file = Block::Inline(Arc::new(
+            json!({"type":"file", "mimeType":"text/html", "data": STANDARD.encode(html)}),
+        ));
+        assert!(matches!(
+            encoded_preview(&file, None).unwrap(),
+            OpenAttachment::Preview(PreviewContent::Document {
+                show_source: false,
+                ..
+            })
+        ));
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        std::fs::write(root.join("report.htm"), html).unwrap();
+        assert!(matches!(
+            staged_preview(&root, "report.htm", false).unwrap(),
+            OpenAttachment::Preview(PreviewContent::Document {
+                show_source: false,
+                ..
+            })
+        ));
     }
 
     #[test]

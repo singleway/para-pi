@@ -5,6 +5,61 @@ static int calls;
 static BOOL expectTimeout;
 static NSTimeInterval started;
 
+// Intercept native edit actions in the test only. Never read or overwrite the user's pasteboard.
+@interface EditProbe : WorkPanelPage
+@property(nonatomic) SEL received;
+@end
+@implementation EditProbe
+- (void)copy:(id)sender { self.received = _cmd; }
+- (void)cut:(id)sender { self.received = _cmd; }
+- (void)paste:(id)sender { self.received = _cmd; }
+- (void)pasteAsPlainText:(id)sender { self.received = _cmd; }
+- (void)selectAll:(id)sender { self.received = _cmd; }
+@end
+
+static NSEvent *commandKey(NSWindow *window, NSString *key, NSEventModifierFlags extra) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:NSEventModifierFlagCommand | extra timestamp:0 windowNumber:window.windowNumber
+        context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
+}
+
+static void checkEditKeys(WorkInspectorPanel *panel) {
+    NSWindow *window = panel.window;
+    EditProbe *probe = [[EditProbe alloc] initWithFrame:panel.bounds configuration:[WKWebViewConfiguration new]];
+    [panel addSubview:probe];
+    if (![window makeFirstResponder:probe]) exit(6);
+    NSEvent *paste = commandKey(window, @"v", 0);
+    if ([panel.page handleEditKey:commandKey(window, @"a", 0)] || [probe handleEditKey:paste]) exit(7);
+    probe.editingEnabled = YES;
+    NSDictionary *actions = @{@"a": @"selectAll:", @"c": @"copy:", @"x": @"cut:", @"v": @"paste:", @"V": @"pasteAsPlainText:"};
+    for (NSString *key in actions) {
+        probe.received = NULL;
+        NSEventModifierFlags extra = [key isEqual:@"V"] ? NSEventModifierFlagShift : 0;
+        if (![probe handleEditKey:commandKey(window, key, extra)] ||
+            probe.received != NSSelectorFromString(actions[key])) exit(8);
+    }
+    NSEventModifierFlags matchStyle = NSEventModifierFlagShift | NSEventModifierFlagOption;
+    if (![probe handleEditKey:commandKey(window, @"V", matchStyle)] || probe.received != @selector(pasteAsPlainText:)) exit(8);
+    if ([probe handleEditKey:commandKey(window, @"q", 0)] ||
+        [probe handleEditKey:commandKey(window, @"v", NSEventModifierFlagOption)] ||
+        [probe handleEditKey:commandKey(window, @"c", NSEventModifierFlagShift)] ||
+        [probe handleEditKey:commandKey(window, @"v", NSEventModifierFlagControl)]) exit(9);
+    if (probe.undoManager == panel.page.undoManager) exit(10);
+    probe.hidden = YES;
+    if ([probe handleEditKey:paste]) exit(12);
+    [probe removeFromSuperview];
+    if (![window makeFirstResponder:panel.page] || !panel.editKeyMonitor) exit(13);
+    // A sandboxed frame needs a real WebKit click to focus the textarea.
+    NSPoint point = [panel.page convertPoint:NSMakePoint(26, 20) toView:nil];
+    for (NSUInteger type = NSEventTypeLeftMouseDown; type <= NSEventTypeLeftMouseUp; ++type) {
+        NSEvent *click = [NSEvent mouseEventWithType:type location:point modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+            context:nil eventNumber:1 clickCount:1 pressure:1];
+        if (type == NSEventTypeLeftMouseDown) [panel.page mouseDown:click];
+        else [panel.page mouseUp:click];
+    }
+}
+
 static void onCall(const void *context, const uint8_t *bytes, size_t length) {
     if (!bytes) {
         if (expectTimeout && NSProcessInfo.processInfo.systemUptime - started >= 7.5) {
@@ -33,11 +88,34 @@ static void onCall(const void *context, const uint8_t *bytes, size_t length) {
         return;
     }
     if (calls == 2 && [request isEqualToString:@"{\"id\":\"2\",\"action\":\"confirmed\",\"arguments\":{}}"]) {
-        NSView *panel = (__bridge NSView *)context;
+        checkEditKeys((__bridge WorkInspectorPanel *)context);
+        return;
+    }
+    if (calls == 3 && [request isEqualToString:@"{\"id\":\"3\",\"action\":\"clicked\",\"arguments\":{}}"]) {
+        WorkInspectorPanel *panel = (__bridge WorkInspectorPanel *)context;
+        [NSApp sendEvent:commandKey(panel.window, @"a", 0)];
+        return;
+    }
+    if (calls == 4 && [request isEqualToString:@"{\"id\":\"4\",\"action\":\"selected\",\"arguments\":{}}"]) {
+        WorkInspectorPanel *panel = (__bridge WorkInspectorPanel *)context;
+        [(id<NSTextInputClient>)panel.page insertText:@"changed" replacementRange:NSMakeRange(NSNotFound, 0)];
+        return;
+    }
+    if (calls >= 5 && calls <= 7) {
+        WorkInspectorPanel *panel = (__bridge WorkInspectorPanel *)context;
+        NSDictionary *edit = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding]
+            options:0 error:nil];
+        NSString *expected = calls == 6 ? @"Inspector bridge test" : @"changed";
+        if (![edit[@"action"] isEqual:@"edit"] || ![edit[@"arguments"][@"value"] isEqual:expected]) exit(11);
+        if (calls < 7) {
+            [NSApp sendEvent:commandKey(panel.window, @"z", calls == 5 ? 0 : NSEventModifierFlagShift)];
+            return;
+        }
         if (!panel.superview) exit(5);
+        WorkPanelPage *page = panel.page;
         work_panel_destroy((void *)context);
-        if (panel.superview) exit(5);
-        NSLog(@"Inspector sandbox, theme updates, host events, request, reply and teardown passed");
+        if (panel.superview || panel.editKeyMonitor || page.editingEnabled) exit(5);
+        NSLog(@"Inspector sandbox, editing shortcuts, theme, host events, RPC and teardown passed");
         exit(0);
     }
     NSLog(@"Unexpected inspector request %@", request);
@@ -54,7 +132,7 @@ int main(int argc, const char *argv[]) {
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         window.title = @"Inspector bridge regression";
         NSData *bridge = [NSData dataWithContentsOfFile:@(argv[1])];
-        NSString *html = @"<p>Inspector bridge test</p><script>"
+        NSString *html = @"<textarea style='position:fixed;inset:0;width:100%;height:100%'>Inspector bridge test</textarea><script>"
             "let isolated = false;"
             "try { void parent.document; } catch { isolated = true; }"
             "addEventListener('message', e => {"
@@ -72,6 +150,17 @@ int main(int argc, const char *argv[]) {
             "    if (data.type === 'hostState' && data.field === 'session' && data.value.id === 'fixture') state = true;"
             "    if (data.value?.ok) replied = true;"
             "    if (light && dark && state && replied && isolated && typeof RTCPeerConnection === 'undefined') {"
+            "      if (typeof navigator.clipboard !== 'undefined') return;"
+            "      const input = document.querySelector('textarea');"
+            "      input.onclick = () => port.postMessage({type:'call',id:'click',action:'clicked',arguments:{}});"
+            "      let edits = 0;"
+            "      input.oninput = () => port.postMessage({type:'call', id:'edit'+(++edits),"
+            "        action:'edit', arguments:{value:input.value}});"
+            "      input.onselect = () => {"
+            "        if (input.selectionStart || input.selectionEnd !== input.value.length) return;"
+            "        input.onselect = null;"
+            "        port.postMessage({type:'call',id:'selection',action:'selected',arguments:{}});"
+            "      };"
             "      port.postMessage({ type: 'call', id: 'confirm', action: 'confirmed', arguments: {} });"
             "    }"
             "  };"
@@ -89,7 +178,7 @@ int main(int argc, const char *argv[]) {
         const char *light = "{\"id\":\"codex\",\"mode\":\"light\",\"values\":{\"--bg\":\"#ffffffff\"}}";
         work_panel_theme(panel, (const uint8_t *)light, strlen(light));
         work_panel_mount(panel, host, 0, 0, 640, 480);
-        [window orderFront:nil];
+        [window makeKeyAndOrderFront:nil];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             NSLog(@"Inspector handshake or round trip timed out");
             exit(4);

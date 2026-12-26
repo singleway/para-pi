@@ -130,13 +130,27 @@ fn round_trip_and_close(window: &Window) {
             "hostState": host_state,
             "frame": {
                 "url": "about:srcdoc", "origin": "null", "embedded": true,
-                "worker": "undefined", "geolocation": "undefined", "topBridge": "undefined"
+                "worker": "undefined", "geolocation": "undefined", "clipboard": "undefined",
+                "topBridge": "undefined"
             }
         })
     );
 
+    // Exercise focus handoff without sending global keystrokes or touching the clipboard.
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    // SAFETY: Both HWNDs belong to this isolated test STA.
+    unsafe {
+        let _ = SetFocus(Some(child));
+        assert!(view.has_native_focus());
+        view.focus_workbench();
+        assert_eq!(GetFocus(), window.0);
+        assert!(!view.has_native_focus());
+        let _ = SetFocus(Some(child));
+    }
     // Close while the component's report still has a pending reply.
     close_panel(window, view, child, &calls);
+    // SAFETY: The GPUI parent remains alive on this STA.
+    assert_eq!(unsafe { GetFocus() }, window.0);
 }
 
 fn bootstrap_failure_notifies_host(window: &Window) {

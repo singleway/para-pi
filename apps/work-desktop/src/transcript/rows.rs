@@ -20,6 +20,14 @@ pub(super) struct MessageMarkdown {
     body: std::cell::RefCell<Option<markdown::MarkdownView>>,
 }
 
+fn answer_markdown(source: &str, streaming: bool) -> markdown::MarkdownView {
+    markdown::present_with_images(
+        source,
+        streaming,
+        crate::shell::project_files::answer_image_path,
+    )
+}
+
 impl MessageMarkdown {
     pub(super) fn new(mut view: markdown::MarkdownView) -> Rc<Self> {
         Rc::new(Self {
@@ -36,8 +44,20 @@ impl MessageMarkdown {
     }
 
     pub(super) fn body(&self, source: &str) -> std::cell::Ref<'_, markdown::MarkdownView> {
+        self.body_or_init(|| markdown::present(source))
+    }
+
+    pub(super) fn answer_body(&self, source: &str) -> std::cell::Ref<'_, markdown::MarkdownView> {
+        // Streaming rows keep their tree. Rebuild recycled history with the same resolver.
+        self.body_or_init(|| answer_markdown(source, false))
+    }
+
+    fn body_or_init(
+        &self,
+        parse: impl FnOnce() -> markdown::MarkdownView,
+    ) -> std::cell::Ref<'_, markdown::MarkdownView> {
         if self.body.borrow().is_none() {
-            let mut view = markdown::present(source);
+            let mut view = parse();
             view.copy_text = String::new();
             self.body.replace(Some(view));
         }
@@ -186,7 +206,7 @@ impl Row {
         }
         if text.len() != old.len() {
             source.push_str(&text[old.len()..]);
-            *view = MessageMarkdown::new(markdown::present_streaming(source));
+            *view = MessageMarkdown::new(answer_markdown(source, true));
             reply.parts[0] = Rc::clone(view);
         }
         true
@@ -248,7 +268,7 @@ impl Row {
         matches!(self, Self::Activity { items, .. } if items.iter().all(|item| matches!(item, ActivityItem::Note { .. })))
     }
 
-    fn has_tools(&self) -> bool {
+    pub(super) fn has_tools(&self) -> bool {
         matches!(self, Self::Activity { items, .. } if items.iter().any(|item| matches!(item, ActivityItem::Tool { .. })))
     }
 
@@ -421,10 +441,9 @@ impl<'a> RowBuilder<'a> {
         {
             return Rc::clone(previous.view);
         }
-        MessageMarkdown::new(if streaming == Some(true) {
-            markdown::present_streaming(text)
-        } else {
-            markdown::present(text)
+        MessageMarkdown::new(match streaming {
+            Some(streaming) => answer_markdown(text, streaming),
+            None => markdown::present(text),
         })
     }
 
@@ -647,9 +666,41 @@ mod activity_tests {
     }
 
     #[test]
+    fn only_answers_retain_checked_image_references_after_recycling() {
+        let source = "![图](./assets/chart%201.PNG?version=2#preview)";
+        let builder = RowBuilder::new(&[], None);
+        for mode in [None, Some(false), Some(true)] {
+            let view = builder.markdown("image", source, mode);
+            for _ in 0..2 {
+                let body = if mode.is_some() {
+                    view.answer_body(source)
+                } else {
+                    view.body(source)
+                };
+                let markdown::Node::Element { children, .. } = &body.nodes[0] else {
+                    panic!()
+                };
+                let markdown::Node::Image {
+                    project_path, href, ..
+                } = &children[0]
+                else {
+                    panic!()
+                };
+                assert!(href.is_none());
+                assert_eq!(project_path.as_deref(), mode.map(|_| "assets/chart 1.PNG"));
+                assert!(!serde_json::to_string(&*body).unwrap().contains("chart"));
+                drop(body);
+                if mode != Some(true) {
+                    view.body.take();
+                }
+            }
+        }
+    }
+
+    #[test]
     fn streaming_markdown_is_reused_only_until_the_answer_settles() {
         let source = "**partial";
-        let view = MessageMarkdown::new(markdown::present_streaming(source));
+        let view = MessageMarkdown::new(answer_markdown(source, true));
         let previous = [Row::Assistant {
             key: "k".into(),
             durable_key: true,

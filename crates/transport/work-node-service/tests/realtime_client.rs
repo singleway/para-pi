@@ -29,6 +29,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_first_session("client-hub-first").await
+    }
+
+    async fn with_first_session(first_id: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let owner = Arc::new(
             LocalWorkspace::with_session_dir(
@@ -55,8 +59,7 @@ impl Fixture {
             .create_project("client hub fixture", None, false)
             .await
             .unwrap();
-        let first =
-            legacy_fixture::seed_legacy(&root.path().join("data"), &project.id, "client-hub-first");
+        let first = legacy_fixture::seed_legacy(&root.path().join("data"), &project.id, first_id);
         let second = legacy_fixture::seed_legacy(
             &root.path().join("data"),
             &project.id,
@@ -140,6 +143,221 @@ async fn client(fixture: &Fixture) -> WorkClient {
     let client = WorkClient::new(&format!("http://{}", fixture.server.address())).unwrap();
     client.login("isolated-client-hub").await.unwrap();
     client
+}
+
+#[tokio::test]
+async fn opening_reuses_a_verified_page_and_never_reopens_for_replay() {
+    let f = Fixture::with_first_session("incremental-native-queries-fixture").await;
+    let remote = client(&f).await;
+    let id = &f.sessions[0];
+    let project = &remote.projects().await.unwrap()[0];
+    std::fs::write(
+        PathBuf::from(&project.path).join("test-session-deletion"),
+        [],
+    )
+    .unwrap();
+    let first = remote.open_for_sync(id, None).await.unwrap();
+    let sync = first.sync.unwrap();
+    assert!(sync.access.snapshot_limit);
+    let page = sync.snapshot.unwrap();
+    assert_eq!(page.messages[0]["entryId"], "previous");
+    let connection = remote.subscribe_snapshot(&sync.access, page).await.unwrap();
+    let saved = connection.checkpoint().unwrap();
+    drop(connection);
+    let saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    let reopened = remote.open_for_sync(id, Some(&saved)).await.unwrap();
+    let sync = reopened.sync.unwrap();
+    assert!(sync.snapshot.is_none());
+    let restored = remote
+        .resume_checkpoint(&sync.access, &reopened.summary, &saved)
+        .await
+        .unwrap();
+    assert_eq!(restored.messages(), saved.page().messages);
+    let reads = f
+        .owner
+        .command_data::<Value>(id, "get_state", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(
+        reads["messageReads"],
+        json!([["get_messages", null, work_client::MESSAGE_PAGE_SIZE]])
+    );
+    drop(restored);
+    // Another client finishes a turn while this conversation is closed.
+    let mut observer = remote.subscribe(id, saved.page().last_seq).await.unwrap();
+    assert!(remote.prompt(id, "new question").await.unwrap().success);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while observer.next().await.unwrap().unwrap().event_type != "agent_settled" {}
+    })
+    .await
+    .unwrap();
+    drop(observer);
+    let after = remote.open_for_sync(id, Some(&saved)).await.unwrap();
+    let sync = after.sync.unwrap();
+    assert!(sync.snapshot.is_none());
+    let restored = remote
+        .resume_checkpoint(&sync.access, &after.summary, &saved)
+        .await
+        .unwrap();
+    assert_eq!(
+        restored
+            .messages()
+            .iter()
+            .map(|m| m["entryId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["previous", "question", "message-1"]
+    );
+    assert_eq!(restored.projection().cursor, Some(after.summary.last_seq));
+    assert!(restored.latest_settlement().is_some());
+    let reads = f
+        .owner
+        .command_data::<Value>(id, "get_state", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(
+        reads["messageReads"],
+        json!([
+            ["get_messages", null, work_client::MESSAGE_PAGE_SIZE],
+            [
+                "get_message_window",
+                "previous",
+                work_client::MESSAGE_PAGE_SIZE
+            ]
+        ])
+    );
+    drop(restored);
+    f.owner.close_idle_session(id).await.unwrap();
+    let replacement = remote.open_for_sync(id, Some(&saved)).await.unwrap();
+    let page = replacement.sync.unwrap().snapshot.unwrap();
+    assert_ne!(saved.page().event_epoch, page.event_epoch);
+    remote.logout().await.unwrap();
+    assert!(remote.open_for_sync(id, Some(&saved)).await.is_err());
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn remote_turn_reads_only_entries_after_the_persisted_tail() {
+    let f = Fixture::with_first_session("incremental-native-queries-fixture").await;
+    let remote = work_client::WorkspaceClient::Remote(client(&f).await);
+    let id = &f.sessions[0];
+    let mut connection = remote.connect_session(id).await.unwrap();
+    assert!(remote.prompt(id, "new question").await.unwrap().success);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let event = connection.next().await.unwrap().unwrap();
+            if event.wire.event_type == "agent_start" {
+                assert_eq!(connection.messages().last().unwrap()["entryId"], "question");
+            }
+            if event.wire.event_type == "agent_settled" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let reads = f
+        .owner
+        .command_data::<Value>(id, "get_state", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(
+        reads["messageReads"],
+        json!([
+            ["get_messages", null, work_client::MESSAGE_PAGE_SIZE],
+            ["get_message_window", "previous", 1],
+            [
+                "get_message_window",
+                "question",
+                work_client::MESSAGE_PAGE_SIZE
+            ]
+        ])
+    );
+    assert_eq!(
+        connection
+            .messages()
+            .iter()
+            .map(|m| m["entryId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["previous", "question", "message-1"]
+    );
+    let page = connection.message_page_info();
+    assert_eq!(page.first_id.as_deref(), Some("previous"));
+    assert_eq!(page.leaf_id.as_deref(), Some("message-1"));
+    assert!(page.has_more);
+    assert_eq!(page.total, 102);
+    drop(connection);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn native_session_restart_changes_the_snapshot_and_ready_epoch_on_the_same_socket() {
+    let f = Fixture::new().await;
+    let remote = client(&f).await;
+    let id = &f.sessions[0];
+    // Enable idle proof in the isolated host, as in the retirement tests.
+    let projects = remote.projects().await.unwrap();
+    std::fs::write(
+        PathBuf::from(&projects[0].path).join("test-session-deletion"),
+        [],
+    )
+    .unwrap();
+    let mut previous = None;
+    for _ in 0..2 {
+        remote.open_session(id).await.unwrap();
+        let snapshot = remote
+            .snapshot_with_limit(id, work_client::MESSAGE_PAGE_SIZE)
+            .await
+            .unwrap();
+        let epoch = snapshot.event_epoch.unwrap();
+        assert_ne!(epoch, "");
+        assert_ne!(previous.as_ref(), Some(&epoch));
+        let mut stream = remote.subscribe(id, snapshot.last_seq).await.unwrap();
+        let ready = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.event_type, "ready");
+        assert_eq!(ready.data[work_core::api::EVENT_EPOCH_FIELD], epoch);
+        previous = Some(epoch);
+        drop(stream);
+        f.owner.close_idle_session(id).await.unwrap();
+    }
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn preconnected_session_subscribes_from_the_snapshot_and_receives_the_next_turn() {
+    let f = Fixture::new().await;
+    let remote = client(&f).await;
+    let client = work_client::WorkspaceClient::Remote(remote.clone());
+    let id = &f.sessions[0];
+    let (opened, ()) =
+        tokio::try_join!(client.open_session(id), remote.prepare_realtime()).unwrap();
+    assert_eq!(opened.session_id, *id);
+    let access = client.session_access(id).await.unwrap();
+    let mut stream = client
+        .subscribe_open_session(id.clone(), &access)
+        .await
+        .unwrap();
+    assert!(stream.subscription_access().supports_command("prompt"));
+    let cursor = stream.projection().cursor.unwrap_or_default();
+    assert!(client.prompt(id, "after preconnect").await.unwrap().success);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = stream.next().await.unwrap().unwrap();
+            if let Some(seq) = event.wire.seq {
+                assert!(seq > cursor);
+            }
+            if event.wire.event_type == "agent_settled" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    drop(stream);
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -503,6 +721,7 @@ async fn reconnect_notice_on_open_socket_restores_access_and_next_turn() {
             connection.projection().connection,
             work_core::ConnectionState::Reconnecting
         );
+        let before = connection.shared_messages();
         assert_eq!(
             connection.next().await.unwrap().unwrap().wire.event_type,
             "connection_online"
@@ -512,6 +731,10 @@ async fn reconnect_notice_on_open_socket_restores_access_and_next_turn() {
             work_core::ConnectionState::Online
         );
         assert!(connection.subscription_access().supports_command("prompt"));
+        assert!(
+            Arc::ptr_eq(&before, &connection.shared_messages()),
+            "no missed events should require no new snapshot"
+        );
 
         assert!(client.prompt(id, "after reconnect").await.unwrap().success);
         while connection.next().await.unwrap().unwrap().wire.event_type != "agent_settled" {}
@@ -593,8 +816,14 @@ async fn cloned_clients_share_the_sixteenth_socket_and_subscription_lifetime() {
 async fn logout_fences_cached_stream_and_relogin_can_subscribe() {
     let f = Fixture::new().await;
     let client = client(&f).await;
+    assert!(client.realtime_latency().is_none());
     let mut old = client.subscribe(&f.sessions[0], 0).await.unwrap();
     assert_eq!(old.next().await.unwrap().unwrap().event_type, "ready");
+    let mut latency = client.realtime_latency().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), latency.wait_for(Option::is_some))
+        .await
+        .unwrap()
+        .unwrap();
 
     f.owner
         .command::<Value>(
@@ -609,6 +838,13 @@ async fn logout_fences_cached_stream_and_relogin_can_subscribe() {
     let state = client.logout().await.unwrap();
     assert!(!state.authenticated);
 
+    assert!(client.realtime_latency().is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), latency.changed())
+            .await
+            .unwrap()
+            .is_err()
+    );
     let old_result = tokio::time::timeout(Duration::from_secs(3), old.next())
         .await
         .unwrap();

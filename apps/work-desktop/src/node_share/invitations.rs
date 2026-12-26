@@ -61,7 +61,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_share.open || self.node_share.is_background() || !self.is_local_workbench() {
+        if !self.node_share.open
+            || self.node_share.is_background()
+            || !self.is_local_workbench()
+            || !self.relay_available()
+        {
             return;
         }
         if show {

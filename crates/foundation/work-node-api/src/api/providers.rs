@@ -212,6 +212,11 @@ pub struct ProviderReceipt {
     pub requires_restart: bool,
 }
 
+/// The node and browser client must expire the same one-shot login attempt.
+pub const SUBSCRIPTION_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(9 * 60);
+/// Upper bound on a subscription URL accepted by the node and desktop.
+pub const SUBSCRIPTION_URL_LIMIT: usize = 8192;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SubscriptionProvider {
@@ -232,7 +237,7 @@ impl SubscriptionProvider {
             Self::OpenaiCodex => "https://auth.openai.com/oauth/authorize?",
             Self::Antigravity => "https://accounts.google.com/o/oauth2/v2/auth?",
         };
-        url.len() <= 8192
+        url.len() <= SUBSCRIPTION_URL_LIMIT
             && url
                 .bytes()
                 .all(|byte| byte.is_ascii_graphic() && byte != b'#')
@@ -310,6 +315,7 @@ pub enum ModelStreamRequest {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::ProviderAction;
     use serde_json::json;

@@ -189,6 +189,10 @@ void work_mac_observe_visibility(void (*refresh)(void)) {
     });
 }
 
+bool work_mac_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
 bool work_mac_can_animate(void *view) {
     NSWindow *window = ((__bridge NSView *)view).window;
     return !sessionLocked && !NSApp.hidden && window.visible && !window.miniaturized

@@ -39,6 +39,9 @@ impl Shell {
         };
         let outer = div()
             .id(SharedString::from(row.key().to_owned()))
+            .when(self.preferences.minimal_activity, |row| {
+                row.group(MESSAGE_ACTION_GROUP)
+            })
             .when(matches!(row, Row::User { .. }), |row| {
                 row.debug_selector(|| "user-row".into())
             })
@@ -61,6 +64,18 @@ impl Shell {
             };
             return self.message_actions_and_plugins(outer, messages, index, row, cx);
         }
+        let fade = fold.is_some_and(|fold| fold.fade);
+        let progress_message = fold.is_some_and(|fold| fold.progress);
+        let outer = if progress_message {
+            let (button, open) = self.progress_disclosure(row, cx);
+            let outer = outer.child(self.fade_activity(self.activity_branch(button), fade));
+            if !open {
+                return outer;
+            }
+            outer
+        } else {
+            outer
+        };
         let user_avatar = matches!(row, Row::User { .. })
             .then(|| self.conversation_avatar(settings::AvatarRole::User))
             .flatten();
@@ -113,7 +128,7 @@ impl Shell {
                     )
                 },
             )
-            .child(content)
+            .child(self.fade_activity(content, fade && !progress_message))
             .map(|outer| self.message_actions_and_plugins(outer, messages, index, row, cx))
     }
 
@@ -166,7 +181,9 @@ impl Shell {
                     ))
                 })
                 .map(|row| {
-                    if index >= rows.len() {
+                    if self.queue.is_remote_prompt(key) {
+                        row
+                    } else if index >= rows.len() {
                         row.child(self.text(
                             self.tr("已发送 · 等待处理", "Sent · Awaiting processing"),
                             11.0,
@@ -202,7 +219,7 @@ impl Shell {
                 ..
             } => {
                 let body = self
-                    .assistant_body(key, &view.body(source), cx)
+                    .assistant_body(key, &view.answer_body(source), cx)
                     .when(!attachments.is_empty(), |row| {
                         row.child(self.attachment_cards(history, attachments, message_width))
                     });
@@ -290,7 +307,8 @@ impl Shell {
                 },
             )
             .when(!view.nodes.is_empty(), |row| {
-                row.child(self.rich_answer(key, view, cx))
+                row.debug_selector(|| "assistant-body".into())
+                    .child(self.rich_answer(key, view, cx))
             })
     }
 
@@ -302,8 +320,7 @@ impl Shell {
         row: &Row,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let rows = messages.page.rows;
-        let progress = row.is_progress_reply(&rows[index + 1..]);
+        let progress = messages.inline_progress(index);
         let actions = row.reply_target().and_then(|(key, reply)| {
             let fork = reply
                 .entry_id
@@ -312,7 +329,12 @@ impl Shell {
                 .map(|entry| (key, entry));
             let copy =
                 (messages.actions.can_copy(index) && reply.can_copy()).then_some((key, reply));
-            self.reply_actions(fork, copy, progress, cx)
+            self.reply_actions(
+                fork,
+                copy,
+                progress || self.preferences.minimal_activity,
+                cx,
+            )
         });
         let compact = self.preferences.compact;
         if progress {
@@ -364,7 +386,7 @@ impl Shell {
                         .debug_selector(|| "minimal-file-changes".into()),
                 )
                 .children(
-                    self.reply_actions(fork, copy, false, cx)
+                    self.reply_actions(fork, copy, self.preferences.minimal_activity, cx)
                         .map(|actions| actions.mt(px(if compact { 4.0 } else { 6.0 }))),
                 )
         });

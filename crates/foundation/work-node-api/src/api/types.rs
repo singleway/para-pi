@@ -637,8 +637,48 @@ pub struct PendingDialog {
     pub ui: UiDialogPayload,
 }
 
+/// Optional protocol extension on POST /sessions/{id}/open. Old servers ignore
+/// the query and return a plain summary. Never repeat a successful open.
+pub const SESSION_SYNC_QUERY: (&str, &str) = ("sync", "1");
+/// One native page, indexed locally by usize and requested over HTTP as u64.
+pub const MESSAGE_PAGE_LEN: usize = 48;
+pub const MESSAGE_PAGE_SIZE: u64 = MESSAGE_PAGE_LEN as u64;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeCursor {
+    pub owner_epoch: String,
+    pub event_epoch: String,
+    pub after_seq: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct SessionOpening {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<SessionBootstrap>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct SessionBootstrap {
+    pub access: super::SessionAccess,
+    /// Omitted only when the supplied cursor belongs to the current host.
+    pub snapshot: Option<Snapshot>,
+}
+
+/// The native host generation shared by the snapshot and subscription ready payload.
+pub const EVENT_EPOCH_FIELD: &str = "eventEpoch";
+
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub struct Snapshot {
+    /// Opaque identity of the host that owns `lastSeq`. Absent on older nodes and ACP.
+    #[serde(
+        default,
+        rename = "eventEpoch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub event_epoch: Option<String>,
     /// Persisted branch leaf at the snapshot boundary, for pinned timeline reads.
     #[serde(default, rename = "leafId")]
     pub leaf_id: Option<String>,

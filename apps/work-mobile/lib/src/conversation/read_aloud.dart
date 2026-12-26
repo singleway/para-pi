@@ -96,10 +96,12 @@ class ReplyReadAloud extends StatefulWidget {
     required this.synthesize,
     this.sessionId,
     this.replyId,
+    this.controls,
   }) : assert((sessionId == null) == (replyId == null));
 
   final String text;
   final SynthesizeReply synthesize;
+  final Widget Function(bool playing, VoidCallback toggle)? controls;
   final String? sessionId;
   final String? replyId;
 
@@ -161,6 +163,7 @@ class _ReplyReadAloudState extends State<ReplyReadAloud>
   Widget build(BuildContext context) {
     super.build(context);
     final playing = wantKeepAlive;
+    if (widget.controls case final controls?) return controls(playing, _toggle);
     return IconButton(
       tooltip: playing
           ? context.tr('停止朗读', 'Stop reading')

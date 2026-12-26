@@ -174,16 +174,21 @@ pub(super) struct Summary {
 }
 
 impl Summary {
-    fn is_open(&self, reading: &super::transcript::Reading, session: Option<usize>) -> bool {
-        reading.is_open(session, &self.key, self.files.len() <= 3)
+    fn disclosure_key(&self, minimal: bool) -> String {
+        if minimal {
+            format!("minimal/{}", self.key)
+        } else {
+            self.key.clone()
+        }
     }
 
-    pub(super) fn visible_files(
-        &self,
-        reading: &super::transcript::Reading,
-        session: Option<usize>,
-    ) -> usize {
-        if self.is_open(reading, session) {
+    pub(super) fn visible_files(&self, shell: &Shell) -> usize {
+        let minimal = shell.preferences.minimal_activity;
+        if shell.transcript.reading.is_open(
+            shell.session,
+            &self.disclosure_key(minimal),
+            !minimal && self.files.len() <= 3,
+        ) {
             self.files.len()
         } else {
             0
@@ -355,7 +360,7 @@ impl Shell {
             .flex()
             .flex_none()
             .gap_2()
-            .font_family(super::rich_text::CODE_FONT)
+            .font(self.preferences.code_font())
             .child(self.text(format!("+{}", counts.added), 12.0, self.palette.success))
             .child(self.text(format!("−{}", counts.removed), 12.0, self.palette.danger))
     }
@@ -363,7 +368,8 @@ impl Shell {
     pub(super) fn turn_changes_panel(&self, summary: &Summary, cx: &Context<Self>) -> Div {
         let palette = self.palette;
         let n = summary.files.len();
-        let open = summary.is_open(&self.transcript.reading, self.session);
+        let open = summary.visible_files(self) > 0;
+        let minimal = self.preferences.minimal_activity;
         let title = if self.preferences.locale == super::settings::Locale::ZhCn {
             format!("已更改 {n} 个文件")
         } else if n == 1 {
@@ -379,29 +385,30 @@ impl Shell {
                 (!f.incomplete).then_some(sum + f.counts)
             });
         let header = self
-            .activity_disclosure("turn-changes", &summary.key, open, cx)
+            .activity_disclosure("turn-changes", &summary.disclosure_key(minimal), open, cx)
+            .debug_selector(|| "turn-changes".into())
             .w_full()
             .px_3()
             .gap_2()
             .child(icon("file-diff", 14.0, palette.muted))
             .child(
-                self.text(title, 13.0, palette.text)
-                    .font_weight(FontWeight::MEDIUM),
+                self.text(
+                    title,
+                    if minimal {
+                        self.preferences.activity_size()
+                    } else {
+                        13.0
+                    },
+                    palette.text,
+                )
+                .font_weight(FontWeight::MEDIUM),
             )
             .when(repeated && total.is_some(), |row| {
                 row.child(self.text(self.tr("累计", "Total edits"), 11.0, palette.muted))
             })
             .when_some(total, |row, c| row.child(self.change_counts(c)))
             .child(div().flex_1())
-            .child(icon(
-                if open {
-                    "chevron-down"
-                } else {
-                    "chevron-right"
-                },
-                12.0,
-                palette.muted,
-            ));
+            .child(self.activity_arrow(&summary.disclosure_key(minimal), open, 12.0));
         div()
             .w_full()
             .min_w_0()
@@ -428,6 +435,7 @@ impl Shell {
                             path.rsplit_once(['/', '\\']).unwrap_or(("", path.as_str()));
                         let row = self
                             .button(("turn-change-file", i), "")
+                            .debug_selector(|| "turn-change-file".into())
                             .flex_1()
                             .min_w_0()
                             .h(px(30.0))

@@ -3,6 +3,7 @@
 use std::{
     cell::{OnceCell, RefCell},
     ops::Range,
+    path::Path,
     rc::Rc,
 };
 
@@ -21,12 +22,20 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::theme::Palette;
 
 #[derive(Clone)]
+pub(super) struct FileActionLabels {
+    pub(super) copy_path: SharedString,
+    pub(super) reveal: SharedString,
+    pub(super) open: SharedString,
+}
+
+#[derive(Clone)]
 pub(super) struct SelectionFragments {
     palette: Palette,
     state: Rc<OnceCell<Entity<Selection>>>,
     fragments: Rc<RefCell<Vec<Fragment>>>,
     link_target: LinkTarget,
     open_external_label: SharedString,
+    file_actions: FileActionLabels,
 }
 
 #[derive(Clone, Copy)]
@@ -242,12 +251,15 @@ impl Selection {
 pub(super) struct SelectableRegion {
     contents: AnyElement,
     fragments: SelectionFragments,
+    state_key: SharedString,
 }
 
 impl SelectableRegion {
     pub(super) fn new(
+        state_key: impl Into<SharedString>,
         palette: Palette,
         open_external_label: impl Into<SharedString>,
+        file_actions: FileActionLabels,
         contents: impl FnOnce(SelectionFragments) -> AnyElement,
     ) -> Self {
         let fragments = SelectionFragments {
@@ -256,23 +268,29 @@ impl SelectableRegion {
             fragments: Rc::new(RefCell::new(Vec::new())),
             link_target: LinkTarget::External,
             open_external_label: open_external_label.into(),
+            file_actions,
         };
         Self {
             contents: contents(fragments.clone()),
             fragments,
+            state_key: state_key.into(),
         }
     }
 }
 
 impl RenderOnce for SelectableRegion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state("text-selection", cx, |_, cx| Selection {
-            focus: cx.focus_handle(),
-            endpoints: None,
-            drag: None,
-            pending_link: None,
-            hovered_link: None,
-        });
+        let state = window.use_keyed_state(
+            SharedString::from(format!("text-selection/{}", self.state_key)),
+            cx,
+            |_, cx| Selection {
+                focus: cx.focus_handle(),
+                endpoints: None,
+                drag: None,
+                pending_link: None,
+                hovered_link: None,
+            },
+        );
         let focus = state.read(cx).focus.clone();
         let _ = self.fragments.state.set(state.clone());
         let key_state = state.clone();
@@ -492,6 +510,7 @@ impl SelectionFragments {
         let tooltip_links = links.clone();
         let context_links = links.clone();
         let open_external_label = self.open_external_label.clone();
+        let file_actions = self.file_actions.clone();
         let tooltip_state = state.clone();
         let context_state = state.clone();
         div()
@@ -667,19 +686,47 @@ impl SelectionFragments {
                 let Some(index) = link_at(&context_layout, links, window.mouse_position()) else {
                     return menu;
                 };
-                let LinkRef::Url(url) = &links[index].1 else {
-                    return menu;
-                };
+                let target = links[index].1.clone();
                 context_state.update(cx, |selection, cx| {
                     selection.pending_link = None;
                     selection.hovered_link = None;
                     cx.notify();
                 });
-                let url = url.clone();
-                menu.item(
-                    PopupMenuItem::new(open_external_label.clone())
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                )
+                match target {
+                    LinkRef::Url(url) => menu.item(
+                        PopupMenuItem::new(open_external_label.clone())
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    ),
+                    LinkRef::File(path) => {
+                        let exists = Path::new(&path).exists();
+                        let copy = path.clone();
+                        let reveal_path = path.clone();
+                        let open_path = path.clone();
+                        menu.item(PopupMenuItem::new(file_actions.copy_path.clone()).on_click(
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new(file_actions.reveal.clone())
+                                .disabled(!exists)
+                                .on_click(move |_, _, cx| {
+                                    if exists {
+                                        cx.reveal_path(Path::new(&reveal_path));
+                                    }
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(file_actions.open.clone())
+                                .disabled(!exists)
+                                .on_click(move |_, _, cx| {
+                                    if exists {
+                                        cx.open_with_system(Path::new(&open_path));
+                                    }
+                                }),
+                        )
+                    }
+                }
             })
             .into_any_element()
     }
@@ -756,9 +803,17 @@ mod tests {
                     .text_size(px(16.))
                     .line_height(px(24.))
                     .child(div().debug_selector(|| "test-link".into()).child(
-                        SelectableRegion::new(palette, "Open externally", |fragments| {
-                            Link(fragments).into_any_element()
-                        }),
+                        SelectableRegion::new(
+                            "test-link",
+                            palette,
+                            "Open externally",
+                            FileActionLabels {
+                                copy_path: "Copy Path".into(),
+                                reveal: "Reveal in File Manager".into(),
+                                open: "Open".into(),
+                            },
+                            |fragments| Link(fragments).into_any_element(),
+                        ),
                     ))
             }
         }

@@ -17,6 +17,35 @@ class QuestionSummaryPage {
   final String? nextBeforeId;
 }
 
+// Only a persisted snapshot boundary can be used as an opaque window cursor.
+// Older hosts without all three fields still support larger snapshots.
+({String leaf, String before})? _snapshotHistoryCursor(
+  Json data,
+  List<Json> messages,
+) {
+  final leaf = data['leafId'];
+  final first = data['firstId'];
+  if (leaf is! String ||
+      !_validHistoryId(leaf) ||
+      first is! String ||
+      messages.isEmpty ||
+      first != messages.first['entryId'] ||
+      data['lastId'] != messages.last['entryId']) {
+    return null;
+  }
+  final ids = <String>{};
+  for (final m in messages) {
+    final id = m['entryId'];
+    if (id is! String ||
+        !_validHistoryId(id) ||
+        id.startsWith('anonymous-') ||
+        !ids.add(id)) {
+      return null;
+    }
+  }
+  return (leaf: leaf, before: first);
+}
+
 class HistoricalMessagePage {
   const HistoricalMessagePage._(
     this.messages,
@@ -27,6 +56,44 @@ class HistoricalMessagePage {
   final List<Json> messages;
   final String? nextBeforeId;
   final String? nextAfterId;
+
+  /// Bridge back to the live timeline only at its exact persisted boundary.
+  /// Overlapping rows from the live snapshot win over window copies.
+  HistoricalMessagePage? beforeSnapshot(String before) {
+    final index = messages.indexWhere(
+      (message) => message['entryId'] == before,
+    );
+    if (index < 0) return null;
+    return HistoricalMessagePage._(
+      messages.sublist(0, index),
+      nextBeforeId,
+      null,
+    );
+  }
+
+  /// Adjacent windows share a pinned leaf. Refuse overlap instead of silently
+  /// skipping a range or looping on a cursor returned by an older host.
+  HistoricalMessagePage extend(
+    HistoricalMessagePage page, {
+    required bool earlier,
+  }) {
+    page.checkDisjoint(messages.map((m) => m['entryId']).toSet());
+    return HistoricalMessagePage._(
+      earlier
+          ? [...page.messages, ...messages]
+          : [...messages, ...page.messages],
+      earlier ? page.nextBeforeId : nextBeforeId,
+      earlier ? nextAfterId : page.nextAfterId,
+    );
+  }
+}
+
+extension HistoryPageValidation on HistoricalMessagePage {
+  void checkDisjoint(Set<Object?> ids) {
+    if (messages.any((m) => ids.contains(m['entryId']))) {
+      throw const NodeException('Overlapping history window.', status: 409);
+    }
+  }
 }
 
 extension WorkNodeHistoryReads on WorkNode {
@@ -80,7 +147,7 @@ extension WorkNodeHistoryReads on WorkNode {
     );
   }
 
-  Future<HistoricalMessagePage> historicalMessages(
+  Future<HistoricalMessagePage> _historicalMessages(
     String sessionId, {
     required String leafId,
     String? anchorId,

@@ -138,6 +138,8 @@ fn failure_and_interruption_retain_partial_work() {
                 output_tokens: None,
                 cache_read_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
+                total_tokens: None,
             }),
         },
     ));

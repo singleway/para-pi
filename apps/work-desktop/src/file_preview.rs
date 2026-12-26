@@ -16,29 +16,14 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 use image::ImageFormat;
-use work_viewmodel::conversation::markdown::{self, MarkdownView};
+#[cfg(test)]
+use work_viewmodel::conversation::markdown;
 
 use super::{Contents, Route, Shell, split_source_path};
 use crate::shell::{
+    document_preview::{Document, Format as TextPreview},
     message_attachments::{PreviewLink, image_viewer::ImageEntry, original_raster},
-    static_html,
 };
-
-#[derive(Clone, Copy)]
-pub(super) enum TextPreview {
-    Markdown,
-    Html,
-}
-
-impl TextPreview {
-    pub(super) fn for_path(path: &str) -> Option<Self> {
-        match work_viewmodel::source_language::from_path(path)? {
-            "markdown" => Some(Self::Markdown),
-            "html" => Some(Self::Html),
-            _ => None,
-        }
-    }
-}
 
 fn extension(path: &str) -> Option<String> {
     Some(Path::new(path).extension()?.to_str()?.to_ascii_lowercase())
@@ -53,6 +38,20 @@ pub(super) fn image_format(path: &str) -> Option<ImageFormat> {
         "bmp" => Some(ImageFormat::Bmp),
         _ => None,
     }
+}
+
+// Paths in answers belong to the executing node, even when they are absolute.
+// Keep them intact for checkout validation and never resolve them on the viewer.
+pub(in crate::shell) fn answer_image_path(source: &str) -> Option<String> {
+    let path = percent_encoding::percent_decode_str(source.split(['?', '#']).next()?)
+        .decode_utf8()
+        .ok()?;
+    let file = super::FileReference::parse(&path)?;
+    if file.line.is_some() || file.path.starts_with("//") {
+        return None;
+    }
+    image_format(&file.path)?;
+    Some(file.path)
 }
 
 fn document_image_path(document: &str, source: &str) -> Option<String> {
@@ -106,7 +105,7 @@ impl ImagePreview {
 
 pub(super) struct Preview {
     source: SharedString,
-    view: Option<MarkdownView>,
+    view: Option<Document>,
     _load: Task<()>,
 }
 
@@ -135,13 +134,12 @@ impl Shell {
         let sequence = self.files.sequence;
         let text = source.clone();
         let path = file.path.clone();
+        #[cfg(target_os = "linux")]
+        if matches!(format, TextPreview::Html | TextPreview::Svg) {
+            self.ensure_gtk_events(cx);
+        }
         let work = cx.background_executor().spawn(async move {
-            match format {
-                TextPreview::Markdown => {
-                    markdown::present_document(&text, |source| document_image_path(&path, source))
-                }
-                TextPreview::Html => static_html::present(&text),
-            }
+            format.present(&text, |source| document_image_path(&path, source))
         });
         self.files.preview = Some(Preview {
             source,
@@ -218,30 +216,7 @@ impl Shell {
         else {
             return self.file_loading_panel();
         };
-        if view.nodes.is_empty() {
-            return self.project_note(self.tr("没有可预览的内容。", "Nothing to preview."), false);
-        }
-        let keyboard = self.project_keyboard_enabled();
-        let key = "project-rendered-text";
-        let content = match &self.files.route {
-            Some(Route::Source(path))
-                if matches!(TextPreview::for_path(path), Some(TextPreview::Markdown)) =>
-            {
-                self.preview_markdown(key, view, keyboard)
-                    .into_any_element()
-            }
-            _ => self
-                .render_markdown(key, view, false, keyboard)
-                .into_any_element(),
-        };
-        div()
-            .id("project-text-preview")
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .overflow_y_scroll()
-            .child(div().p_4().min_w_0().child(content))
-            .into_any_element()
+        self.document_preview("project-text-preview", view)
     }
 
     pub(in crate::shell) fn preview_image_source(&self, path: &str) -> Option<(String, u64)> {
@@ -450,6 +425,35 @@ mod tests {
     use work_viewmodel::conversation::markdown::Node;
 
     #[test]
+    fn answer_images_keep_checkout_paths_and_reject_non_images_and_unsafe_targets() {
+        assert_eq!(
+            answer_image_path("/repo/图.png").as_deref(),
+            Some("/repo/图.png")
+        );
+        assert_eq!(
+            answer_image_path(r"C:\repo\plot.jpg").as_deref(),
+            Some("C:/repo/plot.jpg")
+        );
+        for source in [
+            "../private.png",
+            "a/%2e%2e/b.png",
+            "bad%00.png",
+            "file:///a.png",
+            "//other/x.png",
+            r"\\server\share\x.png",
+            "https://user@host/x.png",
+            "data:image/png,xx.png",
+            "a/.rpi/secret.png",
+            "a/.env/file.png",
+            "target/x.png",
+            "notes.txt",
+            "a.png:3",
+        ] {
+            assert_eq!(answer_image_path(source), None, "{source}");
+        }
+    }
+
+    #[test]
     fn document_images_stay_in_the_project() {
         let resolve = |source| document_image_path("docs/intro.md", source);
         assert_eq!(resolve("./demo.png").as_deref(), Some("docs/demo.png"));
@@ -475,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn only_document_previews_resolve_project_images() {
+    fn default_markdown_leaves_project_images_unresolved() {
         let text =
             "![ParaPi 深色界面](../assets/screen.png)\n\n![变更面板](https://example.org/diff.png)";
         let view =

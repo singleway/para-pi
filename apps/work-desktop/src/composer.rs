@@ -729,7 +729,7 @@ impl Shell {
                 input
                     .h_full()
                     .tab_index(0)
-                    .font_family(super::rich_text::CODE_FONT)
+                    .font(self.preferences.code_font())
             })
             .px(px(4.0))
             .when(field == InputField::SettingsJson, |input| input.px_3())
@@ -2115,6 +2115,7 @@ mod tests {
                     tool_call_id: None,
                     thinking_boundary: None,
                     compaction_active: None,
+                    output_tokens: None,
                     observed_at: std::time::Instant::now(),
                 });
                 assert!(shell.draft_text_attachment_available());

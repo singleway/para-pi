@@ -39,11 +39,7 @@ impl NodeAction {
         };
         let views = workbench.read(cx).nodes().to_vec();
         let (address, identity) = match &self {
-            Self::Disconnect(target) => {
-                Workbench::disconnect(target.clone(), window, cx);
-                return;
-            }
-            Self::Remove(target) => {
+            Self::Disconnect(target) | Self::Remove(target) => {
                 let shell = target.read(cx);
                 if !views.contains(target)
                     || shell.node.as_ref().is_none_or(crate::data::Node::is_local)
@@ -66,8 +62,12 @@ impl NodeAction {
                 (Some(address.clone()), identity.clone())
             }
         };
-        let Ok(history) = node_connection::forget_node(address.as_deref(), identity.as_deref())
-        else {
+        let Ok(history) = node_connection::update_saved_node(
+            address.as_deref(),
+            identity.as_deref(),
+            matches!(self, Self::Disconnect(_)),
+            cx,
+        ) else {
             workbench.read(cx).active().update(cx, |shell, cx| {
                 shell.show_workbench_notice(
                     shell.tr(
@@ -86,7 +86,7 @@ impl NodeAction {
                 cx.notify();
             });
         }
-        if let Self::Remove(target) = self {
+        if let Self::Remove(target) | Self::Disconnect(target) = self {
             Workbench::disconnect(target, window, cx);
         }
     }

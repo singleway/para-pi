@@ -26,6 +26,16 @@ static void sendCommand(NSWindow *window, NSString *key, unsigned short code) {
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
 }
 
+static void doubleClickAddress(NSTextField *address) {
+    NSWindow *window = address.window;
+    NSPoint point = [address convertPoint:NSMakePoint(18, NSMidY(address.bounds)) toView:nil];
+    for (NSNumber *type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+        [NSApp sendEvent:[NSEvent mouseEventWithType:type.unsignedIntegerValue location:point
+            modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+            context:nil eventNumber:0 clickCount:2 pressure:1]];
+    }
+}
+
 static void checkAddressEditing(WorkBrowser *browser) {
     NSWindow *window = browser.window;
     [window makeKeyAndOrderFront:nil];
@@ -37,6 +47,11 @@ static void checkAddressEditing(WorkBrowser *browser) {
     IMP original = method_setImplementation(method, (IMP)privateBoard);
     assert(testBoard && NSPasteboard.generalPasteboard == testBoard);
     NSString *url = browser.page.URL.absoluteString;
+    editor.selectedRange = NSMakeRange(3, 0);
+    doubleClickAddress(browser.address);
+    assert(NSEqualRanges(editor.selectedRange, NSMakeRange(0, url.length)));
+    sendCommand(window, @"c", 8);
+    assert([[testBoard stringForType:NSPasteboardTypeString] isEqualToString:url]);
     editor.selectedRange = NSMakeRange(0, 0);
     sendCommand(window, @"a", 0);
     assert(NSEqualRanges(editor.selectedRange, NSMakeRange(0, url.length)));
@@ -90,12 +105,16 @@ static void gesture(void *view, NSString *script, NSString *args) {
     assert(succeeded);
 }
 
-static NSData *snapshot(void *view) {
+static NSData *snapshotWith(void *view, double scale, bool fullPage) {
     completed = NO;
-    work_browser_snapshot(view, NULL, finish);
+    work_browser_snapshot(view, scale, fullPage, 16000000, 16384, NULL, finish);
     waitFor(^BOOL { return completed; });
     assert(succeeded && captured.length > 100);
     return captured;
+}
+
+static NSData *snapshot(void *view) {
+    return snapshotWith(view, 1.0, false);
 }
 
 static id evaluate(WKWebView *page, NSString *script) {
@@ -371,6 +390,16 @@ int main(int argc, const char **argv) {
         NSString *script = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:NULL];
         assert(script);
         NSData *first = snapshot(view);
+        NSData *scaled = snapshotWith(view, 2.0, false);
+        NSData *full = snapshotWith(view, 1.0, true);
+        NSBitmapImageRep *baseImage = [[NSBitmapImageRep alloc] initWithData:first];
+        NSBitmapImageRep *scaledImage = [[NSBitmapImageRep alloc] initWithData:scaled];
+        NSBitmapImageRep *fullImage = [[NSBitmapImageRep alloc] initWithData:full];
+        assert(baseImage && scaledImage && fullImage);
+        assert(scaledImage.pixelsWide == baseImage.pixelsWide * 2 &&
+               scaledImage.pixelsHigh == baseImage.pixelsHigh * 2);
+        assert(fullImage.pixelsWide == baseImage.pixelsWide &&
+               fullImage.pixelsHigh > baseImage.pixelsHigh);
         gesture(view, script, @"{kind:'click',x:20,y:20,width:390,height:440}");
         gesture(view, script, @"{kind:'scroll',dx:0,dy:900}");
         NSData *second = snapshot(view);

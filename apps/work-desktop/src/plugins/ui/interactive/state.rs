@@ -75,17 +75,42 @@ impl StateField {
 
     pub(super) fn value(self, shell: &Shell, token: &Arc<()>) -> Value {
         match self {
-            Self::Session => shell
-                .session
-                .and_then(|index| shell.snapshot.sessions.get(index))
-                .filter(|session| !session.deleted && !session.project_removed)
-                .map_or(Value::Null, |session| {
-                    json!({
-                        "id": session.id, "projectId": session.project_id,
-                        "title": bounded_text(&session.title, 512),
-                        "activity": session.activity, "archived": session.archived,
-                    })
-                }),
+            Self::Session => {
+                let Some(index) = shell.session else {
+                    return Value::Null;
+                };
+                let Some(session) = shell
+                    .snapshot
+                    .sessions
+                    .get(index)
+                    .filter(|session| !session.deleted && !session.project_removed)
+                else {
+                    return Value::Null;
+                };
+                let run_stats = shell
+                    .runtime
+                    .run_stats
+                    .get(&index)
+                    .map(|tracker| tracker.snapshot())
+                    .map(|stats| {
+                        json!({
+                            "running": stats.running,
+                            "ttftMs": stats.ttft_ms,
+                            "latencyMs": stats.latency_ms,
+                            "outputTps": stats.output_tps,
+                            "outputTpsEstimated": stats.output_tps_estimated,
+                            "rollingTpm": stats.rolling_tpm,
+                            "outputTokens": stats.output_tokens,
+                            "reasoningTokens": stats.reasoning_tokens,
+                        })
+                    });
+                json!({
+                    "id": session.id, "projectId": session.project_id,
+                    "title": bounded_text(&session.title, 512),
+                    "activity": session.activity, "archived": session.archived,
+                    "runStats": run_stats,
+                })
+            }
             Self::Workspace => {
                 let project = shell.project.and_then(|index| shell.snapshot.projects.get(index))
                     .filter(|project| !project.removed)

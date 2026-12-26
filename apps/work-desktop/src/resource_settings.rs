@@ -1152,9 +1152,9 @@ impl Shell {
         let tools = (!downloads).then(|| self.catalog_tools(tab, cx));
         let compact = width < 560.;
         let body = div()
-            .when(!downloads, |body| {
-                body.child(self.resource_category_tabs(tab, cx))
-            })
+            // Keep the category row mounted while the downloads view is active.
+            // It anchors the page and prevents a vertical jump when switching views.
+            .child(self.resource_category_tabs(tab, cx))
             .child(self.resource_navigation(tab, tools, cx))
             .when(!downloads, |body| {
                 body.child(self.resource_toolbar(tab, width, window, cx))

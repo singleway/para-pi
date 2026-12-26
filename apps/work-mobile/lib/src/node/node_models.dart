@@ -182,6 +182,7 @@ class SessionSnapshot {
   const SessionSnapshot({
     required this.sessionId,
     this.syncedAt,
+    this.historyCursor,
     this.status,
     this.pendingResume = false,
     this.latestSettlement,
@@ -195,6 +196,7 @@ class SessionSnapshot {
   factory SessionSnapshot._fromJson(Json json, {DateTime? syncedAt}) {
     final dialogs = _array(json['pendingDialogs'] ?? const [], _object);
     final legacyDialog = json['pendingDialog'];
+    final messages = _array(json['messages'] ?? const [], _object);
     return SessionSnapshot(
       syncedAt: syncedAt,
       sessionId: _string(json['sessionId']),
@@ -204,7 +206,8 @@ class SessionSnapshot {
           ? _object(json['latestSettlement'])
           : null,
       lastSeq: _integer(json['lastSeq'] ?? 0),
-      messages: _array(json['messages'] ?? const [], _object),
+      messages: messages,
+      historyCursor: _snapshotHistoryCursor(json, messages),
       events: _array(json['events'] ?? const [], (value) {
         final record = _object(value);
         final event = _object(record['event']);
@@ -222,6 +225,7 @@ class SessionSnapshot {
   }
 
   final DateTime? syncedAt;
+  final ({String leaf, String before})? historyCursor;
   final String sessionId;
   final String? status;
   final bool pendingResume;

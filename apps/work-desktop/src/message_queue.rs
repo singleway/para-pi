@@ -480,6 +480,13 @@ struct ImmediateMessage {
 
 impl ImmediateMessage {
     fn new(id: &str, text: &str, files: Vec<Attachment>) -> Self {
+        Self {
+            id: id.to_owned(),
+            row: Self::row(format!("immediate/{id}"), text, files),
+        }
+    }
+
+    fn row(key: String, text: &str, files: Vec<Attachment>) -> Row {
         let mut text = skill_prompt::preview(text).into_owned();
         let attachments = if files.is_empty() {
             message_attachments::user_attachments(&mut text, Vec::new())
@@ -489,19 +496,36 @@ impl ImmediateMessage {
                 .map(message_attachments::UserAttachment::from)
                 .collect()
         };
-        Self {
-            id: id.to_owned(),
-            row: Row::User {
-                key: format!("immediate/{id}"),
-                durable_key: false,
-                entry_id: None,
-                sent_time: None,
-                view: super::transcript_rows::MessageMarkdown::new(markdown::present(&text)),
-                text,
-                attachments,
-            },
+        Row::User {
+            key,
+            durable_key: false,
+            entry_id: None,
+            sent_time: None,
+            view: super::transcript_rows::MessageMarkdown::new(markdown::present(&text)),
+            text,
+            attachments,
         }
     }
+}
+
+// A direct remote send has no reserved queue ID. This row is only a visual
+// placeholder. Only the acknowledgement/receipt state machine can clear a draft.
+struct RemotePrompt {
+    session: usize,
+    previous_user: Option<String>,
+    row: Row,
+}
+
+fn last_user(history: &[Value]) -> Option<String> {
+    history
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, message)| {
+            let role = message.get("role").or_else(|| message.get("kind"))?;
+            (role == "user" && work_client::extension_notice(message).is_none())
+                .then(|| work_viewmodel::transcript::history_id(message, index))
+        })
 }
 
 #[derive(Default)]
@@ -520,6 +544,7 @@ pub(super) struct Panel {
     // The mounted swatches own the payloads, so hiding them releases the bytes.
     node_images: RefCell<HashMap<(String, usize), Weak<PromptBlock>>>,
     immediate: Vec<ImmediateMessage>,
+    remote_prompt: Option<RemotePrompt>,
     read: Option<AbortHandle>,
     read_revision: u64,
     read_failed: bool,
@@ -562,6 +587,7 @@ impl Panel {
     }
 
     pub(super) fn forget_session(&mut self, snapshot: &crate::data::Snapshot, index: usize) {
+        self.clear_remote_prompt(index);
         self.workers.remove(&index);
         self.deferred.remove(&index);
         self.recalls.remove(&index);
@@ -849,8 +875,37 @@ impl Panel {
         })
     }
 
+    pub(super) fn preview_remote_prompt(&mut self, index: usize, draft: &Draft, history: &[Value]) {
+        let key = format!("remote-prompt/{index}/{}", draft.input.revision);
+        let row = ImmediateMessage::row(key, &draft.message(), draft.attachments.clone());
+        self.remote_prompt = Some(RemotePrompt {
+            session: index,
+            previous_user: last_user(history),
+            row,
+        });
+    }
+
+    pub(super) fn clear_remote_prompt(&mut self, index: usize) {
+        if self
+            .remote_prompt
+            .as_ref()
+            .is_some_and(|p| p.session == index)
+        {
+            self.remote_prompt = None;
+        }
+    }
+
+    pub(super) fn is_remote_prompt(&self, key: &str) -> bool {
+        self.remote_prompt
+            .as_ref()
+            .is_some_and(|p| p.row.key() == key)
+    }
+
     pub(super) fn immediate_rows(&self) -> impl Iterator<Item = &Row> + Clone {
-        self.immediate.iter().map(|item| &item.row)
+        self.remote_prompt
+            .iter()
+            .map(|p| &p.row)
+            .chain(self.immediate.iter().map(|item| &item.row))
     }
 
     fn show_immediate(&mut self, id: &str, message: QueuedMessage, history: &[Value]) {
@@ -971,6 +1026,7 @@ impl Panel {
         self.node_images.get_mut().clear();
         self.snapshot = None;
         self.immediate.clear();
+        self.remote_prompt = None;
         self.read_failed = false;
         self.cancel_read();
     }
@@ -991,6 +1047,18 @@ impl Panel {
     }
 
     pub(super) fn observe(&mut self, index: usize, frame: &SessionFrame) {
+        // A user echo or refreshed start snapshot can beat the send ACK.
+        // Never match by text: consecutive identical prompts are legitimate.
+        if let Some(prompt) = self.remote_prompt.as_ref().filter(|p| p.session == index)
+            && (frame.event == "agent_settled"
+                || matches!(
+                    frame.event.as_str(),
+                    "agent_start" | "message_start" | "message_end" | "connection_online" | ""
+                ) && last_user(&frame.history)
+                    .is_some_and(|user| Some(&user) != prompt.previous_user.as_ref()))
+        {
+            self.remote_prompt = None;
+        }
         if (frame.projection.connection != ConnectionState::Online
             || matches!(
                 frame.event.as_str(),
@@ -2457,6 +2525,43 @@ mod tests {
 
     #[cfg(feature = "ui-tests")]
     #[gpui::test]
+    fn remote_prompt_is_visible_in_an_empty_transcript_before_ack(cx: &mut gpui::TestAppContext) {
+        use crate::{Workbench, data::Snapshot};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let mut snapshot = Snapshot::fixture();
+            snapshot.history = Default::default();
+            let view = cx.new(|cx| Shell::new(snapshot, None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(960.), px(740.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("user-row").is_none());
+        cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                let index = shell.session.unwrap();
+                let draft = shell.drafts.edit(DraftKey::Session(index));
+                draft.input.replace(None, "First remote message");
+                shell.queue.preview_remote_prompt(index, draft, &[]);
+                draft.begin(true, "prompt", None, None);
+                shell.repaint_transcript(cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("user-row").unwrap().size.height > px(0.));
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
     fn goal_and_queue_share_the_composer_without_sharing_scroll_or_count(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -2682,19 +2787,8 @@ mod tests {
         assert!(panel.blocks_composer_send(0));
     }
 
-    #[test]
-    fn live_delivery_removes_only_its_queue_entry_and_survives_a_stale_read() {
-        let stale: QueueSnapshot = serde_json::from_value(json!({
-            "count": 2,
-            "items": [
-                {"entryId":"sent", "queue":"followUp", "text":"Same text", "status":"queued"},
-                {"entryId":"next", "queue":"followUp", "text":"Same text", "status":"queued"}
-            ]
-        }))
-        .unwrap();
-        let mut panel = Panel::default();
-        panel.replace_snapshot(stale.clone(), &[], true);
-        let mut frame = SessionFrame {
+    fn sent_message_frame() -> SessionFrame {
+        SessionFrame {
             session_id: "session".into(),
             history: vec![json!({"entryId":"sent", "role":"user", "content":"Same text"})].into(),
             message_page: Default::default(),
@@ -2707,8 +2801,53 @@ mod tests {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             observed_at: std::time::Instant::now(),
-        };
+        }
+    }
+
+    #[test]
+    fn remote_prompt_survives_old_frames_and_is_replaced_once_even_before_ack() {
+        let mut panel = Panel::default();
+        let mut draft = Draft::default();
+        draft.input.replace(None, "Same text");
+        let mut frame = sent_message_frame();
+        panel.preview_remote_prompt(0, &draft, &frame.history);
+        draft.begin(true, "prompt", None, None);
+        frame.event = "agent_start".into();
+        panel.observe(0, &frame);
+        assert!(
+            matches!(panel.immediate_rows().next(), Some(Row::User { text, entry_id: None, durable_key: false, .. }) if text == "Same text")
+        );
+        frame.event = "message_start".into();
+        std::sync::Arc::make_mut(&mut frame.history)
+            .push(json!({"entryId":"second", "role":"user", "content":"Same text"}));
+        panel.observe(1, &frame);
+        assert_eq!(panel.immediate_rows().count(), 1);
+        panel.observe(0, &frame);
+        assert_eq!(panel.immediate_rows().count(), 0);
+        assert!(draft.pending().submitting);
+        draft.accept();
+        panel.observe(0, &frame);
+        assert_eq!(panel.immediate_rows().count(), 0);
+        panel.preview_remote_prompt(0, &draft, &frame.history);
+        panel.select();
+        assert_eq!(panel.immediate_rows().count(), 0);
+    }
+
+    #[test]
+    fn live_delivery_removes_only_its_queue_entry_and_survives_a_stale_read() {
+        let stale: QueueSnapshot = serde_json::from_value(json!({
+            "count": 2,
+            "items": [
+                {"entryId":"sent", "queue":"followUp", "text":"Same text", "status":"queued"},
+                {"entryId":"next", "queue":"followUp", "text":"Same text", "status":"queued"}
+            ]
+        }))
+        .unwrap();
+        let mut panel = Panel::default();
+        panel.replace_snapshot(stale.clone(), &[], true);
+        let mut frame = sent_message_frame();
         panel.observe(0, &frame);
         assert_eq!(panel.pending_count(), Some(1));
         assert!(panel.node_item("sent").is_none());
@@ -3432,6 +3571,7 @@ mod tests {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             observed_at: std::time::Instant::now(),
         };
         frame.projection.phase = RunPhase::Settled(SettlementOutcome::Interrupted);
@@ -3476,6 +3616,7 @@ mod tests {
             tool_call_id: None,
             thinking_boundary: None,
             compaction_active: None,
+            output_tokens: None,
             observed_at: std::time::Instant::now(),
         };
         frame.projection.cursor = Some(12);

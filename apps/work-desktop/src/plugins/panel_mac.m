@@ -39,17 +39,74 @@ static void withPanelRules(void (^completion)(WKContentRuleList *)) {
 }
 
 @interface WorkPanelPage : WKWebView
+@property(nonatomic) BOOL editingEnabled;
+@property(nonatomic, strong) NSMenu *editMenu;
+@property(nonatomic, strong) NSUndoManager *editHistory;
+- (BOOL)handleEditKey:(NSEvent *)event;
 @end
 
 @implementation WorkPanelPage
-- (void)rightMouseDown:(NSEvent *)event { (void)event; }
+// WebKit registers undo operations with its responder. Keep histories private
+// even when two plugin panels share a window with the workbench editor.
+- (NSUndoManager *)undoManager {
+    if (!_editHistory) _editHistory = [NSUndoManager new];
+    return _editHistory;
+}
+
+- (BOOL)ownsEditorInWindow:(NSWindow *)window {
+    if (!self.editingEnabled || !window || window != self.window || self.hiddenOrHasHiddenAncestor) return NO;
+    NSResponder *target = window.firstResponder;
+    return target == self || ([target isKindOfClass:NSView.class] && [(NSView *)target isDescendantOf:self]);
+}
+
+- (BOOL)handleEditKey:(NSEvent *)event {
+    NSEventModifierFlags flags = event.modifierFlags & (NSEventModifierFlagCommand |
+        NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
+    if (!(flags & NSEventModifierFlagCommand) || (flags & NSEventModifierFlagControl) ||
+        ![self ownsEditorInWindow:event.window]) return NO;
+    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    BOOL shift = (flags & NSEventModifierFlagShift) != 0;
+    // Support both browser and AppKit bindings for Paste and Match Style.
+    if ((flags & NSEventModifierFlagOption) && !(shift && [key isEqualToString:@"v"])) return NO;
+    if ([key isEqualToString:@"z"]) {
+        if (shift) [self.undoManager redo];
+        else [self.undoManager undo];
+        return YES;
+    }
+    SEL action = NULL;
+    if ([key isEqualToString:@"v"]) action = shift ? @selector(pasteAsPlainText:) : @selector(paste:);
+    else if (!shift && [key isEqualToString:@"a"]) action = @selector(selectAll:);
+    else if (!shift && [key isEqualToString:@"c"]) action = @selector(copy:);
+    else if (!shift && [key isEqualToString:@"x"]) action = @selector(cut:);
+    // Never search the window responder chain or expose pasteboard data to IPC.
+    return action && [NSApp sendAction:action to:self from:nil];
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    if (!self.editingEnabled || self.hiddenOrHasHiddenAncestor || event.window != self.window) return;
+    if (![self ownsEditorInWindow:event.window]) [self.window makeFirstResponder:self];
+    if (![self ownsEditorInWindow:event.window]) return;
+    // Use AppKit's localized editing commands without WebKit navigation or services.
+    NSMenu *menu = [NSMenu new];
+    for (NSMenuItem *item in NSTextView.defaultMenu.itemArray) {
+        SEL action = item.action;
+        if (action != @selector(cut:) && action != @selector(copy:) &&
+            action != @selector(paste:) && action != @selector(pasteAsPlainText:)) continue;
+        NSMenuItem *edit = [menu addItemWithTitle:item.title action:action keyEquivalent:@""];
+        edit.target = self;
+    }
+    self.editMenu = menu;
+    [menu popUpMenuPositioningItem:nil atLocation:[self convertPoint:event.locationInWindow fromView:nil] inView:self];
+    self.editMenu = nil;
+}
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { (void)sender; return NSDragOperationNone; }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender { (void)sender; return NO; }
 @end
 
 @interface WorkInspectorPanel : NSView <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic, weak) NSView *host;
-@property(nonatomic, strong) WKWebView *page;
+@property(nonatomic, strong) WorkPanelPage *page;
+@property(nonatomic, strong) id editKeyMonitor;
 @property(nonatomic, strong) WKContentWorld *bridgeWorld;
 @property(nonatomic, strong) WKNavigation *entryNavigation;
 @property(nonatomic, copy) NSString *componentHTML;
@@ -198,7 +255,15 @@ static void withPanelRules(void (^completion)(WKContentRuleList *)) {
         ![message.body isKindOfClass:NSString.class]) return;
     NSString *body = message.body;
     if ([body isEqualToString:@"ready"]) {
+        if (self.bridgeReady) return;
         self.bridgeReady = YES;
+        self.page.editingEnabled = YES;
+        // GPUI handles key equivalents on the parent before WKWebView sees them.
+        __weak WorkPanelPage *page = self.page;
+        self.editKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+            handler:^NSEvent *(NSEvent *event) {
+                return [page handleEditKey:event] ? nil : event;
+            }];
         [self sendTheme];
         return;
     }
@@ -215,6 +280,7 @@ static void withPanelRules(void (^completion)(WKContentRuleList *)) {
 }
 
 - (void)restoreFocus {
+    [self.page.editMenu cancelTracking];
     NSResponder *responder = self.window.firstResponder;
     if ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:self]) {
         [self.window makeFirstResponder:self.host];
@@ -222,6 +288,12 @@ static void withPanelRules(void (^completion)(WKContentRuleList *)) {
 }
 
 - (void)revoke {
+    self.page.editingEnabled = NO;
+    [self.page.editHistory removeAllActions];
+    if (self.editKeyMonitor) {
+        [NSEvent removeMonitor:self.editKeyMonitor];
+        self.editKeyMonitor = nil;
+    }
     self.callback = NULL;
     self.context = NULL;
     self.bridgeLoaded = NO;

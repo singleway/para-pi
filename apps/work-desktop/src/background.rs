@@ -31,6 +31,32 @@ pub(crate) fn hide_on_close(window: &gpui::Window, last_window: bool) -> bool {
     enter(window)
 }
 
+/// Read the system preference on interaction, never per row or animation tick.
+pub(crate) fn reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::macos::reduce_motion();
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut enabled = 1_i32;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes a Win32 BOOL (32 bits).
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some(std::ptr::addr_of_mut!(enabled).cast()),
+                Default::default(),
+            )
+            .is_ok()
+                && enabled == 0
+        }
+    }
+    #[cfg(target_os = "linux")]
+    return std::env::var_os("GTK_ANIMATIONS").is_some_and(|value| value == "0");
+}
+
 pub(crate) fn can_animate(window: &gpui::Window) -> bool {
     // GPUI test windows have no platform window handle.
     if cfg!(test) {

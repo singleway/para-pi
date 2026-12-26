@@ -86,6 +86,9 @@ impl Acknowledgement {
         let Some(draft) = drafts.get_mut(&DraftKey::Session(index)) else {
             return;
         };
+        if !matches!(self, Self::Accepted { .. }) {
+            queue.clear_remote_prompt(index);
+        }
         match self {
             Self::Accepted {
                 output,
@@ -93,6 +96,9 @@ impl Acknowledgement {
             } => {
                 queue.finish_deferred(index, true);
                 draft.accept_request(native_request);
+                if draft.request_kind().is_none() {
+                    queue.clear_remote_prompt(index);
+                }
                 draft.notice = output;
             }
             Self::Rejected(reason) => {
@@ -177,7 +183,7 @@ impl Shell {
     }
 
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.question.is_some() {
+        if self.remote_session_pending() || self.question.is_some() {
             return;
         }
         if let Some(dialog) = self.pending_text_question().cloned() {
@@ -340,6 +346,20 @@ impl Shell {
             self.runtime.error_view = None;
         }
         draft.begin(include_draft, kind, cursor, settlement);
+        if kind == "prompt"
+            && self.session == Some(index)
+            && let Some(frame) = self
+                .runtime
+                .frame
+                .as_ref()
+                .filter(|frame| frame.session_id == id)
+        {
+            draft.remember_prompt_tail(&frame.history);
+            if include_draft && !node.is_local() {
+                self.queue
+                    .preview_remote_prompt(index, draft, &frame.history);
+            }
+        }
         if include_draft {
             self.drafts.persist(key, &self.queue);
         }
@@ -347,6 +367,9 @@ impl Shell {
             if payload["command"] == "goal");
         crate::data::plugin_sessions::control::take_over(&id);
         let request = node.prompt(id, input);
+        if self.session == Some(index) {
+            self.repaint_transcript(cx);
+        }
         cx.spawn(async move |this, cx| {
             let outcome = Acknowledgement::response(kind, request.await.ok());
             this.update(cx, |shell, cx| {
@@ -362,6 +385,9 @@ impl Shell {
                     shell.request_session_catalog_refresh();
                 }
                 outcome.apply(index, &mut shell.drafts, &mut shell.queue);
+                if shell.session == Some(index) {
+                    shell.repaint_transcript(cx);
+                }
                 if goal_command && shell.session == Some(index) {
                     shell.refresh_goal(cx);
                 }
@@ -541,6 +567,36 @@ mod tests {
         assert!(draft.pending().awaiting_reply);
         assert!(draft.notice.is_none());
         assert!(delivery.start_check(0, &drafts).is_none());
+    }
+
+    #[test]
+    fn remote_preview_only_remains_after_a_confirmed_send_and_keeps_unconfirmed_drafts() {
+        for (ack, accepted) in [
+            (
+                direct("prompt", reply("prompt", json!({"accepted":true}))),
+                true,
+            ),
+            (
+                direct("prompt", reply("prompt", json!({"accepted":false}))),
+                false,
+            ),
+            (Acknowledgement::Unknown(None), false),
+        ] {
+            let mut drafts = Drafts::default();
+            let mut queue = message_queue::Panel::default();
+            let key = DraftKey::Session(0);
+            let draft = drafts.edit(key);
+            draft.input.replace(None, "remote");
+            queue.preview_remote_prompt(0, draft, &[]);
+            draft.begin(true, "prompt", None, None);
+            assert_eq!(queue.immediate_rows().count(), 1);
+            ack.apply(0, &mut drafts, &mut queue);
+            assert_eq!(queue.immediate_rows().count(), usize::from(accepted));
+            assert_eq!(
+                drafts.get(&key).unwrap().message(),
+                if accepted { "" } else { "remote" }
+            );
+        }
     }
 
     #[test]

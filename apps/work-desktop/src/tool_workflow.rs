@@ -4,6 +4,12 @@ use serde_json::Value;
 use super::{Shell, ToolOutput};
 use crate::shell::icon;
 
+#[path = "tool_todo.rs"]
+mod todo;
+
+const MAX_VISIBLE_ROWS: usize = 100;
+const TODO_SUFFIX: &str = " completed";
+
 struct Row<'a> {
     id: String,
     title: &'a str,
@@ -126,9 +132,16 @@ fn parse_lists<'a>(name: &str, value: &'a Value) -> Option<Vec<List<'a>>> {
     Some(lists)
 }
 
+fn progress_counts(counts: &str) -> Option<(usize, usize)> {
+    let (completed, total) = counts.split_once('/')?;
+    let completed = completed.parse().ok()?;
+    let total = total.parse().ok()?;
+    (completed <= total).then_some((completed, total))
+}
+
 fn legacy_list<'a>(name: &str, text: &'a str) -> Option<List<'a>> {
     let (empty, suffix) = match name {
-        "todo" => ("No todos", " completed"),
+        "todo" => ("No todos", TODO_SUFFIX),
         "plan" => ("plan is empty", " done"),
         _ => return None,
     };
@@ -137,14 +150,7 @@ fn legacy_list<'a>(name: &str, text: &'a str) -> Option<List<'a>> {
     let note = if heading == empty {
         None
     } else {
-        let (completed, total) = heading.strip_suffix(suffix)?.split_once('/')?;
-        let (completed, total) = (
-            completed.parse::<usize>().ok()?,
-            total.parse::<usize>().ok()?,
-        );
-        if completed > total {
-            return None;
-        }
+        progress_counts(heading.strip_suffix(suffix)?)?;
         Some(heading)
     };
     let rows = lines
@@ -246,7 +252,8 @@ pub(super) fn render(shell: &Shell, output: ToolOutput<'_>, _: &Context<Shell>) 
                     .count();
                 let queue = output.name == "durable" && !list.counted;
                 let heading = list.heading.or(queue.then(|| shell.tr("队列", "Queue")));
-                let remaining = list.rows.len().saturating_sub(100);
+                let limit = MAX_VISIBLE_ROWS;
+                let remaining = list.rows.len().saturating_sub(limit);
                 div()
                     .id(("workflow-list", index))
                     .flex()
@@ -297,7 +304,7 @@ pub(super) fn render(shell: &Shell, output: ToolOutput<'_>, _: &Context<Shell>) 
                                 .border_1()
                                 .border_color(palette.line)
                                 .bg(palette.subtle)
-                                .children(list.rows.into_iter().take(100).enumerate().map(
+                                .children(list.rows.into_iter().take(limit).enumerate().map(
                                     |(i, row)| {
                                         let note = if output.name == "plan" && !row.note.is_empty()
                                         {

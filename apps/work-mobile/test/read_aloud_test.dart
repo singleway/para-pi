@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:work_mobile/src/conversation/read_aloud.dart';
+import 'package:work_mobile/src/conversation/transcript.dart';
 import 'package:work_mobile/src/node/work_node.dart';
 
 const _channel = MethodChannel('para_pi/reply_read_aloud');
@@ -47,6 +48,45 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, null);
+  });
+
+  testWidgets('minimal playback starts from the menu and keeps stop visible', (
+    t,
+  ) async {
+    final tr = Transcript.fromSnapshot(
+      const SessionSnapshot(
+        sessionId: 'chat',
+        lastSeq: 0,
+        messages: [
+          {'role': 'assistant', 'entryId': 'a', 'content': 'Hello.'},
+        ],
+        events: [],
+        pendingDialogs: [],
+        hasMore: false,
+      ),
+    );
+    await t.pumpWidget(
+      _host(
+        ChatMessageTile(
+          message: tr.messages.single,
+          collapseActivity: true,
+          synthesizeReply: _synthesize,
+        ),
+      ),
+    );
+    expect(find.byTooltip('朗读'), findsNothing);
+    await t.tap(find.byTooltip('回复操作'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('朗读'));
+    await t.pumpAndSettle();
+    expect(utterances, hasLength(1));
+    await t.tap(find.byTooltip('停止朗读'));
+    await t.pump();
+    expect(calls.last.method, 'stop');
+    utterances.single.complete(false);
+    await t.pumpAndSettle();
+    expect(find.byTooltip('停止朗读'), findsNothing);
+    expect(find.byTooltip('回复操作'), findsOneWidget);
   });
 
   testWidgets('reads rendered prose in bounded Chinese and English chunks', (
