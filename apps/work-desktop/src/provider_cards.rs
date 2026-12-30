@@ -700,6 +700,7 @@ impl Shell {
     pub(super) fn provider_search(&self, field: ProviderSearch, cx: &mut Context<Self>) -> Div {
         let palette = self.palette;
         let row = div()
+            .debug_selector(|| "provider-search".into())
             .flex()
             .flex_wrap()
             .items_center()
@@ -841,6 +842,7 @@ impl Shell {
                     SharedString::from(format!("manage-provider-{}", provider.id)),
                     "",
                 )
+                .debug_selector(|| format!("manage-provider-{}", provider.id))
                 .flex_1()
                 .min_w_0()
                 .h_auto()
@@ -861,7 +863,11 @@ impl Shell {
                                 .truncate(),
                         )
                         .when_some(host.filter(|_| PROVIDER_MANAGEMENT_VISIBLE), |col, host| {
-                            col.child(self.text(host, 12.0, palette.muted).truncate())
+                            col.child(
+                                self.text(host, 12.0, palette.muted)
+                                    .debug_selector(|| format!("provider-host-{}", provider.id))
+                                    .truncate(),
+                            )
                         }),
                 )
                 .on_click(open),
@@ -1157,6 +1163,7 @@ impl Shell {
                                     SharedString::from(format!("{button}-{id}")),
                                     label,
                                 )
+                                .debug_selector(|| format!("{button}-{}", id))
                                 .when(matches!(change, CredentialChange::Clear(_)), |button| {
                                     button
                                         .border_color(palette.danger)
@@ -1194,6 +1201,7 @@ impl Shell {
             .when(PROVIDER_MANAGEMENT_VISIBLE, |summary| {
                 summary.child(
                     self.text(definition.base_url.clone(), 12.0, palette.muted)
+                        .debug_selector(|| "provider-base-url".into())
                         .font(self.preferences.code_font())
                         .truncate(),
                 )
@@ -1320,7 +1328,10 @@ impl Shell {
                                 row.child(self.text(status, 11.0, palette.muted).flex_none())
                             })
                             .when(PROVIDER_MANAGEMENT_VISIBLE, |row| {
-                                row.child(self.favorite_button(&provider.id, &model.id, index, cx))
+                                row.child(
+                                    self.favorite_button(&provider.id, &model.id, index, cx)
+                                        .debug_selector(|| format!("favorite-model-{}-{}", provider.id, index)),
+                                )
                             })
                             .when(
                                 !self.provider_settings.editing()
@@ -1343,7 +1354,8 @@ impl Shell {
                                                     &id, index, window, cx,
                                                 )
                                             }),
-                                        ),
+                                        )
+                                        .debug_selector(|| format!("edit-provider-model-{}-{}", provider.id, index)),
                                     )
                                 },
                             )
@@ -1375,7 +1387,8 @@ impl Shell {
                                                 copy_id.clone(),
                                             ));
                                         },
-                                    )),
+                                    ))
+                                    .debug_selector(|| format!("copy-provider-model-{}-{}", provider.id, index)),
                                 )
                             });
                         self.provider_focus_region(

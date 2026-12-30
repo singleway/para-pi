@@ -209,6 +209,7 @@ impl Shell {
                 )))
         };
         div()
+            .debug_selector(|| "settings-rpi-host-row".into())
             .flex()
             .flex_col()
             .gap_2()
@@ -227,6 +228,7 @@ impl Shell {
                     ))
                     .child(
                         self.setting_choice("rpi-host-save", self.tr("保存", "Save"), false)
+                            .debug_selector(|| "rpi-host-save".into())
                             .tab_stop(ready)
                             .when(!ready, |button| button.opacity(0.55).cursor_default())
                             .when(ready, |button| {

@@ -249,6 +249,7 @@ impl Shell {
                 .child(
                     div()
                         .id("crash-report-dialog")
+                        .debug_selector(|| "crash-report-dialog".into())
                         .track_focus(&dialog.focus)
                         .map(|content| trap_dialog_focus(content, &dialog.focus))
                         .tab_group()
@@ -315,6 +316,7 @@ impl Shell {
                             click_to_scroll: false,
                             focus: palette.strong_line,
                             viewport: div()
+                                .debug_selector(|| "crash-report-body".into())
                                 .track_focus(&dialog.reading)
                                 .max_h(px((height - 182.0).clamp(160.0, 520.0)))
                                 .border_1()
@@ -338,12 +340,14 @@ impl Shell {
                                 .px_5()
                                 .child(
                                     self.button("crash-report-copy", self.tr("复制错误", "Copy error"))
+                                        .debug_selector(|| "crash-report-copy".into())
                                         .on_click(cx.listener(|shell, _, window, cx| {
                                             shell.close_crash_report(true, window, cx);
                                         })),
                                 )
                                 .child(
                                     self.button("crash-report-ignore", self.tr("忽略", "Ignore"))
+                                        .debug_selector(|| "crash-report-ignore".into())
                                         .on_click(cx.listener(|shell, _, window, cx| {
                                             shell.close_crash_report(false, window, cx);
                                         })),
@@ -377,5 +381,48 @@ mod tests {
         let other = Notes::parse(&format!("## Changes\n\n[Documentation]({url})"));
         assert!(other.changes.is_none());
         assert_eq!(other.body.nodes.len(), 2);
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn crash_report_dialog_renders_the_local_copy_and_ignore_actions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{Workbench, data::Snapshot};
+        use gpui::{px, size};
+        let report =
+            "{\"panic\":\"full crash report\",\"backtrace\":\"frame 1\\nframe 2\"}".to_owned();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1100.), px(800.)));
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.open_crash_report(report.clone(), window, cx);
+            });
+            view
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("crash-report-dialog").is_some());
+        assert!(cx.debug_bounds("crash-report-body").is_some());
+        assert!(cx.debug_bounds("crash-report-copy").is_some());
+        assert!(cx.debug_bounds("crash-report-ignore").is_some());
+        cx.update(|_, cx| {
+            let shell = view.read(cx);
+            assert_eq!(
+                shell.crash_report.as_ref().unwrap().report.clone(),
+                report.clone()
+            );
+        });
     }
 }

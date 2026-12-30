@@ -1036,6 +1036,7 @@ impl Shell {
                                                 true,
                                                 true,
                                             )
+                                            .debug_selector(|| "add-model-provider".into())
                                             .tab_index(0)
                                             .h(self.settings_choice_height())
                                             .px_3()
@@ -1331,5 +1332,151 @@ mod navigation_tests {
         panel.begin_provider_setup();
         panel.leave_for_write(Some("example"));
         assert!(panel.models_after_read.is_none());
+    }
+}
+
+#[cfg(test)]
+mod gateway_page_tests {
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn gateway_model_page_is_read_only_and_pins_the_gateway_card(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use crate::{
+            Workbench,
+            data::{Node, Snapshot},
+            shell::gateway::PROVIDER_ID,
+        };
+        use gpui::{px, size};
+        use work_core::api::{
+            ProviderApi, ProviderCatalog, ProviderDefinition, ProviderEntry, ProviderModel,
+            StoredCredential,
+        };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(1000.)));
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.open_provider_settings(window, cx);
+                shell.node = Some(Node::column_test_node());
+                shell.observe_remote_health(true, shell.remote_health_revision(), cx);
+                let definition =
+                    |id: &str, api_name: &str, base: &str, model: &str| ProviderDefinition {
+                        id: id.to_owned(),
+                        name: api_name.to_owned(),
+                        api: ProviderApi::OpenaiResponses,
+                        base_url: base.to_owned(),
+                        models: vec![ProviderModel {
+                            id: model.to_owned(),
+                            name: model.to_owned(),
+                            reasoning: None,
+                            supported_thinking_levels: None,
+                            input: None,
+                            context_window: Some(128_000),
+                            max_tokens: Some(8_192),
+                            cost: None,
+                        }],
+                    };
+                let custom = ProviderEntry {
+                    id: "custom".into(),
+                    definition: Some(definition(
+                        "custom",
+                        "Custom",
+                        "https://custom.example.test/v1",
+                        "custom-model",
+                    )),
+                    configured: true,
+                    config_key_present: false,
+                    stored_credential: StoredCredential::None,
+                    diagnostic: None,
+                };
+                let gateway = ProviderEntry {
+                    id: PROVIDER_ID.to_owned(),
+                    definition: Some(definition(
+                        PROVIDER_ID,
+                        "WSCIF LLM",
+                        "https://gateway.example.test/v1",
+                        "smart",
+                    )),
+                    configured: true,
+                    config_key_present: true,
+                    stored_credential: StoredCredential::ApiKey,
+                    diagnostic: None,
+                };
+                let origin = shell.navigation_node_key();
+                let panel = &mut shell.provider_settings;
+                panel.catalog = Some(Ok(ProviderCatalog {
+                    model_capabilities: true,
+                    revision: "rev-1".into(),
+                    providers: vec![custom, gateway],
+                    defaults: None,
+                    available_models: Vec::new(),
+                }));
+                panel.catalog_node = Some(origin);
+                panel.pending = None;
+                panel.needs_refresh = false;
+                panel.expanded_provider = Some(PROVIDER_ID.to_owned());
+                cx.notify();
+            });
+            view
+        });
+        cx.run_until_parked();
+        // Gateway-only page: no search box or Add Provider, and the gateway card
+        // is pinned above a configured custom provider even when listed second.
+        assert!(cx.debug_bounds("provider-search").is_none());
+        assert!(cx.debug_bounds("add-model-provider").is_none());
+        let gateway = cx.debug_bounds("manage-provider-llm-gateway").unwrap();
+        let custom = cx.debug_bounds("manage-provider-custom").unwrap();
+        assert!(gateway.top() < custom.top(), "{gateway:?} {custom:?}");
+        assert!(cx.debug_bounds("provider-host-llm-gateway").is_none());
+        assert!(cx.debug_bounds("provider-host-custom").is_none());
+        // Expanded model rows stay selectable but expose no favorite, edit or copy actions.
+        assert!(cx.debug_bounds("favorite-model-llm-gateway-0").is_none());
+        assert!(
+            cx.debug_bounds("edit-provider-model-llm-gateway-0")
+                .is_none()
+        );
+        assert!(
+            cx.debug_bounds("copy-provider-model-llm-gateway-0")
+                .is_none()
+        );
+        // Management opens read-only for the gateway: only Log Out remains, no remove/credentials.
+        cx.update(|window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.open_provider_management("llm-gateway", window, cx);
+                shell.provider_settings.credentials_open = true;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("gateway-logout").is_some());
+        assert!(cx.debug_bounds("remove-provider-definition").is_none());
+        assert!(cx.debug_bounds("provider-key-llm-gateway").is_none());
+        assert!(
+            cx.debug_bounds("provider-clear-stored-llm-gateway")
+                .is_none()
+        );
+        assert!(
+            cx.debug_bounds("provider-clear-config-llm-gateway")
+                .is_none()
+        );
+        // The agent-facing provider wizard is closed under the gateway-only design too.
+        cx.update(|window, cx| {
+            view.update(cx, |shell, cx| {
+                let add =
+                    shell.desktop_providers("providers.add", &serde_json::json!({}), window, cx);
+                assert!(add.is_err());
+            });
+        });
     }
 }

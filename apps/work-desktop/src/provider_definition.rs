@@ -1790,6 +1790,7 @@ impl Shell {
             // the local key, clears the provider, and brings the gate back.
             return Some(
                 self.provider_button("gateway-logout", "")
+                    .debug_selector(|| "gateway-logout".into())
                     .border_color(self.palette.danger)
                     .child(self.text(self.tr("退出登录", "Log Out"), 12.0, self.palette.danger))
                     .when(!enabled, |button| button.opacity(0.55).tab_stop(false))
@@ -1807,6 +1808,7 @@ impl Shell {
         }
         Some(
             self.provider_button("remove-provider-definition", "")
+                .debug_selector(|| "remove-provider-definition".into())
                 .border_color(self.palette.danger)
                 .child(self.text(
                     self.tr("移除服务商", "Remove Provider"),

@@ -88,6 +88,7 @@ impl Shell {
             .map_or_else(|| hint.to_owned(), |value| format!("{value}\n{hint}"));
         let choose = self
             .setting_choice("settings-agent-cli-path", "", false)
+            .debug_selector(|| "settings-agent-cli-path".into())
             .flex_1()
             .min_w_0()
             .px_2()
@@ -160,6 +161,7 @@ impl Shell {
         self.settings_row(
             Field::AgentBackend,
             div()
+                .debug_selector(|| "settings-agent-cli-row".into())
                 .w_full()
                 .flex()
                 .flex_col()

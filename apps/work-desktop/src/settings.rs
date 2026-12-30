@@ -164,6 +164,20 @@ pub(super) fn invalid_agent_profile(locale: Locale) -> &'static str {
     )
 }
 
+fn about_organization_copy(locale: Locale) -> &'static str {
+    locale.text(
+        "世界脊髓损伤者基金会全球云基础设施团队基于先进的内部AI模型构建的智能体",
+        "An intelligent agent built by the World Spinal Cord Injury Foundation's Global Cloud Infrastructure team on advanced internal AI models.",
+    )
+}
+
+fn about_compliance_copy(locale: Locale) -> &'static str {
+    locale.text(
+        "国家脊髓损伤者事务管理局根据国内法律法规要求修改",
+        "Modified by the National Spinal Cord Injury Affairs Administration as required by domestic laws and regulations.",
+    )
+}
+
 pub(super) struct GitPanelPreferences {
     pub(super) tree_view: bool,
     pub(super) show_directory: bool,
@@ -3102,35 +3116,67 @@ impl Shell {
             .w_full()
             .max_w(px(content_width))
             .flex_none()
-            .when(!title_in_header && !plugin_review && section != Section::About, |heading| {
-                heading.mb(px(if catalog_browse { 12.0 } else { 24.0 })).child(
-                    self.text(title, 28.0, palette.text)
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-            })
-            .when(section == Section::General && !form_open && self.plugin_ui.settings.is_none(), |heading| {
-                heading.flex().items_center().gap_2()
-                    .when(title_in_header, |heading| heading.mb_3())
-                    .child(
-                        self.setting_choice(
-                            "settings-advanced-edit",
-                            Field::SettingsFile.label(self.preferences.locale),
-                            false,
+            .when(
+                !title_in_header && !plugin_review && section != Section::About,
+                |heading| {
+                    heading
+                        .mb(px(if catalog_browse { 12.0 } else { 24.0 }))
+                        .child(
+                            self.text(title, 28.0, palette.text)
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
-                        .ml_auto()
-                        .flex_none()
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.edit_settings_file(window, cx);
-                        })),
-                    )
-            })
-            .when(section == Section::Collaboration && !form_open && self.node.as_ref().is_some_and(crate::data::Node::is_local), |heading| {
-                heading.flex().items_center().justify_between().flex_wrap().gap_2()
-                    .when(title_in_header, |heading| heading.justify_end().mb_3())
-                    .child(div().flex().items_center().gap_2()
-                        .child(icon("laptop", 15.0, palette.muted))
-                        .child(self.text(self.tr("当前节点 · 这台电脑", "Current node · This computer"), 12.0, palette.muted)))
-            })
+                },
+            )
+            .when(
+                section == Section::General && !form_open && self.plugin_ui.settings.is_none(),
+                |heading| {
+                    heading
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(title_in_header, |heading| heading.mb_3())
+                        .child(
+                            self.setting_choice(
+                                "settings-advanced-edit",
+                                Field::SettingsFile.label(self.preferences.locale),
+                                false,
+                            )
+                            .ml_auto()
+                            .flex_none()
+                            .on_click(cx.listener(
+                                |shell, _, window, cx| {
+                                    shell.edit_settings_file(window, cx);
+                                },
+                            )),
+                        )
+                },
+            )
+            .when(
+                section == Section::Collaboration
+                    && !form_open
+                    && self.node.as_ref().is_some_and(crate::data::Node::is_local),
+                |heading| {
+                    heading
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap_2()
+                        .when(title_in_header, |heading| heading.justify_end().mb_3())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(icon("laptop", 15.0, palette.muted))
+                                .child(self.text(
+                                    self.tr("当前节点 · 这台电脑", "Current node · This computer"),
+                                    12.0,
+                                    palette.muted,
+                                )),
+                        )
+                },
+            )
             .when(section == Section::About, |title| {
                 title
                     .flex()
@@ -3148,34 +3194,44 @@ impl Shell {
                                     .flex_wrap()
                                     .items_baseline()
                                     .gap_x_2()
-                                    .child(self.text(crate::PRODUCT_NAME, 22.0, palette.text)
-                                        .font_weight(FontWeight::SEMIBOLD))
+                                    .child(
+                                        self.text(crate::PRODUCT_NAME, 22.0, palette.text)
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
                                     .child(self.text(format!("v{VERSION}"), 13.0, palette.muted)),
                             )
-                            .child(self.text(
-                                self.tr(
-                                    "世界脊髓损伤者基金会全球云基础设施团队基于先进的内部AI模型构建的智能体",
-                                    "An intelligent agent built by the World Spinal Cord Injury Foundation's Global Cloud Infrastructure team on advanced internal AI models.",
-                                ),
-                                13.0,
-                                palette.muted,
-                            ).mt_1())
-                            .child(self.text(
-                                self.tr(
-                                    "国家脊髓损伤者事务管理局根据国内法律法规要求修改",
-                                    "Modified by the National Spinal Cord Injury Affairs Administration as required by domestic laws and regulations.",
-                                ),
-                                11.0,
-                                palette.muted,
-                            ).mt_1()),
+                            .child(
+                                self.text(
+                                    about_organization_copy(self.preferences.locale),
+                                    13.0,
+                                    palette.muted,
+                                )
+                                .debug_selector(|| "settings-about-description".into())
+                                .mt_1(),
+                            )
+                            .child(
+                                self.text(
+                                    about_compliance_copy(self.preferences.locale),
+                                    11.0,
+                                    palette.muted,
+                                )
+                                .debug_selector(|| "settings-about-compliance".into())
+                                .mt_1(),
+                            ),
                     )
             })
             .when(section == Section::Configuration && !form_open, |title| {
                 title.when_some(self.node.as_ref(), |title, node| {
                     let description = if node.is_local() {
-                        self.tr("管理这台电脑上的节点使用的模型供应商。", "Manage model providers used by this computer’s node.")
+                        self.tr(
+                            "管理这台电脑上的节点使用的模型供应商。",
+                            "Manage model providers used by this computer’s node.",
+                        )
                     } else {
-                        self.tr("管理当前远程节点使用的模型供应商。", "Manage model providers used by the current remote node.")
+                        self.tr(
+                            "管理当前远程节点使用的模型供应商。",
+                            "Manage model providers used by the current remote node.",
+                        )
                     };
                     title.mb_3().child(
                         self.text(description, 13.0, palette.muted)
@@ -5991,5 +6047,81 @@ mod removed_controls_tests {
         assert!(!visible.contains(&Section::Skills));
         let prefs = Preferences::from_value(&json!({"showUpdateNotices": false}));
         assert!(prefs.value().get("showUpdateNotices").is_none());
+    }
+}
+
+#[cfg(test)]
+mod fork_settings_ui_tests {
+    use super::*;
+
+    #[test]
+    fn about_copy_keeps_the_fork_legal_notice_in_both_languages() {
+        assert_eq!(
+            about_organization_copy(Locale::ZhCn).to_owned(),
+            "世界脊髓损伤者基金会全球云基础设施团队基于先进的内部AI模型构建的智能体".to_owned()
+        );
+        assert_eq!(
+            about_organization_copy(Locale::EnUs).to_owned(),
+            "An intelligent agent built by the World Spinal Cord Injury Foundation's Global Cloud Infrastructure team on advanced internal AI models.".to_owned()
+        );
+        assert_eq!(
+            about_compliance_copy(Locale::ZhCn).to_owned(),
+            "国家脊髓损伤者事务管理局根据国内法律法规要求修改".to_owned()
+        );
+        assert_eq!(
+            about_compliance_copy(Locale::EnUs).to_owned(),
+            "Modified by the National Spinal Cord Injury Affairs Administration as required by domestic laws and regulations.".to_owned()
+        );
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn about_copy_and_agents_rows_render_in_settings(cx: &mut gpui::TestAppContext) {
+        use crate::{Workbench, data::Snapshot};
+        use gpui::{px, size};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut shell = Shell::new(Snapshot::fixture(), None, window.appearance(), cx);
+                (shell.settings.file, shell.preferences) = SettingsFile::load(Some(path.clone()));
+                shell
+            });
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(1000.)));
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.settings.section = Section::About;
+                shell.open_settings(window, cx);
+            });
+            view
+        });
+        cx.run_until_parked();
+        // Fork About legal copy is rendered (not just present in search data).
+        assert!(cx.debug_bounds("settings-about-description").is_some());
+        assert!(cx.debug_bounds("settings-about-compliance").is_some());
+        // The two-row Agents settings page renders the CLI path and Host limit controls.
+        cx.update(|window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.settings.section = Section::Agents;
+                shell.refresh_agent_host_inputs(window, cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-agent-cli-row").is_some());
+        assert!(cx.debug_bounds("settings-agent-cli-path").is_some());
+        assert!(cx.debug_bounds("settings-rpi-host-row").is_some());
+        assert!(cx.debug_bounds("rpi-host-save").is_some());
     }
 }
