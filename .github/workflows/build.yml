@@ -364,6 +364,7 @@ jobs:
           node tools/review/check-node-boundaries.cjs
           node tools/review/check-fork-naming.cjs --strict
           python3 tests/unit/test_relay_access.py
+          python3 tests/unit/test_release_gate.py
       - name: Install Rust build dependencies
         run: |
           bash ./scripts/ci/install-ubuntu-deps.sh \

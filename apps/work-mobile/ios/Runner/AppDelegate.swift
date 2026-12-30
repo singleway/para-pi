@@ -10,6 +10,7 @@ import WebKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let networkMonitor = WorkNetworkMonitor()
   private let attachmentDrop = AttachmentDrop()
+  private let imageDownload = ImageDownload()
   private let taskNotifications = TaskNotifications()
   private let replySpeech = ReplySpeech()
   private var deliveryTask = UIBackgroundTaskIdentifier.invalid
@@ -40,6 +41,9 @@ import WebKit
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WorkAttachmentDrop") {
       attachmentDrop.register(with: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WorkImageDownload") {
+      imageDownload.register(with: registrar)
     }
     let appInfo = FlutterMethodChannel(name: "para_pi/app_info", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     appInfo.setMethodCallHandler { call, result in
@@ -186,6 +190,77 @@ private func readAttachment(_ url: URL) throws -> Data? {
     if text.count > 32768 { return nil }
   }
   return text
+}
+
+// Export a copy through Files without requesting access to the photo library.
+private final class ImageDownload: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private var pending: FlutterResult?
+  private var temporaryFile: URL?
+  private weak var picker: UIDocumentPickerViewController?
+
+  func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(name: "para_pi/image_download", binaryMessenger: registrar.messenger())
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "save" else { result(FlutterMethodNotImplemented); return }
+      guard let self = self, self.pending == nil,
+            let args = call.arguments as? [String: Any],
+            let bytes = args["bytes"] as? FlutterStandardTypedData, !bytes.data.isEmpty,
+            let suffix = args["extension"] as? String, !suffix.isEmpty,
+            suffix.allSatisfy({ $0.isASCII && $0.isLetter }),
+            let type = UTType(filenameExtension: suffix), type.conforms(to: .image),
+            let presenter = registrar.viewController, presenter.viewIfLoaded?.window != nil,
+            presenter.presentedViewController == nil else {
+        result(FlutterError(code: "image_save_failed", message: nil, details: nil))
+        return
+      }
+      self.pending = result
+      let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ParaPi-\(UUID().uuidString)").appendingPathExtension(suffix)
+      let data = bytes.data
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          try data.write(to: url, options: .atomic)
+        } catch {
+          DispatchQueue.main.async { self.finish(nil) }
+          return
+        }
+        DispatchQueue.main.async {
+          self.temporaryFile = url
+          guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else {
+            self.finish(nil)
+            return
+          }
+          let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+          picker.delegate = self
+          self.picker = picker
+          presenter.present(picker, animated: true)
+          picker.presentationController?.delegate = self
+        }
+      }
+    }
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    if controller === picker { finish(urls.isEmpty ? nil : "saved") }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    if controller === picker { finish("cancelled") }
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    if presentationController.presentedViewController === picker { finish("cancelled") }
+  }
+
+  private func finish(_ status: String?) {
+    guard let result = pending else { return }
+    pending = nil
+    picker = nil
+    if let file = temporaryFile { try? FileManager.default.removeItem(at: file) }
+    temporaryFile = nil
+    if let status = status { result(status) }
+    else { result(FlutterError(code: "image_save_failed", message: nil, details: nil)) }
+  }
 }
 
 private final class AttachmentDrop: NSObject, UIDropInteractionDelegate {

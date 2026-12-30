@@ -59,7 +59,7 @@ impl LocalWorkspace {
     }
 }
 
-pub(super) fn validate_skill(files: &Files) -> Result<String, WorkspaceError> {
+pub(in crate::workspace) fn validate_skill(files: &Files) -> Result<String, WorkspaceError> {
     let entry = files
         .get("SKILL.md")
         .filter(|entry| !entry.is_empty() && entry.len() <= SKILL_ENTRY_MAX_BYTES)

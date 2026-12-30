@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "id": "example.commands",
+  "name": "命令示例",
+  "version": "1.0.0",
+  "engines": {"work": "^0.1.91"},
+  "contributions": [
+    {"type":"ui", "id":"tools", "slot":"inspector.tabs", "scope":"project", "title":"文本统计"},
+    {"type":"ui", "id":"open", "slot":"composer.commands", "scope":"project", "title":"/stats", "text":"打开文本统计", "icon":"chartColumn", "action":{"type":"openPanel","target":"tools"}},
+    {"type":"ui", "id":"count", "slot":"composer.commands", "scope":"project", "title":"/stats count", "text":"统计参数中的字符数", "action":{"type":"runCommand","target":"tools"}}
+  ]
+}

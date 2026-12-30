@@ -47,7 +47,7 @@ fn plain_directory(path: &Path) -> Result<(), String> {
     }
 }
 
-fn storage_at(root: &Path, plugin: &str, action: &str, args: Value) -> Result<Value, String> {
+fn parse(action: &str, args: Value) -> Result<(String, Option<Vec<u8>>), String> {
     let (key, write) = match action {
         "desktop.storage.get" | "desktop.storage.delete" => {
             let Key { key } = serde_json::from_value(args).map_err(|_| "Expected key")?;
@@ -67,6 +67,43 @@ fn storage_at(root: &Path, plugin: &str, action: &str, args: Value) -> Result<Va
     if key.is_empty() || key.len() > 128 || key.chars().any(char::is_control) {
         return Err("Expected a nonempty key up to 128 UTF-8 bytes without controls".into());
     }
+    Ok((key, write))
+}
+
+/// One live document, never shared with a different panel or persisted. Revoking
+/// the webview drops all calls and handles. Only these bounded JSON bytes survive.
+#[derive(Default)]
+pub struct PanelStorage(std::collections::BTreeMap<String, Vec<u8>>);
+
+impl PanelStorage {
+    pub fn invoke(&mut self, action: &str, mut args: Value) -> Result<Value, String> {
+        const MAX_PANEL_KEYS: usize = 32;
+        if args.as_object_mut().and_then(|map| map.remove("scope")) != Some(json!("panel")) {
+            return Err("Expected panel scope".into());
+        }
+        let (key, write) = parse(action, args)?;
+        if let Some(bytes) = write {
+            if self.0.len() >= MAX_PANEL_KEYS && !self.0.contains_key(&key) {
+                return Err("Panel storage key limit reached".into());
+            }
+            self.0.insert(key, bytes);
+            return Ok(json!({"stored": true}));
+        }
+        if action == "desktop.storage.delete" {
+            return Ok(json!({"deleted":self.0.remove(&key).is_some()}));
+        }
+        let value = self
+            .0
+            .get(&key)
+            .map(|bytes| serde_json::from_slice::<Value>(bytes))
+            .transpose()
+            .map_err(|_| UNAVAILABLE)?;
+        Ok(json!({"found":value.is_some(),"value":value}))
+    }
+}
+
+fn storage_at(root: &Path, plugin: &str, action: &str, args: Value) -> Result<Value, String> {
+    let (key, write) = parse(action, args)?;
     let parent = root.join("plugin-storage-v1");
     plain_directory(&parent)?;
     let dir = parent.join(Archive::digest(plugin.as_bytes()));
@@ -169,5 +206,37 @@ mod tests {
             .is_err()
         );
         assert!(run("one", "desktop.queryUsage", json!({"key":"x"})).is_err());
+    }
+
+    #[test]
+    fn panel_storage_is_isolated_bounded_and_volatile() {
+        let mut first = PanelStorage::default();
+        let key = json!({"scope":"panel","key":"resume"});
+        let read =
+            |store: &mut PanelStorage| store.invoke("desktop.storage.get", key.clone()).unwrap();
+        assert!(
+            first
+                .invoke("desktop.storage.set", json!({"key":"resume","value":1}))
+                .is_err()
+        );
+        first
+            .invoke(
+                "desktop.storage.set",
+                json!({"scope":"panel","key":"resume","value":1}),
+            )
+            .unwrap();
+        assert_eq!(read(&mut first)["value"], 1);
+        assert_eq!(read(&mut PanelStorage::default())["found"], false);
+        assert!(
+            first
+                .invoke(
+                    "desktop.storage.set",
+                    json!({"scope":"panel","key":"resume","value":"a".repeat(MAX_VALUE)})
+                )
+                .is_err()
+        );
+        assert_eq!(read(&mut first)["value"], 1);
+        first.invoke("desktop.storage.delete", key).unwrap();
+        assert_eq!(first.0.len(), 0);
     }
 }

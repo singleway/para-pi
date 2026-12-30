@@ -12,6 +12,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rpi_node/rpi_node.dart';
 
+import '../raster_image.dart';
 import 'easytier_link.dart';
 import 'p2p.dart';
 import 'relay_access.dart';

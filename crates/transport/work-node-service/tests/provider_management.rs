@@ -212,6 +212,10 @@ async fn isolated_provider_worker() {
     tokio::task::LocalSet::new()
         .run_until(generation::verify(&root))
         .await;
+    #[cfg(unix)]
+    tokio::task::LocalSet::new()
+        .run_until(runtime_login(&root))
+        .await;
 }
 
 #[expect(
@@ -702,23 +706,155 @@ JSON
     local.shutdown().await;
 }
 
+#[cfg(unix)]
+fn install_runtime_fixture(executable: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(executable, r#"#!/bin/sh
+set -eu
+case "$*" in
+  *--list-models*) echo 'No models available.'; exit;;
+  *'--mode rpc'*) ;;
+  *) exit 1;;
+esac
+while IFS= read -r request; do
+  id=$(echo "$request" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  case "$request" in
+    *get_auth_status*)
+      printf '{"id":"%s","type":"response","command":"get_auth_status","success":true,"data":{"providers":[{"provider":"future-sdk","oauthAvailable":true,"displayName":"Future SDK","isSubscription":true},{"provider":"key-only","oauthAvailable":false},{"provider":"other","oauthAvailable":true}]}}\n' "$id";;
+    *'"type":"oauth"'*)
+      case "$request" in
+        *'"provider":"other"'*|*'"value":"approved"'*)
+          case "$request" in *'"provider":"other"'*) name=other;; *) name=future-sdk;; esac
+          printf '{"%s":{"type":"oauth","access":"provider-secret-binding"}}\n' "$name" > "$RPI_CODING_AGENT_DIR/auth.json"
+          printf '{"type":"response","id":"%s","command":"oauth","success":true,"data":{"provider":"%s","status":"authenticated"}}\n' "$id" "$name";;
+        *) printf '{"type":"response","id":"%s","command":"oauth","success":true,"data":{"provider":"future-sdk","status":"interaction","display":{"url":"https://example.org/login","user_code":"approved","instructions":["Confirm in your browser"],"token":"provider-secret"}}}\n' "$id";;
+      esac;;
+  esac
+done
+"#).unwrap();
+    std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(unix)]
+async fn runtime_login(root: &std::path::Path) {
+    use work_core::api::{ProviderLogin, ProviderLoginStep, SubscriptionCancel};
+    let executable = root.join("runtime-auth-fixture");
+    install_runtime_fixture(&executable);
+    let local = Arc::new(
+        LocalWorkspace::with_session_dir(
+            executable,
+            root.join("runtime-login"),
+            Some(root.join("runtime-sessions")),
+        )
+        .unwrap(),
+    );
+    let mut server = HttpServer::start(local.node_owner(), config()).unwrap();
+    let http = WorkClient::new(&format!("http://{}", server.address())).unwrap();
+    let revision = local
+        .node_owner()
+        .provider_catalog()
+        .await
+        .unwrap()
+        .revision;
+    let begin = |id: &str| ProviderLogin::Begin {
+        provider: id.into(),
+        expected_revision: revision.clone(),
+    };
+    assert!(http.provider_login(begin("future-sdk")).await.is_err());
+    http.login("isolated-provider-test").await.unwrap();
+    let remote = WorkspaceClient::Remote(http);
+    let directory = remote.provider_directory().await.unwrap();
+    assert_eq!(directory.providers, ["future-sdk", "other"]);
+    let oauth = directory.oauth.unwrap();
+    assert_eq!(oauth[0].display_name.as_deref(), Some("Future SDK"));
+    assert_eq!(oauth[0].is_subscription, Some(true));
+    assert_eq!(oauth[1].is_subscription, None);
+    assert!(remote.provider_login(begin("key-only")).await.is_err());
+    let step = remote.provider_login(begin("future-sdk")).await.unwrap();
+    redacted(&step);
+    let ProviderLoginStep::Interaction { flow_id, display } = step else {
+        panic!()
+    };
+    assert_eq!(display.user_code.as_deref(), Some("approved"));
+    let exchange = |flow_id: &str, value: &str| ProviderLogin::Exchange {
+        flow_id: flow_id.into(),
+        value: value.into(),
+    };
+    assert!(
+        remote
+            .provider_login(exchange("other", "approved"))
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        remote
+            .provider_login(exchange(&flow_id, "pending"))
+            .await
+            .unwrap(),
+        ProviderLoginStep::Interaction { .. }
+    ));
+    remote
+        .provider_subscription_cancel(SubscriptionCancel {
+            flow_id: flow_id.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        remote
+            .provider_login(exchange(&flow_id, "approved"))
+            .await
+            .is_err()
+    );
+    let ProviderLoginStep::Interaction { flow_id, .. } =
+        remote.provider_login(begin("future-sdk")).await.unwrap()
+    else {
+        panic!()
+    };
+    let result = remote
+        .provider_login(exchange(&flow_id, "approved"))
+        .await
+        .unwrap();
+    redacted(&result);
+    assert!(matches!(result, ProviderLoginStep::Authenticated { .. }));
+    assert!(remote.provider_login(begin("other")).await.is_err());
+    let revision = remote.provider_catalog().await.unwrap().revision;
+    let step = remote
+        .provider_login(ProviderLogin::Begin {
+            provider: "other".into(),
+            expected_revision: revision,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(step, ProviderLoginStep::Authenticated { .. }));
+    server.drain().await.unwrap();
+    local.shutdown().await;
+}
+
 #[tokio::test]
 async fn enriched_client_discovers_ids_from_an_older_node_in_one_request() {
     use axum::{Json, Router, routing::post};
     use work_core::api::{ProviderProbeAction, ProviderProbeOutput, ProviderProbeRequest};
-    let app = Router::new().route(
-        "/api/v1/providers/probe",
-        post(|Json(request): Json<Value>| async move {
-            assert_eq!(
-                request,
-                json!({"id":"provider", "expectedRevision":"old", "action":{"type":"models"}})
-            );
-            Json(json!({"type":"models", "value":["unchanged/id"]}))
-        }),
-    );
+    let app = Router::new()
+        .route(
+            "/api/v1/providers/available",
+            axum::routing::get(|| async { Json(json!(["legacy"])) }),
+        )
+        .route(
+            "/api/v1/providers/probe",
+            post(|Json(request): Json<Value>| async move {
+                assert_eq!(
+                    request,
+                    json!({"id":"provider", "expectedRevision":"old", "action":{"type":"models"}})
+                );
+                Json(json!({"type":"models", "value":["unchanged/id"]}))
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = WorkClient::new(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let directory = client.provider_directory().await.unwrap();
+    assert_eq!(directory.providers, ["legacy"]);
+    assert!(directory.oauth.is_none());
     let result = client
         .provider_probe(ProviderProbeRequest {
             id: "provider".into(),

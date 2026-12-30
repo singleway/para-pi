@@ -15,30 +15,88 @@ use work_core::api::{
     PortalPackage, PortalQuery, PortalUpdate, newer_resource_version,
 };
 
-fn compatibility_labels(tags: &[String], locale: Locale) -> Vec<&'static str> {
-    let mut labels = Vec::new();
-    for tag in tags {
-        let label = match tag.trim().to_ascii_lowercase().as_str() {
-            "tui" => "TUI",
-            "web" => "Web",
-            "桌面" | "desktop" => locale.text("桌面", "Desktop"),
-            "手机" | "移动端" | "mobile" => locale.text("手机", "Mobile"),
-            "桌面 / 手机" | "parapi" => locale.text("桌面 / 手机", "Desktop / Mobile"),
-            "通用" | "无专属界面" | "universal" => locale.text("通用", "Universal"),
-            _ => continue,
-        };
-        if !labels.contains(&label) {
-            labels.push(label);
+// The portal describes client interfaces, independently of the node's OS,
+// available binaries and installation permissions. ParaPi covers desktop
+// and mobile. Universal resources do not require a dedicated interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum DesktopSupport {
+    Supported,
+    OtherInterfaces,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CatalogTag<'a> {
+    Tui,
+    Web,
+    Desktop,
+    Mobile,
+    ParaPi,
+    Universal,
+    Other(&'a str),
+}
+
+impl<'a> CatalogTag<'a> {
+    fn parse(tag: &'a str) -> Option<Self> {
+        let tag = tag.trim();
+        if tag.is_empty() || tag.chars().any(char::is_control) {
+            return None;
+        }
+        Some(match tag.to_ascii_lowercase().as_str() {
+            "tui" => Self::Tui,
+            "web" => Self::Web,
+            "桌面" | "桌面端" | "desktop" => Self::Desktop,
+            "手机" | "移动端" | "mobile" => Self::Mobile,
+            "桌面 / 手机" | "desktop / mobile" | "workrpi" | "parapi" => Self::ParaPi,
+            "通用" | "无专属界面" | "universal" => Self::Universal,
+            _ => Self::Other(tag),
+        })
+    }
+
+    fn label(self, locale: Locale) -> &'a str {
+        match self {
+            Self::Tui => "TUI",
+            Self::Web => "Web",
+            Self::Desktop => locale.text("桌面", "Desktop"),
+            Self::Mobile => locale.text("手机", "Mobile"),
+            Self::ParaPi => "ParaPi",
+            Self::Universal => locale.text("通用", "Universal"),
+            Self::Other(tag) => tag,
         }
     }
-    labels
+}
+
+pub(super) fn desktop_support(tags: &[String]) -> DesktopSupport {
+    let mut support = DesktopSupport::Unknown;
+    for tag in tags.iter().filter_map(|tag| CatalogTag::parse(tag)) {
+        match tag {
+            CatalogTag::Desktop | CatalogTag::ParaPi | CatalogTag::Universal => {
+                return DesktopSupport::Supported;
+            }
+            CatalogTag::Tui | CatalogTag::Web | CatalogTag::Mobile => {
+                support = DesktopSupport::OtherInterfaces
+            }
+            CatalogTag::Other(_) => (),
+        }
+    }
+    support
+}
+
+fn compatibility_labels(tags: &[String], locale: Locale) -> Vec<&str> {
+    let mut seen = std::collections::HashSet::new();
+    tags.iter()
+        .filter_map(|tag| CatalogTag::parse(tag))
+        .filter(|tag| seen.insert(*tag))
+        .map(|tag| tag.label(locale))
+        .collect()
 }
 
 fn tui_only(tags: &[String]) -> bool {
     !tags.is_empty()
         && tags
             .iter()
-            .all(|tag| tag.trim().eq_ignore_ascii_case("TUI"))
+            .all(|tag| CatalogTag::parse(tag) == Some(CatalogTag::Tui))
 }
 
 fn acquisition_detail(error: &work_client::ClientError, chinese: bool) -> String {
@@ -432,26 +490,41 @@ impl Shell {
         }));
     }
 
-    pub(super) fn compatibility_badges(&self, tags: &[String]) -> Option<Div> {
-        let labels = compatibility_labels(tags, self.preferences.locale);
-        if labels.is_empty() {
-            return None;
-        }
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .children(labels.into_iter().map(|label| {
-                    self.text(label, 12., self.palette.text)
-                        .debug_selector(|| format!("resource-tag-{label}"))
-                        .bg(self.palette.subtle)
-                        .rounded(px(4.))
-                        .px_2()
-                        .py(px(1.))
-                        .flex_none()
-                })),
-        )
+    pub(super) fn compatibility_badges(&self, tags: &[String]) -> Div {
+        let palette = self.palette;
+        let (title, color) = match desktop_support(tags) {
+            DesktopSupport::Supported => {
+                (self.tr("适用桌面端", "Desktop supported"), palette.success)
+            }
+            DesktopSupport::OtherInterfaces => {
+                (self.tr("无桌面界面", "No desktop UI"), palette.warning)
+            }
+            DesktopSupport::Unknown => (
+                self.tr("桌面支持未知", "Desktop support unknown"),
+                palette.muted,
+            ),
+        };
+        let badge = |label: &str, color| {
+            self.text(label.to_owned(), 12., color)
+                .debug_selector(|| format!("resource-tag-{label}"))
+                .bg(palette.subtle)
+                .rounded(px(4.))
+                .px_2()
+                .py(px(1.))
+                .max_w_full()
+                .truncate()
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .min_w_0()
+            .gap_1()
+            .child(badge(title, color).font_weight(FontWeight::MEDIUM))
+            .children(
+                compatibility_labels(tags, self.preferences.locale)
+                    .into_iter()
+                    .map(|label| badge(label, palette.text)),
+            )
     }
 
     pub(super) fn resource_description<'a>(
@@ -1210,7 +1283,7 @@ impl Shell {
             installed.map(|resource| resource.facts["version"].as_str().unwrap_or_default()),
             actions,
         )
-        .children(self.compatibility_badges(&entry.tags))
+        .child(self.compatibility_badges(&entry.tags))
         .when_some(active, |card, job| {
             card.child(self.portal_progress(job, "card"))
         })
@@ -1330,8 +1403,14 @@ impl Shell {
             return Err(error.clone());
         }
         if search {
-            let results: Vec<_> = matches.into_iter()
-                .map(|entry| serde_json::json!({"name": entry.name, "version": entry.version, "kind": entry.kind}))
+            let results: Vec<_> = matches
+                .into_iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "name": entry.name, "version": entry.version, "kind": entry.kind,
+                        "tags": entry.tags, "desktopSupport": desktop_support(&entry.tags),
+                    })
+                })
                 .collect();
             return Ok(serde_json::json!({"resources": results, "loading": loading}));
         }
@@ -1513,7 +1592,7 @@ impl Shell {
                 .when(!form.entry.author.trim().is_empty(), |row| {
                     row.child(self.text(format!("{} · {}", self.tr("作者", "Author"), form.entry.author.trim()), 13., palette.muted))
                 }))
-            .children(self.compatibility_badges(&form.entry.tags))
+            .child(self.compatibility_badges(&form.entry.tags))
             .when(editing && tui_only(&form.entry.tags), |body| {
                 body.child(self.text(self.tr(
                     "此资源的专属界面仅在终端（TUI）中生效。安装后，ParaPi 桌面端不会显示该界面。",
@@ -2592,11 +2671,11 @@ mod tests {
         let tags = [" tui ", "Web", "桌面", "手机", "TUI", "other"].map(String::from);
         assert_eq!(
             compatibility_labels(&tags, Locale::ZhCn),
-            ["TUI", "Web", "桌面", "手机"]
+            ["TUI", "Web", "桌面", "手机", "other"]
         );
         assert_eq!(
             compatibility_labels(&tags, Locale::EnUs),
-            ["TUI", "Web", "Desktop", "Mobile"]
+            ["TUI", "Web", "Desktop", "Mobile", "other"]
         );
         let aliases = ["通用", "无专属界面", "universal"].map(String::from);
         assert_eq!(compatibility_labels(&aliases, Locale::ZhCn), ["通用"]);
@@ -2608,6 +2687,41 @@ mod tests {
             assert!(!tui_only(&[other.into()]));
             assert!(!tui_only(&["TUI".into(), other.into()]));
         }
+    }
+
+    #[test]
+    fn desktop_support_uses_catalog_interfaces_and_keeps_unrelated_tags() {
+        use DesktopSupport::*;
+        for (tags, expected) in [
+            (vec![], Unknown),
+            (vec![" ", "Tools", "bad\ntag"], Unknown),
+            (vec!["TUI", "Web", "手机"], OtherInterfaces),
+            (vec!["TUI", "Tools"], OtherInterfaces),
+            (vec!["通用"], Supported),
+            (vec!["无专属界面", "WEB"], Supported),
+            (vec!["TUI", "Web", "ParaPi"], Supported),
+            (vec![" desktop ", "Mobile"], Supported),
+            (vec!["桌面 / 手机"], Supported),
+        ] {
+            let tags = tags.into_iter().map(String::from).collect::<Vec<_>>();
+            assert_eq!(desktop_support(&tags), expected, "{tags:?}");
+        }
+        let tags = [
+            "WorkrPi", "workrpi", "parapi", "TUI", " Tools ", "通用", "", "bad\ntag",
+        ]
+        .map(String::from);
+        assert_eq!(
+            compatibility_labels(&tags, Locale::ZhCn),
+            ["ParaPi", "TUI", "Tools", "通用"]
+        );
+        assert_eq!(
+            compatibility_labels(&tags, Locale::EnUs),
+            ["ParaPi", "TUI", "Tools", "Universal"]
+        );
+        assert_eq!(
+            serde_json::to_value(OtherInterfaces).unwrap(),
+            "otherInterfaces"
+        );
     }
 
     #[test]
@@ -2745,22 +2859,51 @@ mod tests {
         let view = cx.update(|window, cx| {
             let view = Workbench::from_window(window, cx).unwrap().read(cx).active();
             view.update(cx, |shell, cx| {
+                shell.preferences.locale = Locale::ZhCn;
                 shell.open_resource_catalog_settings(window, cx);
                 shell.change_catalog_view(ResourceTab::Extensions, true, false, cx);
                 let portal = &mut shell.resource_settings.portal;
                 portal.read = None;
                 portal.catalog = Some(Ok(serde_json::from_value(json!({
                     "items": [{"name":"example", "type":"extension", "version":"1.0.0",
-                        "repository":"https://github.com/example/extensions", "buildMode":"prebuilt", "tags":["TUI"]}],
-                    "meta":{"page":1,"perPage":24,"total":1}
+                        "repository":"https://github.com/example/extensions", "buildMode":"prebuilt", "tags":["TUI"]},
+                        {"name":"multi", "type":"extension", "version":"1.0.0",
+                        "repository":"https://github.com/example/extensions", "buildMode":"prebuilt", "tags":["Web","ParaPi","通用","Tools"]},
+                        {"name":"legacy", "type":"extension", "version":"1.0.0",
+                        "repository":"https://github.com/example/extensions"}],
+                    "meta":{"page":1,"perPage":24,"total":3}
                 })).unwrap()));
+                let result = shell.desktop_resources("resources.search", "extension", None, window, cx).unwrap();
+                let rows = result["resources"].as_array().unwrap();
+                assert_eq!(rows[0]["desktopSupport"], "otherInterfaces");
+                assert_eq!(rows[1]["desktopSupport"], "supported");
+                assert_eq!(rows[1]["tags"], json!(["Web","ParaPi","通用","Tools"]));
+                assert_eq!(rows[2]["desktopSupport"], "unknown");
                 cx.notify();
             });
             view
         });
         cx.run_until_parked();
-        let badge = cx.debug_bounds("resource-tag-TUI").unwrap();
-        assert!(badge.right() <= viewport.width && badge.bottom() < viewport.height);
+        for selector in [
+            "resource-tag-无桌面界面",
+            "resource-tag-TUI",
+            "resource-tag-适用桌面端",
+            "resource-tag-Web",
+            "resource-tag-ParaPi",
+            "resource-tag-通用",
+            "resource-tag-Tools",
+            "resource-tag-桌面支持未知",
+        ] {
+            let badge = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            assert!(
+                badge.size.width > px(0.)
+                    && badge.right() <= viewport.width
+                    && badge.bottom() < viewport.height,
+                "{selector}: {badge:?}"
+            );
+        }
         assert!(cx.debug_bounds("portal-tui-warning").is_none());
         let install = cx.debug_bounds("portal-install-example").unwrap();
         cx.simulate_click(install.center(), Default::default());

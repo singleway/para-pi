@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::test_tempdir as tempdir;
 use std::collections::BTreeMap;
 
 fn recompute(bundle: &mut PackageBundle) {
@@ -416,12 +417,4 @@ fn literal_backslash_aliases_never_impersonate_a_canonical_tree() {
     }
     assert!(verify_tree(root.path(), &bundle).is_err());
     assert!(root.path().join(r"prompts\system.md").is_file());
-}
-
-fn tempdir() -> tempfile::TempDir {
-    // macOS exposes its temp directory through /var, which is a system symlink.
-    // Resolve that parent so explicit fixture links exercise the path checks.
-    tempfile::Builder::new()
-        .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
-        .unwrap()
 }

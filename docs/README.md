@@ -8,7 +8,7 @@
 - [Flutter mobile setup and builds](../apps/work-mobile/README.md)
 - [Gateway login and models](guides/provider-management.md) · [ACP agents and session bindings](guides/acp-backends.md)
 - [Live chat](guides/live-chat.md) · [Projects, sessions and messages](guides/codex-interactions.md)
-- [App updates and signing](guides/automatic-updates.md) · [Theme design](guides/theme-design.md)
+- [App updates and signing](guides/automatic-updates.md) · [Desktop design](guides/desktop-design.md) · [Theme design](guides/theme-design.md)
 
 ## Connect and share
 

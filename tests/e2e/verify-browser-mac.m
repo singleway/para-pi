@@ -129,6 +129,32 @@ static id evaluate(WKWebView *page, NSString *script) {
     return value;
 }
 
+static void checkPageCopy(WorkBrowser *browser) {
+    NSWindow *window = browser.window;
+    assert([window makeFirstResponder:browser.page]);
+    // Observe native WebKit copy events without replacing the system clipboard.
+    evaluate(browser.page, @"(() => {"
+        "const text=document.createElement('p'); text.id='copy-fixture'; text.textContent='网页正文';"
+        "document.body.append(text); getSelection().selectAllChildren(text);"
+        "window.copied=[]; window.oncopy=e=>{e.preventDefault(); if(!e.isTrusted)return;"
+        "const el=document.activeElement; copied.push(el instanceof HTMLInputElement ? "
+        "el.value.slice(el.selectionStart,el.selectionEnd) : getSelection().toString());};"
+        "})()");
+    sendCommand(window, @"c", 8);
+    assert([evaluate(browser.page, @"copied.length===1 && copied[0]==='网页正文'") boolValue]);
+    evaluate(browser.page, @"(() => {"
+        "const input=document.createElement('input'); input.id='copy-input'; input.value='abcde';"
+        "document.body.append(input); input.focus({preventScroll:true}); input.setSelectionRange(1,4);"
+        "})()");
+    sendCommand(window, @"c", 8);
+    assert([evaluate(browser.page, @"copied.length===2 && copied[1]==='bcd'") boolValue]);
+    checkAddressEditing(browser);
+    assert([evaluate(browser.page, @"copied.length===2") boolValue]);
+    evaluate(browser.page, @"window.oncopy=null; getSelection().removeAllRanges();"
+        "document.querySelector('#copy-input').remove(); document.querySelector('#copy-fixture').remove()");
+    NSLog(@"Passed page selection, input selection and address bar copy isolation");
+}
+
 static void checkImageUpload(WorkBrowser *browser) {
     assert([browser.page.UIDelegate respondsToSelector:@selector(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:)]);
     evaluate(browser.page, @"(() => { const el = document.createElement('input'); el.type='file'; el.hidden=true;"
@@ -380,7 +406,7 @@ int main(int argc, const char **argv) {
         assert(work_browser_page_size(view, &width, &height) && width == 640 && height == 440);
         checkImageUpload(browser);
         checkAutomation(browser);
-        checkAddressEditing(browser);
+        checkPageCopy(browser);
         work_browser_set_mobile(view, true);
         assert(work_browser_page_size(view, &width, &height) && width == 390 && height == 440);
         Method method = class_getInstanceMethod(NSWorkspace.class, @selector(openURL:));

@@ -54,6 +54,56 @@ fn install_manifest(
 }
 
 #[test]
+fn legacy_and_archived_plugins_share_the_same_identity_namespace() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("gpui-plugins");
+    fs::create_dir(&directory).unwrap();
+    let legacy = |id: &str, command: &str| {
+        let value = json!({
+            "schemaVersion":1, "id":id, "name":"Example",
+            "contributions":[{"type":"promptTemplate","command":command,"label":"Test","text":"Test"}]
+        });
+        fs::write(directory.join(format!("{command}.json")), value.to_string()).unwrap();
+    };
+    legacy("pi-rust.review-workbench", "first");
+    let incoming = manifest(1, "review-workbench", "1.0.0");
+    assert!(install_manifest(temp.path(), &incoming, FIRST_HASH, None, None).is_err());
+    legacy("review-workbench", "second");
+    let loaded = super::legacy_catalog_at(temp.path());
+    assert_eq!(loaded.plugins.len(), 1);
+    assert_eq!(loaded.problems.len(), 1);
+    assert_eq!(loaded.prompts().next().unwrap().token, "/first");
+    install_manifest(
+        temp.path(),
+        &manifest(1, ID, "1.0.0"),
+        SECOND_HASH,
+        None,
+        None,
+    )
+    .unwrap()
+    .commit()
+    .unwrap();
+}
+
+#[test]
+fn registry_rejects_duplicate_migrated_ids_but_preserves_a_single_legacy_id() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = manifest(1, "pi-rust.review-workbench", "1.0.0");
+    install_manifest(temp.path(), &old, FIRST_HASH, None, None)
+        .unwrap()
+        .commit()
+        .unwrap();
+    let mut store = Store::load_at(temp.path()).unwrap();
+    let mut duplicate = store.records[0].clone();
+    assert_eq!(duplicate.manifest.id, old.id);
+    duplicate.manifest.id = "review-workbench".into();
+    duplicate.sha256 = SECOND_HASH.into();
+    store.records.push(duplicate);
+    store.save_at(temp.path()).unwrap();
+    assert!(Store::load_at(temp.path()).is_err());
+}
+
+#[test]
 fn migration_commits_with_the_install_and_retains_the_v1_snapshot() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path();
@@ -583,11 +633,17 @@ fn storage_is_bound_to_the_admitted_archive_and_survives_an_update() {
 #[test]
 fn session_grants_do_not_inherit_other_actions_or_survive_revocation() {
     for capability in work_plugin_api::SESSION_OPERATIONS {
-        check_session_grant(capability);
+        check_panel_grant(capability, work_plugin_api::SESSION_OPERATIONS);
     }
 }
 
-fn check_session_grant(capability: &str) {
+#[test]
+fn local_project_listing_requires_its_own_revocable_grant() {
+    check_panel_grant(work_component_api::jobs::LIST_PROJECTS, &["node.jobs.list"]);
+    check_panel_grant("node.jobs.list", &[work_component_api::jobs::LIST_PROJECTS]);
+}
+
+fn check_panel_grant(capability: &str, others: &[&str]) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let archive = inspector_archive(
@@ -607,7 +663,7 @@ fn check_session_grant(capability: &str) {
         Store::admit_inspector_call_at(dir, revision, id, archive.sha256(), action)
     };
     drop(admit(installed.revision, capability).unwrap());
-    for op in work_plugin_api::SESSION_OPERATIONS {
+    for op in others {
         if *op != capability {
             assert!(admit(installed.revision, op).is_err());
         }
@@ -654,4 +710,43 @@ fn only_successive_same_source_upgrades_offer_previous_project_data() {
             assert_eq!(second.records()[0].data_predecessors[0].1, FIRST_HASH);
         }
     }
+}
+
+#[test]
+fn slash_commands_share_the_template_namespace_and_require_their_own_grant() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let mut plugin = manifest(2, ID, "1.0.0");
+    let commands = |name: &str| {
+        serde_json::from_value(json!([
+        {"type":"ui","id":"view","title":"View","slot":"sidebar.tabs"},
+        {"type":"ui","id":"open","slot":"composer.commands","title":name,"action":{"type":"openPanel","target":"view"}}
+    ])).unwrap()
+    };
+    for reserved in ["/status", "/skills list", "/btw"] {
+        plugin.contributions = commands(reserved);
+        assert!(install_manifest(dir, &plugin, FIRST_HASH, None, None).is_err());
+    }
+    plugin.contributions = commands("/tasks list");
+    plugin.validate(HOST).unwrap();
+    install_manifest(dir, &plugin, FIRST_HASH, None, None)
+        .unwrap()
+        .commit()
+        .unwrap();
+    let mut other = manifest(2, "second", "1.0.0");
+    other.contributions = commands("/tasks add");
+    assert!(install_manifest(dir, &other, SECOND_HASH, None, None).is_err());
+    other.contributions = serde_json::from_value(json!([
+        {"type":"promptTemplate","id":"tpl","command":"tasks","label":"Test","text":"Test"}
+    ]))
+    .unwrap();
+    assert!(install_manifest(dir, &other, SECOND_HASH, None, None).is_err());
+    check_panel_grant(
+        work_plugin_api::TAKE_SLASH_COMMAND,
+        &["desktop.setComposerCompletions", "desktop.observeInput"],
+    );
+    check_panel_grant(
+        "desktop.setComposerCompletions",
+        &[work_plugin_api::TAKE_SLASH_COMMAND],
+    );
 }

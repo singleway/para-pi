@@ -275,7 +275,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .rounded_md()
-                .when(selected, |tab| tab.bg(palette.hover))
+                .when(selected, |tab| tab.bg(palette.selected_bg))
                 .child(
                     self.navigation_control(
                         self.button_frame("conversation-preview-tab"),

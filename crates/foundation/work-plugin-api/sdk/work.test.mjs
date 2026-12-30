@@ -152,3 +152,107 @@ test('streamText uses node byte cursors and releases interrupted streams', async
   for await (const frame of streamText(client,actions,{})) { assert.equal(frame.delta,'鱼'); break; }
   assert.deepEqual(calls.at(-1),['stop',{stream:'one'}]);
 });
+
+test('event registrations are independently owned and changes affect the next broadcast', () => {
+  const port = {close(){}};
+  const client = createClient(port);
+  const first = client.scope(), second = client.scope();
+  const log = [];
+  const shared = () => log.push('shared');
+  first.onEvent(shared);
+  second.onEvent(shared);
+  first.dispose();
+  const add = second.onEvent(() => second.onEvent(() => log.push('new')));
+  const emit = () => port.onmessage({data:{type:'theme'}});
+  emit();
+  assert.deepEqual(log, ['shared']);
+  add();
+  emit();
+  assert.deepEqual(log, ['shared','shared','new']);
+  client.close();
+});
+
+test('one faulty event handler cannot starve another module or run removed listeners', t => {
+  const port = {close(){}};
+  const client = createClient(port);
+  const reported = t.mock.method(console, 'error', () => {});
+  const events = [];
+  client.onEvent(() => { throw new Error('faulty handler'); });
+  client.onEvent(() => { remove(); events.push('active'); });
+  const remove = client.onEvent(() => events.push('removed'));
+  port.onmessage({data:{type:'hostState'}});
+  assert.deepEqual(events, ['active']);
+  assert.equal(reported.mock.callCount(), 1);
+  client.close();
+});
+
+test('disposing subscriptions under request pressure eventually releases each one once', async () => {
+  const sent = [];
+  const port = {postMessage:m => sent.push(m),close(){}};
+  const client = createClient(port);
+  const scope = client.scope();
+  const reply = (id,value) => port.onmessage({data:{type:'result',id,value}});
+  for (const subscription of ['a','b']) {
+    const pending = scope.subscribe('watch','off',{handle:'h'},()=>{});
+    reply(sent.at(-1).id,{subscription});
+    await pending;
+  }
+  const reads = Array.from({length:8},()=>client.call('read'));
+  const requests = sent.slice(2);
+  scope.dispose();
+  assert.equal(sent.length,10);
+  for (const {id} of requests) reply(id,null);
+  await Promise.all(reads);
+  const releases = sent.filter(m=>m.action === 'off');
+  for (const {id} of releases) reply(id,{removed:true});
+  client.close();
+  assert.deepEqual(releases.map(m=>m.arguments.subscription).sort(),['a','b']);
+});
+
+test('cancelling during a read drops its delayed frame and cancels the unfinished stream', async () => {
+  const {streamText} = await import('./work.mjs');
+  const controller = new AbortController();
+  const calls = [];
+  const client = {async call(action) {
+    calls.push(action);
+    if (action === 'start') return {stream:'s'};
+    if (action === 'read') {
+      controller.abort();
+      return {delta:'late',offset:4,done:false};
+    }
+  }};
+  const frames = streamText(client,{stream:'start',read:'read',cancel:'cancel'}, {}, controller.signal);
+  await assert.rejects(frames.next(), {name:'AbortError'});
+  assert.deepEqual(calls,['start','read','cancel']);
+});
+
+test('abort cancels a suspended stream before the consumer asks for another frame', async () => {
+  const {streamText} = await import('./work.mjs');
+  const controller = new AbortController();
+  const calls = [];
+  const client = {async call(action) {
+    calls.push(action);
+    if (action === 'start') return {stream:'s'};
+    if (action === 'read') return {delta:'first',offset:5,done:false};
+  }};
+  const frames = streamText(client,{stream:'start',read:'read',cancel:'cancel'}, {}, controller.signal);
+  assert.equal((await frames.next()).value.delta, 'first');
+  controller.abort();
+  assert.deepEqual(calls,['start','read','cancel']);
+  await assert.rejects(frames.next(), {name:'AbortError'});
+  assert.equal(calls.length, 3);
+});
+
+test('disposal during early event delivery releases once and returns no stale subscription', async () => {
+  const sent = [];
+  const port = {postMessage:m=>sent.push(m),close(){}};
+  const client = createClient(port);
+  const scope = client.scope();
+  const watch = scope.subscribe('watch','off',{handle:'h'}, () => scope.dispose());
+  port.onmessage({data:{type:'hostState',field:'sessionEvent',
+    value:{handle:'h',subscription:'s',event:{kind:'turn_start'}}}});
+  port.onmessage({data:{type:'result',id:sent[0].id,value:{subscription:'s'}}});
+  await assert.rejects(watch,/disposed/);
+  assert.deepEqual(sent.map(m => m.action),['watch','off']);
+  client.close();
+});

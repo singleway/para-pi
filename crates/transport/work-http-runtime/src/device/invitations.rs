@@ -1,4 +1,4 @@
-use super::{DeviceRegistry, State, CAPACITY};
+use super::{DeviceRegistry, InvitationScope, State, CAPACITY};
 use axum::http::StatusCode;
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,12 @@ pub(super) struct Invitation {
     pub(super) expires_at: Option<u64>,
     pub(super) access_seconds: Option<u64>,
     pub(super) channel: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "scope_field"
+    )]
+    pub(super) scope: Option<InvitationScope>,
 }
 
 #[derive(Clone, Serialize)]
@@ -39,6 +45,18 @@ pub struct InvitationDurations {
     pub access_seconds: Option<u64>,
 }
 
+// Only records predating scoped invitations may omit the field. Explicit
+// null, malformed and empty selections must never restore unrestricted access.
+pub(super) fn scope_field<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<InvitationScope>, D::Error> {
+    let scope = InvitationScope::deserialize(d)?;
+    if !scope.valid() {
+        return Err(serde::de::Error::custom("invalid invitation scope"));
+    }
+    Ok(Some(scope))
+}
+
 fn explicit_duration<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     Option::deserialize(d)
 }
@@ -52,6 +70,19 @@ pub enum InvitationRequest {
         invite_seconds: Option<u64>,
         #[serde(rename = "accessSeconds", deserialize_with = "explicit_duration")]
         access_seconds: Option<u64>,
+    },
+    /// Separate opcode so older owners cannot silently ignore restrictions.
+    CreateScoped {
+        #[serde(rename = "inviteSeconds", deserialize_with = "explicit_duration")]
+        invite_seconds: Option<u64>,
+        #[serde(rename = "accessSeconds", deserialize_with = "explicit_duration")]
+        access_seconds: Option<u64>,
+        scope: InvitationScope,
+    },
+    UpdateDevice {
+        id: String,
+        revision: u64,
+        scope: InvitationScope,
     },
     RevokeInvite {
         id: String,
@@ -155,16 +186,36 @@ impl DeviceRegistry {
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let now = now_seconds()?;
         let issuer_expiry = state.issuer_expiry(issuer, now)?;
+        // A limited device cannot mint an unrestricted guest or change grants.
+        if issuer
+            .and_then(|id| state.devices.get(id))
+            .is_some_and(|d| d.scope.is_some())
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let scope = match &request {
+            InvitationRequest::CreateScoped { scope, .. }
+            | InvitationRequest::UpdateDevice { scope, .. } => {
+                if issuer.is_some() {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                if !scope.valid() {
+                    return Err(StatusCode::UNPROCESSABLE_ENTITY);
+                }
+                Some(scope.clone())
+            }
+            _ => None,
+        };
         match request {
             InvitationRequest::List => {
                 let invitations: Vec<_> = state.invitations.iter()
                     .filter(|(_, invite)| (issuer.is_none() || invite.issuer.as_deref() == issuer)
                         && state.invitation_expiry(invite, now).is_ok())
-                    .map(|(id, invite)| json!({"id":id,"inviteExpiresAt":invite.expires_at,"accessSeconds":invite.access_seconds}))
+                    .map(|(id, invite)| json!({"id":id,"inviteExpiresAt":invite.expires_at,"accessSeconds":invite.access_seconds,"scope":invite.scope}))
                     .collect();
                 let devices: Vec<_> = state.devices.iter()
                     .filter(|(_, device)| device.invited && (issuer.is_none() || device.issuer.as_deref() == issuer))
-                    .map(|(id, device)| json!({"id":id,"deviceName":device.device_name,"expiresAt":device.expires_at}))
+                    .map(|(id, device)| json!({"id":id,"deviceName":device.device_name,"expiresAt":device.expires_at,"scope":device.scope,"revision":device.revision}))
                     .collect();
                 Ok(
                     json!({"accessExpiresAt":issuer_expiry,"invitations":invitations,"devices":devices}),
@@ -173,6 +224,11 @@ impl DeviceRegistry {
             InvitationRequest::Create {
                 invite_seconds,
                 access_seconds,
+            }
+            | InvitationRequest::CreateScoped {
+                invite_seconds,
+                access_seconds,
+                ..
             } => {
                 let expires_at = ceiling(deadline(invite_seconds, now)?, issuer_expiry);
                 let access_seconds = ceiling(deadline(access_seconds, now)?, issuer_expiry)
@@ -203,6 +259,7 @@ impl DeviceRegistry {
                         expires_at,
                         access_seconds,
                         channel,
+                        scope,
                     },
                 );
                 self.save(&state.devices, &invites)
@@ -222,6 +279,29 @@ impl DeviceRegistry {
                 self.save(&state.devices, &invites)
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 state.invitations = invites;
+                Ok(json!({}))
+            }
+            InvitationRequest::UpdateDevice {
+                id,
+                revision,
+                scope,
+            } => {
+                let mut device = state
+                    .devices
+                    .get(&id)
+                    .filter(|d| d.invited && d.expires_at.is_none_or(|at| at > now))
+                    .cloned()
+                    .ok_or(StatusCode::NOT_FOUND)?;
+                if device.revision != revision {
+                    return Err(StatusCode::CONFLICT);
+                }
+                if device.scope.as_ref() != Some(&scope) {
+                    device.scope = Some(scope);
+                    device.revision = revision.checked_add(1).ok_or(StatusCode::CONFLICT)?;
+                    device.sessions.clear();
+                    self.replace_branch(&mut state, Some(&id), Some(device))
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                }
                 Ok(json!({}))
             }
             InvitationRequest::RevokeDevice { id } => {

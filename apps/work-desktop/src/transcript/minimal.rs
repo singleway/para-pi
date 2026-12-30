@@ -118,7 +118,7 @@ impl Shell {
         for turn in rows.chunk_by(|_, next| !next.starts_turn()) {
             let end = offset + turn.len();
             let latest = end == rows.len() && page.show_live;
-            let live = latest && self.minimal_run_active();
+            let live = latest && self.minimal_run_active() && !self.session_is_compacting();
             let model = MinimalTurn::new(turn);
             let key = turn_key(turn, live);
             let open = self.transcript.reading.is_open(self.session, &key, false);
@@ -379,6 +379,179 @@ mod tests {
                 shell.preferences.locale=Locale::EnUs;
                 assert_eq!(shell.completed_group_label(&calls[..2]).as_deref(),Some("Read 1 file"));
             });
+        });
+    }
+
+    #[gpui::test]
+    fn compaction_records_survive_minimal_mode_and_expand_in_place(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let executor = cx.executor();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            crate::Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(560.), px(860.)));
+        let view = cx.update(|w, cx| {
+            crate::Workbench::from_window(w, cx)
+                .unwrap()
+                .read(cx)
+                .active()
+        });
+        let frame = |active: bool, history| {
+            let mut projection = RunProjection::new("dark");
+            projection.phase = if active {
+                RunPhase::Tool
+            } else {
+                RunPhase::Ready
+            };
+            projection.compaction_active = Some(active);
+            SessionFrame {
+                session_id: "dark".into(),
+                history: Arc::new(history),
+                message_page: Default::default(),
+                projection,
+                settlement: None,
+                access: None,
+                dialogs: vec![],
+                pending_resume: false,
+                event: "compaction_progress".into(),
+                tool_call_id: None,
+                thinking_boundary: None,
+                compaction_active: Some(active),
+                output_tokens: None,
+                observed_at: Instant::now(),
+            }
+        };
+        let layer = cx.update(|_, cx| view.read(cx).transcript.indicators.clone());
+        for (minimal, failed) in [(true, false), (false, true), (true, true)] {
+            cx.update(|_, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.preferences.minimal_activity = minimal;
+                    let mut history = Vec::new();
+                    if failed {
+                        history.push(json!({
+                            "entryId":"failed", "role":"assistant", "content":[],
+                            "stopReason":"error", "errorMessage":"context_length_exceeded"
+                        }));
+                    }
+                    shell.apply_frame(shell.session.unwrap(), frame(true, history), cx);
+                    assert!(shell.composer_wait_indicator(cx).is_none());
+                })
+            });
+            cx.run_until_parked();
+            let row = cx.debug_bounds("compaction-progress").unwrap();
+            assert!(cx.debug_bounds("live-process").is_none());
+            let centers = layer.centers();
+            assert_eq!(centers.len(), 1, "one animated mark, minimal={minimal}");
+            assert!(row.contains(&centers[0]));
+            if failed {
+                let error = cx.debug_bounds("reply-failure-row").unwrap();
+                assert!(error.bottom() < row.top());
+            }
+            assert!(row.bottom() <= cx.update(|_, cx| view.read(cx).test_composer_bounds().top()));
+            let paints = layer.paints.get();
+            for _ in 0..3 {
+                executor.advance_clock(Duration::from_millis(105));
+                cx.run_until_parked();
+            }
+            assert!(layer.paints.get() >= paints + 3);
+            assert_eq!(layer.centers(), centers);
+        }
+        // Disabled motion keeps the same status in place without a repaint loop.
+        let motion = |enabled: bool, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.preferences.animations = enabled;
+                    shell.apply_appearance(window.appearance(), true);
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            executor.advance_clock(Duration::from_millis(105));
+            cx.run_until_parked();
+        };
+        motion(false, cx);
+        let paused = layer.paints.get();
+        assert_eq!(layer.centers().len(), 1);
+        executor.advance_clock(Duration::from_millis(315));
+        cx.run_until_parked();
+        assert_eq!(layer.paints.get(), paused);
+        motion(true, cx);
+        let resumed = layer.paints.get();
+        executor.advance_clock(Duration::from_millis(105));
+        cx.run_until_parked();
+        assert!(layer.paints.get() > resumed);
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                shell.apply_frame(shell.session.unwrap(), frame(false, vec![]), cx);
+                assert!(!shell.has_compaction_details());
+                assert!(shell.pending_compaction().is_none());
+                let mut settled = frame(false, vec![]);
+                settled.projection.phase = RunPhase::Settled(SettlementOutcome::Compacted);
+                shell.apply_frame(shell.session.unwrap(), settled, cx);
+                assert!(shell.pending_compaction().is_some());
+                let history = vec![
+                    json!({"role":"user", "entryId":"u", "content":"task"}),
+                    json!({"role":"compaction", "entryId":"a", "tokensBefore":50200, "retainedMessages":0}),
+                    json!({"role":"compactionSummary", "entryId":"b", "data":{"summary":"Public summary", "tokensBefore":72000}}),
+                    json!({"role":"assistant", "entryId":"r", "content":"reply"}),
+                ];
+                shell.apply_frame(shell.session.unwrap(), frame(false, history), cx);
+                assert!(shell.pending_compaction().is_none());
+                assert!(matches!(
+                    shell.transcript.rows.as_slice(),
+                    [Row::User { .. }, Row::Compaction { .. }, Row::Compaction { .. }, Row::Assistant { .. }]
+                ));
+            });
+        });
+        cx.run_until_parked();
+        // GPUI keeps old debug bounds across frame clears. Check the live state
+        // and let the last scheduled tick drain before checking for further paints.
+        cx.update(|_, cx| assert!(!view.read(cx).session_is_compacting()));
+        assert!(layer.centers().is_empty());
+        let finished = layer.paints.get();
+        for _ in 0..3 {
+            executor.advance_clock(Duration::from_millis(105));
+            cx.run_until_parked();
+        }
+        assert!(layer.centers().is_empty());
+        assert_eq!(layer.paints.get(), finished);
+        let first = cx.debug_bounds("compaction-record/compaction/a").unwrap();
+        let toggle = cx.debug_bounds("compaction-toggle/compaction/b").unwrap();
+        assert!(first.bottom() <= toggle.top() && toggle.right() <= px(560.));
+        assert!(cx.debug_bounds("compaction-toggle/compaction/a").is_none());
+        assert!(cx.debug_bounds("compaction-summary/compaction/b").is_none());
+        cx.simulate_click(toggle.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("compaction-summary/compaction/b").is_some());
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                assert!(
+                    shell
+                        .transcript
+                        .reading
+                        .is_open(shell.session, "compaction/b", false)
+                );
+                shell.preferences.minimal_activity = false;
+                shell.repaint_transcript(cx);
+            })
+        });
+        cx.run_until_parked();
+        let toggle = cx.debug_bounds("compaction-toggle/compaction/b").unwrap();
+        cx.simulate_click(toggle.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let shell = view.read(cx);
+            assert!(
+                !shell
+                    .transcript
+                    .reading
+                    .is_open(shell.session, "compaction/b", false)
+            );
         });
     }
 

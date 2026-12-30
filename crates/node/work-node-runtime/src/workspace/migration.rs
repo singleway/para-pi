@@ -144,6 +144,7 @@ mod tests {
             let path = self.0.join("project");
             std::fs::create_dir_all(&path).unwrap();
             Alias {
+                web_archived: false,
                 name: "project".into(),
                 path,
                 removed_project_id: None,

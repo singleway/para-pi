@@ -9,11 +9,14 @@ use gpui_component::{
 };
 use work_client::ClientError;
 
-use super::{LOGIN_QR_SIDE, Qr, Shell, unix_seconds};
+use super::{LOGIN_QR_SIDE, Qr, Shell, scope::Editor, unix_seconds};
 use crate::data::sharing_invitations::{CreatedInvitation, InvitationList, Request, Response};
+use work_core::api::InvitationScope;
 
 pub(super) struct Invitations {
     pub(super) visible: bool,
+    pub(super) editor: Editor,
+    pub(super) scroll: gpui::ScrollHandle,
     invite: DurationField,
     access: DurationField,
     list: Option<InvitationList>,
@@ -21,6 +24,17 @@ pub(super) struct Invitations {
     pending: Option<Task<()>>,
     expiry: Option<Task<()>>,
     error: Option<&'static str>,
+}
+
+impl Invitations {
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub(super) fn clear_link(&mut self) {
+        self.created = None;
+        self.expiry = None;
+        self.error = None;
+    }
 }
 
 struct DurationField {
@@ -61,11 +75,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_share.open
-            || self.node_share.is_background()
-            || !self.is_local_workbench()
-            || !self.relay_available()
-        {
+        if !self.node_share.open || self.node_share.is_background() || !self.is_local_workbench() {
             return;
         }
         if show {
@@ -74,6 +84,8 @@ impl Shell {
                 .invitations
                 .get_or_insert_with(|| Invitations {
                     visible: true,
+                    editor: Editor::default(),
+                    scroll: gpui::ScrollHandle::new(),
                     invite: DurationField::new("120", window, cx),
                     access: DurationField::new("86400", window, cx),
                     list: None,
@@ -86,13 +98,32 @@ impl Shell {
             self.request_share_invitations(Request::List, cx);
         } else if let Some(invitations) = self.node_share.invitations.as_mut() {
             invitations.visible = false;
+            self.request_node_qr(cx);
         }
         self.node_share.scope.focus(window);
         cx.notify();
     }
 
     fn create_share_invitation(&mut self, cx: &mut Context<Self>) {
-        if self.app_authorization_target().is_none() {
+        let Some(inv) = self.node_share.invitations.as_ref() else {
+            return;
+        };
+        if inv.busy() || !inv.editor.valid(&self.snapshot) || !self.is_local_workbench() {
+            return;
+        }
+        let scope = inv.editor.scope.clone();
+        if let Some((id, revision)) = &inv.editor.device {
+            self.request_share_invitations(
+                Request::UpdateDevice {
+                    id: id.clone(),
+                    revision: *revision,
+                    scope,
+                },
+                cx,
+            );
+            return;
+        }
+        if !self.relay_available() || self.app_authorization_target().is_none() {
             return;
         }
         let invalid = self.tr(
@@ -111,7 +142,8 @@ impl Shell {
             return;
         };
         self.request_share_invitations(
-            Request::Create {
+            Request::CreateScoped {
+                scope,
                 invite_seconds,
                 access_seconds,
             },
@@ -126,18 +158,23 @@ impl Shell {
         if invitations.pending.is_some() {
             return;
         }
-        let Some(call) = self
-            .node
-            .as_ref()
-            .and_then(|node| node.sharing_invitations(request.clone()))
-        else {
+        let Some(node) = self.node.clone() else {
+            return;
+        };
+        let Some(call) = node.sharing_invitations(request.clone()) else {
             return;
         };
         invitations.error = None;
         invitations.pending = Some(cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |shell, cx| {
-                shell.finish_share_invitation_request(request, result.ok().transpose(), cx);
+                if shell
+                    .node
+                    .as_ref()
+                    .is_some_and(|current| current.same_connection(&node))
+                {
+                    shell.finish_share_invitation_request(request, result.ok().transpose(), cx);
+                }
             });
         }));
         cx.notify();
@@ -158,7 +195,11 @@ impl Shell {
                 "无法读取邀请和设备。",
                 "Could not load invitations and devices.",
             ),
-            Request::Create { .. } => self.tr(
+            Request::UpdateDevice { .. } => self.tr(
+                "权限未确认，请刷新列表后重新选择设备。",
+                "Access change unconfirmed. Refresh and select the device again.",
+            ),
+            Request::CreateScoped { .. } => self.tr(
                 "无法创建邀请。请刷新列表查看结果。",
                 "Could not create an invitation. Refresh the list to check the result.",
             ),
@@ -182,9 +223,18 @@ impl Shell {
                     invitations.created = None;
                     invitations.expiry = None;
                 }
+                if let Some((id, revision)) = &invitations.editor.device
+                    && !list
+                        .devices
+                        .iter()
+                        .any(|device| device.id == *id && device.revision == Some(*revision))
+                {
+                    invitations.editor = Editor::default();
+                }
                 invitations.list = Some(list);
             }
             Ok(Some(Response::Created(invitation))) => {
+                invitations.scroll.set_offset(Default::default());
                 let expiry = invitation.invite_expires_at;
                 let qr = Qr::encode(&invitation.link).ok();
                 invitations.created = Some(DisplayedInvitation {
@@ -211,6 +261,10 @@ impl Shell {
                         });
                     })
                 });
+                self.request_share_invitations(Request::List, cx);
+            }
+            Ok(Some(Response::Updated)) => {
+                invitations.editor = Editor::default();
                 self.request_share_invitations(Request::List, cx);
             }
             Ok(Some(Response::Revoked)) => {
@@ -250,69 +304,105 @@ impl Shell {
     ) -> Div {
         let palette = self.palette;
         let busy = invitations.pending.is_some();
-        let can_create =
-            !busy && invitations.list.is_some() && self.app_authorization_target().is_some();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .when_some(
-                invitations.created.as_ref().filter(|created| {
-                    created
-                        .invitation
-                        .invite_expires_at
-                        .is_none_or(|until| until > unix_seconds())
+        let editing = invitations.editor.device.as_ref();
+        let edit_name = editing.and_then(|(id, _)| {
+            invitations
+                .list
+                .as_ref()?
+                .devices
+                .iter()
+                .find(|d| d.id == *id)
+        });
+        let can_create = !busy
+            && invitations.editor.valid(&self.snapshot)
+            && invitations.list.is_some()
+            && if editing.is_some() {
+                edit_name.is_some()
+            } else {
+                self.relay_available() && self.app_authorization_target().is_some()
+            };
+        let action = if editing.is_some() {
+            self.tr("保存权限", "Save Access")
+        } else {
+            self.tr("创建邀请", "Create Invitation")
+        };
+        let mut body = div().flex().flex_col().gap_3();
+        if let Some(created) = invitations.created.as_ref().filter(|created| {
+            created
+                .invitation
+                .invite_expires_at
+                .is_none_or(|until| until > unix_seconds())
+        }) {
+            body = body
+                .child(self.text(
+                    self.scope_summary(Some(&invitations.editor.scope)),
+                    13.,
+                    palette.text,
+                ))
+                .child(self.display_created_invitation(created, cx));
+        }
+        if !self.relay_available() && !busy {
+            body=body.child(self.text(self.tr(
+                "请先在「工作协同 → 外网发现」启用跨网配对和自动重连，再打开分享邀请。",
+                "Enable remote pairing under Collaboration → Remote Discovery, then reopen Share Invitations."
+            ),13.,palette.muted));
+        }
+        if let Some(device) = edit_name {
+            body=body.child(self.text(format!("{} · {}",self.tr("编辑设备权限","Edit device access"),device.device_name),14.,palette.text))
+                .child(self.text(self.tr(
+                    "更改权限后该设备需重新连接。由它转发的邀请和设备授权也将撤销。",
+                    "Changing access disconnects this device and revokes invitations and device grants it issued."
+                ),12.,palette.muted));
+        }
+        body = body.child(self.invitation_editor(&invitations.editor, busy, cx));
+        if editing.is_none() {
+            body = body
+                .child(self.invitation_duration_field(true, &invitations.invite, busy, cx))
+                .child(self.invitation_duration_field(false, &invitations.access, busy, cx));
+        }
+        let mut actions = div().flex().flex_wrap().gap_2().child(
+            self.dialog_button("create-pairing-invitation", action, can_create, true)
+                .when(can_create, |button| {
+                    button
+                        .tab_index(0)
+                        .on_click(cx.listener(|shell, _, _, cx| shell.create_share_invitation(cx)))
                 }),
-                |body, created| body.child(self.display_created_invitation(created, cx)),
-            )
-            .child(self.text(
-                self.tr(
-                    "每份邀请可授权一台设备访问此电脑的工作空间。",
-                    "Each invitation grants one device access to this computer’s workspace.",
-                ),
-                13.0,
-                palette.muted,
-            ))
-            .child(self.invitation_duration_field(true, &invitations.invite, busy, cx))
-            .child(self.invitation_duration_field(false, &invitations.access, busy, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        self.dialog_button(
-                            "create-pairing-invitation",
-                            self.tr("创建邀请", "Create Invitation"),
-                            can_create,
-                            true,
-                        )
-                        .when(can_create, |button| {
-                            button.tab_index(0).on_click(
-                                cx.listener(|shell, _, _, cx| shell.create_share_invitation(cx)),
-                            )
-                        }),
-                    )
-                    .child(
-                        self.dialog_button(
-                            "refresh-pairing-invitations",
-                            if busy {
-                                self.tr("处理中…", "Working…")
-                            } else {
-                                self.tr("刷新列表", "Refresh List")
-                            },
-                            !busy,
-                            false,
-                        )
-                        .when(!busy, |button| {
-                            button.tab_index(0).on_click(cx.listener(|shell, _, _, cx| {
-                                shell.request_share_invitations(Request::List, cx)
-                            }))
-                        }),
-                    ),
-            )
+        );
+        if editing.is_some() {
+            actions = actions.child(
+                self.dialog_button(
+                    "cancel-edit-device",
+                    self.tr("取消", "Cancel"),
+                    !busy,
+                    false,
+                )
+                .when(!busy, |button| {
+                    button.tab_index(0).on_click(cx.listener(|shell, _, _, cx| {
+                        if let Some(inv) = shell.node_share.invitations.as_mut() {
+                            inv.editor = Editor::default();
+                            inv.error = None;
+                            cx.notify();
+                        }
+                    }))
+                }),
+            );
+        }
+        let refresh = if busy {
+            self.tr("处理中…", "Working…")
+        } else {
+            self.tr("刷新列表", "Refresh List")
+        };
+        actions = actions.child(
+            self.dialog_button("refresh-pairing-invitations", refresh, !busy, false)
+                .when(!busy, |button| {
+                    button.tab_index(0).on_click(cx.listener(|shell, _, _, cx| {
+                        shell.request_share_invitations(Request::List, cx)
+                    }))
+                }),
+        );
+        body.child(actions)
             .when_some(invitations.error, |body, message| {
-                body.child(self.text(message, 13.0, palette.danger))
+                body.child(self.text(message, 13., palette.danger))
             })
             .when_some(invitations.list.as_ref(), |body, list| {
                 body.child(self.invitation_list_body(list, busy, cx))
@@ -480,7 +570,10 @@ impl Shell {
                         invite.id.get(..8).unwrap_or(&invite.id),
                         self.invitation_expiry(invite.invite_expires_at)
                     ),
-                    format!("{access} · {duration}"),
+                    format!(
+                        "{} · {access} · {duration}",
+                        self.scope_summary(invite.scope.as_ref())
+                    ),
                     Request::RevokeInvite {
                         id: invite.id.clone(),
                     },
@@ -500,15 +593,53 @@ impl Shell {
                 ))
             })
             .children(list.devices.iter().enumerate().map(|(index, device)| {
+                let id = device.id.clone();
+                let scope = device.scope.clone().unwrap_or_else(|| InvitationScope {
+                    read_only: false,
+                    ..Default::default()
+                });
+                let revision = device.revision;
                 self.invitation_revoke_row(
                     ("revoke-pairing-device", index),
                     device.device_name.clone(),
-                    self.invitation_expiry(device.expires_at),
+                    format!(
+                        "{} · {}",
+                        self.scope_summary(device.scope.as_ref()),
+                        self.invitation_expiry(device.expires_at)
+                    ),
                     Request::RevokeDevice {
                         id: device.id.clone(),
                     },
                     busy,
                     cx,
+                )
+                .when_some(
+                    revision.filter(|_| device.expires_at.is_none_or(|at| at > now)),
+                    |row, revision| {
+                        row.child(
+                            self.dialog_button(
+                                ("edit-share", index),
+                                self.tr("编辑", "Edit"),
+                                !busy,
+                                false,
+                            )
+                            .when(!busy, |button| {
+                                button
+                                    .tab_index(0)
+                                    .on_click(cx.listener(move |shell, _, _, cx| {
+                                        if let Some(inv) = shell.node_share.invitations.as_mut() {
+                                            inv.clear_link();
+                                            inv.scroll.set_offset(Default::default());
+                                            inv.editor = Editor {
+                                                scope: scope.clone(),
+                                                device: Some((id.clone(), revision)),
+                                            };
+                                            cx.notify();
+                                        }
+                                    }))
+                            }),
+                        )
+                    },
                 )
             }))
     }
@@ -567,6 +698,75 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn share_picker_preselects_the_target_and_never_issues_a_login_qr(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            Workbench,
+            data::{Node, Snapshot},
+        };
+        use work_core::api::InvitationTarget;
+        let root = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            Workbench::root(view, window, cx)
+        });
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.open_settings(window, cx);
+                shell.node = Some(Node::share_test_node(root.path()));
+                let target =
+                    InvitationTarget::Sessions([shell.snapshot.sessions[1].id.clone()].into());
+                shell.share_selection(target.clone(), window, cx);
+                let inv = shell.node_share.invitations.as_mut().unwrap();
+                inv.pending = None;
+                assert_eq!(inv.editor.scope.target, target);
+                assert!(inv.editor.scope.read_only);
+                assert!(shell.node_share.pending.is_none() && shell.node_share.ready.is_none());
+            });
+            view
+        });
+        cx.simulate_resize(gpui::size(px(1040.), px(920.)));
+        cx.run_until_parked();
+        for selector in ["share-permission-1", "share-target-1"] {
+            let button = cx.debug_bounds(selector).unwrap();
+            cx.simulate_click(button.center(), Default::default());
+            cx.run_until_parked();
+        }
+        cx.update(|_, cx| {
+            let shell = view.read(cx);
+            let editor = &shell.node_share.invitations.as_ref().unwrap().editor;
+            assert!(!editor.scope.read_only);
+            assert!(matches!(editor.scope.target, InvitationTarget::Projects(_)));
+            assert!(!editor.valid(&shell.snapshot));
+        });
+        let first = cx.debug_bounds("share-entry-0").unwrap();
+        cx.simulate_click(
+            gpui::point(first.left() + px(8.), first.center().y),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let shell = view.read(cx);
+            let editor = &shell.node_share.invitations.as_ref().unwrap().editor;
+            assert!(editor.valid(&shell.snapshot));
+            assert_eq!(
+                editor.scope.target,
+                InvitationTarget::Projects([shell.snapshot.projects[0].id.clone()].into())
+            );
+        });
+    }
 
     #[test]
     fn invitation_duration_requires_positive_seconds_or_permanent() {

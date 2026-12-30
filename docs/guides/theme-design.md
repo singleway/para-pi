@@ -2,7 +2,7 @@
 
 **English** · [简体中文](theme-design.zh-CN.md)
 
-Themes are device preferences. Desktop applies colors, conversation and code sizes and message line height, preserving other v2 fields. Rendering support varies by client.
+Themes are device preferences. Desktop applies colors, conversation and code sizes, message line height and motion timing. It preserves other v2 fields. See the [desktop design guide](desktop-design.md) for GPUI sizing, radii, shadows and interaction states. Rendering support varies by client.
 
 ## Desktop fonts
 
@@ -53,7 +53,7 @@ Multiply role sizes by scale. Other small text uses `--type-scale`. Semantic emp
 
 ### Shadows and motion
 
-`shadow` accepts `none`, `subtle`, `soft` and `lifted`. Focus indication remains independent. `motion.fastMs`, `normalMs` and `pressMs` are integers 0–600. Fast cannot exceed normal. Zero means immediate. System reduced motion disables transitions, animation and smooth scrolling.
+`shadow` accepts `none`, `subtle`, `soft` and `lifted`. GPUI preserves this field and chooses shadows by component type. Focus indication remains independent. `motion.fastMs`, `normalMs` and `pressMs` are integers 0–600. Fast cannot exceed normal. Zero means immediate. System reduced motion disables transitions, animation and smooth scrolling.
 
 ## Historical Web rendering and accessibility
 

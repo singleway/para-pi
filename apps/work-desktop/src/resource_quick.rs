@@ -257,11 +257,7 @@ impl Shell {
                     .overflow_hidden()
                     .w(px(w))
                     .max_h(px((height - 32.).clamp(0., 580.)))
-                    .bg(p.bg)
-                    .border_1()
-                    .border_color(p.line)
-                    .rounded(px(14.))
-                    .shadow_lg()
+                    .map(|panel| p.dialog_surface(panel))
                     .child(header)
                     .child(
                         div()

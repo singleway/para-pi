@@ -1,8 +1,49 @@
 use super::*;
-use work_node_api::api::{ProviderApi, ProviderModel};
+use crate::workspace::test_tempdir as tempdir;
+use work_node_api::api::ProviderApi;
 
 fn mutate(store: &Store, request: &ProviderMutation) -> Result<ProviderReceipt, WorkspaceError> {
     super::mutate(store, request, &[], true)
+}
+
+#[test]
+fn provider_contract_rejects_writes_the_probe_cannot_use() {
+    let temp = tempdir();
+    let store = store(temp.path());
+    let before = snapshot(&store).unwrap().revision;
+    for address in [
+        "http:fixture.invalid",
+        "https:///fixture.invalid",
+        "https://@fixture.invalid",
+        r"https://fixture.invalid\other",
+    ] {
+        let mut definition = def();
+        definition.base_url = address.into();
+        assert!(crate::provider_probe::endpoint(definition.api, address, "models").is_err());
+        assert!(
+            change(&store, ProviderAction::Upsert { definition }).is_err(),
+            "{address}"
+        );
+        assert_eq!(snapshot(&store).unwrap().revision, before);
+    }
+}
+
+#[test]
+fn previously_saved_noncanonical_urls_can_be_corrected_without_losing_fields() {
+    let old = json!({
+        "baseUrl": "https:///fixture.invalid",
+        "api": "openai-responses",
+        "models": [],
+        "extra": {"keep": true}
+    });
+    let mut d = project_definition("fixture", &old, &Value::Null).unwrap();
+    assert!(validate(&d).is_err());
+    d.base_url = "HTTPS://fixture.invalid/v1".into();
+    validate(&d).unwrap();
+    let fixed = merge_definition(Some(&old), &d, &Value::Null, true);
+    assert_eq!(fixed["extra"], old["extra"]);
+    assert_eq!(fixed["baseUrl"], d.base_url);
+    assert_eq!(project_definition("fixture", &fixed, &Value::Null), Some(d));
 }
 
 #[test]
@@ -897,12 +938,4 @@ fn model_cost_round_trips_preserves_tiers_and_rejects_invalid_rates() {
         .is_err()
     );
     assert_eq!(raw(&s, "models.json"), before_invalid.clone());
-}
-
-fn tempdir() -> tempfile::TempDir {
-    // macOS exposes its temp directory through /var, which is a system symlink.
-    // Resolve that parent so explicit fixture links exercise the path checks.
-    tempfile::Builder::new()
-        .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
-        .unwrap()
 }

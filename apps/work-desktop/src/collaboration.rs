@@ -13,7 +13,23 @@ use work_viewmodel::connection::normalize_address;
 use super::{Shell, node_share::Qr, workbench::Workbench};
 use crate::data::{AbortRead, Node};
 use crate::icons::{icon, remote_node_icon};
+use work_host::http::WebWorkspace;
 use work_host::setup::WebExtension;
+
+#[derive(Clone, Copy)]
+enum WebPermission {
+    Prompts(bool),
+    Workspace(WebWorkspace),
+}
+
+impl WebPermission {
+    fn matches(self, sharing: &work_host::http::Sharing) -> bool {
+        match self {
+            Self::Prompts(enabled) => sharing.web_allow_prompts == Some(enabled),
+            Self::Workspace(scope) => sharing.web_workspace == Some(scope),
+        }
+    }
+}
 
 #[path = "collaboration_pages.rs"]
 mod pages;
@@ -1731,28 +1747,53 @@ impl Shell {
             })
     }
 
-    fn set_web_allow_prompts(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    fn set_web_permission(
+        &mut self,
+        previous: WebPermission,
+        next: WebPermission,
+        cx: &mut Context<Self>,
+    ) {
         let Some(node) = self.node.as_ref().filter(|node| node.is_local()) else {
             return;
         };
-        if self.sharing_status_pending()
-            || self.local_access().ok().and_then(|s| s.web_allow_prompts) != Some(!enabled)
-        {
+        let Ok(sharing) = self.local_access() else {
+            return;
+        };
+        if self.sharing_status_pending() || !previous.matches(sharing) {
             return;
         }
+        if matches!(
+            next,
+            WebPermission::Workspace(WebWorkspace::Preview | WebWorkspace::Manage)
+        ) && sharing.password_configured != Some(true)
+        {
+            self.collaboration.local_error = Some(
+                self.tr(
+                    "请先保存共享密码，再授权浏览器访问工作区。",
+                    "Save a shared password before granting workspace access.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let request = match next {
+            WebPermission::Prompts(enabled) => serde_json::json!({"webAllowPrompts": enabled}),
+            WebPermission::Workspace(scope) => serde_json::json!({"webWorkspace": scope}),
+        };
         self.collaboration.local_error = None;
         self.collaboration.sharing_settings_notice = None;
-        let save = node.configure_sharing(serde_json::json!({"webAllowPrompts": enabled}));
+        let save = node.configure_sharing(request);
         self.collaboration.local_pending = Some(cx.spawn(async move |this, cx| {
             let result = save.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = this.update(cx, |shell, cx| {
                 shell.collaboration.local_pending = None;
                 match result {
                     Ok(sharing) => {
-                        if sharing.web_allow_prompts != Some(enabled) {
+                        if !next.matches(&sharing) {
                             shell.collaboration.local_error = Some(shell.tr(
-                                "无法确认浏览器发送权限，请刷新后重试。",
-                                "Could not verify browser message permissions. Refresh and try again.",
+                                "无法确认浏览器权限，请刷新后重试。",
+                                "Could not verify browser permissions. Refresh and try again.",
                             ).into());
                         } else if sharing.web.enabled && !sharing.web.listening {
                             shell.collaboration.local_error = Some(sharing.web.status.clone());
@@ -3247,12 +3288,12 @@ impl Shell {
             )
             .when(self.collaboration.nearby.is_some(), |card| {
                 let rows = self.nearby_nodes(cx);
-                if loading {
+                if loading || !self.motion.enabled() {
                     return card.child(rows);
                 }
                 card.child(rows.with_animation(
                     "nearby-results-appear",
-                    Animation::new(Duration::from_millis(180)),
+                    Animation::new(self.motion.normal),
                     |rows, progress| rows.opacity(0.65 + 0.35 * progress),
                 ))
             })

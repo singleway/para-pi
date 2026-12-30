@@ -144,7 +144,9 @@ v2 清单可在顶层声明 `dependencies`，最多 16 项。每项通过 `kind`
 
 - 同一归档的 `resources` 可以提供依赖，资源版本须满足声明的范围。随包资源和预构建扩展由归档校验覆盖。依赖指定摘要时，同名资源须使用 `global` 来源并指定相同摘要。
 - 其余依赖由本机 rpi 全局目录提供。受管理资源须有匹配的安装记录及实际摘要。由旧版原生安装器登记的资源须在依赖中固定摘要，并能从目录读到版本。项目作用域中的同名资源只可用于该项目的原生配置。
-- 桌面导入预览会列出依赖。桌面和 CLI 在安装或更新时先验证外部依赖，集中提示缺失、版本不符或摘要不符。需要一同安装的资源应随归档提供，外部依赖可通过原生资源管理器预先安装。归档注册和会话启用是两个操作，按项目和会话的现有资源配置选择要加载的内容。
+- 安装预览和已安装列表显示插件版本、`engines.work` 和当前 ParaPi 版本。安装或更新时，先检查宿主版本和面板能力。用户确认后，桌面和 CLI 复用已校验的本机全局资源，缺失时自动获取官方目录中符合声明范围的预构建版本。扩展来自 `pi-rust/rpi-extension`，软件包来自 `pi-rust/rpi-package`。
+- 独立技能可随包提供。需要自动下载时，在 `kind: "skill"` 的依赖中加 `"bundle": "rpi-skills-rpi"` 等官方集合名。宿主从 `pi-rust/rpi-skills` 获取符合版本要求的集合，只安装 `skills/<name>` 对应的技能。未声明集合的外部技能需要本机已安装。使用新字段须在 `engines.work` 中声明支持它的最低宿主版本。
+- 官方目录当前版本不满足要求、全局同名资源不兼容或摘要校验失败时，安装中止，保留原有资源。依赖全部准备好才开始写入，回读校验成功后才注册插件。若原生写入途中失败，可再次安装相同插件，复用已经成功的资源。会话按原有配置选择要加载的内容。
 
 ## 项目与会话图标
 
@@ -184,6 +186,7 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-ui.tar \
 | `browser.toolbar` | 浏览器工具栏 | 必填图标，`openPanel` 打开本插件面板 |
 | `browser.menu` | 浏览器菜单 | `openPanel` 打开本插件面板 |
 | `composer.actions` | 输入区工具栏 | 需要 `action` |
+| `composer.commands` | 斜杠命令 | `title` 为命令，`text` 为说明，`action` 使用 `openPanel`、`openSettings` 或 `runCommand`。支持 `icon`、`scope`、`order` 和 `when`。 |
 | `composer.completions` | 输入框补全 | `title` 是插入的完整词条，`text` 可填写说明。支持 `scope`、`order` 和 `when` |
 | `composer.footer.items` | 输入区页脚 | 使用 `metric` 时为 `session` |
 | `settings.menu.items` | 设置导航动作 | 打开插件设置页或右侧页签 |
@@ -226,7 +229,7 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf review-workbench-ui.tar \
 }
 ```
 
-`sidebar.rail.actions` 必须提供 `icon`，`composer.actions` 可选。例如 `"icon": "workflow"` 会在输入区显示 28 像素的分流按钮，悬停显示 `title`。图标按钮不能声明 `text` 或 `metric`。图标名区分大小写，桌面端统一设置尺寸和主题颜色。安装器和桌面端都需支持所选图标与挂载点，旧宿主应省略输入区图标。
+`sidebar.rail.actions` 必须提供 `icon`。`composer.actions` 和 `composer.footer.items` 的动作可选配图标。例如 `"icon": "workflow"` 会显示分支图标，工具栏按钮为 28 像素，页脚按钮为 24 像素。悬停显示 `title`。图标按钮需要 `action`，不能声明 `text` 或 `metric`。图标名区分大小写，桌面端统一设置尺寸和主题颜色。安装器和桌面端都需支持所选图标与挂载点，旧宿主应省略输入区图标。
 
 ### 子槽位与可复用组件
 
@@ -276,6 +279,10 @@ para-pi install ./review-workbench-panel.tar
 | `desktop.usageNodes` | `{}`，返回本机和当前已连接远程节点中可查询的 `{ id, name }` 列表。 |
 | `desktop.queryUsage` | `{ "nodeId": "…", "startMs": 0, "endMs": 1 }`。时间为 Unix 毫秒，包含起点，排除终点。返回按会话、供应商和模型汇总的 `sessions`，以及 `incompleteSessions`、`skippedRecords`、`truncated`。会话行使用 `sessionId`、`projectId` 和 `requests`，以及有记录的 `provider`、`model`、`input`、`output`、`cacheRead`、`cacheWrite`、`totalTokens`、`cost`。 |
 | `desktop.queryUsageEntries` | `{ "nodeId": "…", "startMs": 0, "endMs": 1, "cursor": null, "limit": 128 }`。按节点增量读取助手用量。`cursor`、`limit` 可省略。 |
+| `desktop.readToolDefinitionUsage` | 仅限 `localOnly: true`，传 `{}`。返回当前本机会话的 `{sessionId,count,estimatedTokens}`。仅统计活动工具目录的名称、说明与参数结构，不提供原文或调用权限。目录缺失、截断、代次变化或超过 128 个时估算为 `null`。 |
+| `desktop.readExtensionHistory` | 本机跨会话统计。传 `{extension, watch?, startMs?, endMs?, after?, sinceMs?, cursor?}`。省略时间读取设置和版本，时间区间为左闭右开，最长 366 天。`watch` 为真时监听导出目录的 `revision` 变更，通过 `hostState.extensionHistory` 通知刷新。 |
+| `desktop.setExtensionCollection` | 独立授权。传 `{extension, history, context}`，把两个布尔开关原子写入扩展公开目录的 `collection.json`。 |
+| `desktop.readExtensionSnapshot` | 仅限 `localOnly: true`，传 `{ "extension": "扩展名" }`。扩展须在 `dependencies` 中声明。读取本机当前会话公开的 JSON 对象，返回 `{sessionId, value}`，无文件时 `value` 为 `null`。 |
 | `desktop.storage.get` | `{ "key": "summary" }` 返回 `{ "found": true, "value": … }`。键不存在时 `found` 为 `false`，`value` 为 `null`。 |
 | `desktop.storage.set` | `{ "key": "summary", "value": … }` 原子替换一个 JSON 值，成功返回 `{ "stored": true }`。 |
 | `desktop.storage.delete` | `{ "key": "summary" }` 删除一个键。返回的 `deleted` 表示原来是否存在。 |
@@ -284,6 +291,21 @@ para-pi install ./review-workbench-panel.tar
 | 节点能力，例如 `node.sharing.read` | 使用能力定义的 JSON 参数。宿主通过当前节点已有的组件目录选择启用且获准提供该能力的组件，沿用节点认证与本机限制，并核对调用时的组件摘要。节点须支持带摘要的组件调用。 |
 
 [桌面插件 SDK 与宿主接口](../../crates/foundation/work-plugin-api/sdk/README.md) 列出了文件、Git、后台测试、HTTPS、模型请求、工具状态及通知的权限、参数和限制。
+
+#### 可执行的斜杠命令
+
+在 `plugin.json` 的 `contributions` 声明命令。根名称使用小写字母开头的小写字母、数字和连字符，最长 24 字节。子命令以单个空格分隔，使用与补全相同的词条规则。一个插件可以声明同一根名称下的多个子命令。内置命令、原生会话命令和提示词模板优先，不同插件不能注册同一命令根。
+
+```json
+[
+  {"type":"ui","slot":"composer.commands","scope":"project","id":"open","title":"/stats","action":{"type":"openPanel","target":"tools"}},
+  {"type":"ui","slot":"composer.commands","scope":"project","id":"count","title":"/stats count","action":{"type":"runCommand","target":"tools"}}
+]
+```
+
+`openPanel` 和 `openSettings` 只导航到同插件且作用域允许的面板或设置页。`runCommand` 打开该插件的 `inspector.tabs` 交互面板，使用新的面板实例。面板必须在 `panels/component.json` 的 `actions` 中声明 `"take":{"capability":"desktop.takeSlashCommand"}`。安装时需要用户单独授权，已有授权不会继承。面板就绪后调用 `await work.call('take', {})`，一次性取得 `{command:"/stats count",args:"你好"}`。没有待处理命令时返回 `null`。参数限单行、最多 4096 个 UTF-8 字节。切换会话、卸载面板、撤权或变更插件版本会让待处理命令失效。
+
+执行结果可在面板中显示。通知、文件、网络和会话操作仍需分别授权。命令不会自动把输入发送给模型。动态补全继续通过 `desktop.setComposerCompletions` 提供，不能自行注册执行权限。参见[文本统计示例](../../examples/work-plugin-commands/plugin.json)。旧宿主不识别新挂载点，发布插件时请将 `engines.work` 下限设为实际支持该接口的宿主版本。
 
 #### 输入框补全
 
@@ -370,12 +392,19 @@ port.postMessage({type: 'call', id: '1', action: 'update', arguments: {items: [
 
 三种存储操作需各自声明并授权。宿主按已授权插件 ID 隔离，同一设备上同一插件的不同面板、节点和版本共用数据，重启后可读。请把 `nodeId` 纳入缓存键。键为 1–128 字节、不含控制字符的 UTF-8 文本，每个插件最多 2,048 个键。单值序列化后最多 15 KiB，整次调用仍受 16 KiB 参数限制。可分块保存记录，最后写入索引和游标。宿主不自动清理过期值，插件负责保留期限、聚合和图表。不要存储密钥或聊天正文。
 
+`desktop.storage.get/set/delete` 的参数可加 `scope: "panel"`，将数据限制在当前面板文档的内存中。每份文档最多 32 个键，键和值沿用持久存储的大小限制。失焦卸载 WebView 时保留，关闭或替换文档时释放。恢复面板需重新授权检查和订阅，权限、句柄和未完成调用不随数据恢复。
+
+历史读取和采集开关均要求 `localOnly` 及清单声明的扩展依赖。扩展拥有公开目录下的 `stats.db`，版本 1 提供 `panel_events(seq,at_ms,session_id,body)` 和时间索引 `panel_events_time(at_ms,seq)`。每页最多 128 条、约 48 KiB。用 `nextCursor` 继续读取相同窗口，`revision` 固定本轮上界。滑动刷新传上轮版本 `after` 和上轮截止时间 `sinceMs`。正文必须是专门用于共享的 JSON 摘要，面板不能传路径或 SQL。
+
+原生扩展可将专门供面板读取的摘要原子替换到 `$RPI_CODING_AGENT_DIR/extension-snapshots-v1/<扩展名摘要>/<会话 ID 摘要>.json`。默认根目录是 `~/.rpi/agent`。两个摘要均为原始 UTF-8 文本的 SHA-256 小写十六进制。仅接受最多 32 KiB 的 JSON 对象。任何已声明此依赖并获准读取快照的面板都能读取该会话的导出，请勿写入凭据、请求头或原始消息。面板不能传入路径或指定其他会话。
+
 #### 实时宿主投影
 
 每个订阅需要在组件清单中声明并单独授权。动作接受 `{ "subscribe": true }` 并返回当前 `{ field, value, subscribed }`。传入 `{ "subscribe": false }` 可读取当前值并结束该字段的订阅。值变化时，端口收到 `{ type: "hostState", field, value }`。投影仅来自当前窗口。订阅随面板关闭或授权撤销结束。
 
 | 能力 | `field` | 投影 |
 | --- | --- | --- |
+| `desktop.observeContext` | `context` 提供 `sessionId`、`local`、`tokens`、`window`、`percent`、`threshold`、`estimated`。未选会话时为 `null`，没有记录的数值为 `null`。 |
 | `desktop.observeSession` | `session` | 当前 `id`、`projectId`、标题、活动状态和归档状态。未选会话时为 `null`。 |
 | `desktop.observeWorkspace` | `workspace` | 当前窗口的连接状态、本机标记 `local`、当前节点 ID 和当前项目的 ID、名称。旧宿主可能省略 `local`。 |
 | `desktop.observeChat` | `chat` | 当前已加载会话最近最多 12 条用户或助手消息，包含 `id`、`role` 和截至 768 字节的 `text`。 |

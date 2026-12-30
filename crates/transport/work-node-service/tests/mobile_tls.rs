@@ -1308,3 +1308,190 @@ async fn verify_invited_session(
     .await
     .unwrap();
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep all steps on the same TLS registry and real client leases"
+)]
+async fn invitation_scope_filters_catalog_http_realtime_and_retires_old_device_grants() {
+    use work_client::WorkClient;
+    use work_core::api::{InvitationScope, InvitationTarget};
+    use work_node_service::{InvitationBridge, InvitationEndpoint, InvitationRequest};
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let (owner, config) = test_node(&root, &data);
+    let a = owner.create_project("shared", None, false).await.unwrap();
+    let b = owner.create_project("unshared", None, false).await.unwrap();
+    let first = legacy_fixture::seed_legacy(&data, &a.id, "scoped-first");
+    let sibling = legacy_fixture::seed_legacy(&data, &a.id, "scoped-second");
+    let other = legacy_fixture::seed_legacy(&data, &b.id, "scoped-other");
+    let identity = MobileTlsIdentity::load_or_create(&data).unwrap();
+    let pin = identity.certificate_sha256().to_owned();
+    let sharing = work_node_service::SharingControl::new(true);
+    let mobile =
+        HttpServer::start_mobile_tls(owner.clone(), config, None, sharing.clone(), identity)
+            .unwrap();
+    let origin = format!("https://{}", mobile.address());
+    mobile.set_device_registry(DeviceRegistry::open(&data).unwrap());
+    let manage = mobile.configure_invitations(InvitationEndpoint {
+        address: origin.clone(),
+        certificate_sha256: pin.clone(),
+        bridge: InvitationBridge {
+            url: "wss://example.test/pair".into(),
+            channel: "b".repeat(64),
+        },
+    });
+    let invite = |scope| {
+        manage(InvitationRequest::CreateScoped {
+            invite_seconds: Some(600),
+            access_seconds: Some(3600),
+            scope,
+        })
+    };
+    assert!(
+        invite(InvitationScope {
+            target: InvitationTarget::Sessions(std::collections::BTreeSet::new()),
+            read_only: false
+        })
+        .is_err()
+    );
+    let grant = InvitationScope {
+        target: InvitationTarget::Sessions([first.clone()].into()),
+        read_only: true,
+    };
+    let link = invitation_payload(&invite(grant.clone()).unwrap());
+    let key = SigningKey::from_bytes(&[51; 32]);
+    let public = key.verifying_key().to_bytes();
+    let id = hex(&Sha256::digest(public));
+    let reader = WorkClient::new_with_certificate_pin(&origin, &pin).unwrap();
+    reader
+        .redeem_device_invitation(link["ticket"].as_str().unwrap(), &public)
+        .await
+        .unwrap();
+    assert_eq!(
+        manage(InvitationRequest::List).unwrap()["devices"][0]["scope"],
+        json!(grant)
+    );
+    let projects = reader.projects().await.unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].id, a.id);
+    assert_eq!(projects[0].path, "");
+    let sessions = reader.sessions().await.unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].session_id, first);
+    assert!(reader.get_session(&sibling).await.is_err());
+    assert!(reader.snapshot(&other).await.is_err());
+    assert!(
+        reader
+            .session_access(&first)
+            .await
+            .is_ok_and(|a| !a.supports_command("prompt"))
+    );
+    let sync = reader
+        .open_for_sync(&first, None)
+        .await
+        .unwrap()
+        .sync
+        .unwrap();
+    assert!(!sync.access.supports_command("prompt"));
+    let mut stream = reader.subscribe(&first, 0).await.unwrap();
+    assert_eq!(stream.next().await.unwrap().unwrap().event_type, "ready");
+    assert!(reader.subscribe(&sibling, 0).await.is_err());
+    assert!(reader.prompt(&first, "denied").await.is_err());
+    assert!(reader.rename_session(&first, "denied").await.is_err());
+    assert!(reader.issue_qr_authorization().await.is_err());
+    assert!(reader.files(&a.id, "").await.is_err());
+    assert!(reader.get_session("missing-id").await.is_err());
+    assert_eq!(
+        reader.capabilities().await.unwrap().supported_actions,
+        Vec::<String>::new()
+    );
+    // A different invitation can be writable without broadening the reader.
+    let writer = WorkClient::new_with_certificate_pin(&origin, &pin).unwrap();
+    let writable = InvitationScope {
+        target: InvitationTarget::Projects([a.id.clone()].into()),
+        read_only: false,
+    };
+    let second = invitation_payload(&invite(writable.clone()).unwrap());
+    let second_key = SigningKey::from_bytes(&[52; 32]);
+    writer
+        .redeem_device_invitation(
+            second["ticket"].as_str().unwrap(),
+            second_key.verifying_key().as_bytes(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(writer.sessions().await.unwrap().len(), 2);
+    assert!(writer.subscribe(&other, 0).await.is_err());
+    assert!(writer.prompt(&other, "denied").await.is_err());
+    assert!(
+        writer
+            .command::<Value>(&first, json!({"type":"set_model","modelId":"forbidden"}))
+            .await
+            .is_err()
+    );
+    assert!(
+        writer
+            .session_access(&first)
+            .await
+            .unwrap()
+            .prompt_content
+            .is_none_or(|p| p.get("clientProfileVersion").is_none())
+    );
+    assert!(writer.prompt(&first, "shared reply").await.unwrap().success);
+    timeout(Duration::from_secs(5), async {
+        while stream.next().await.unwrap().unwrap().event_type != "agent_settled" {}
+    })
+    .await
+    .unwrap();
+    let update = || InvitationRequest::UpdateDevice {
+        id: id.clone(),
+        revision: 0,
+        scope: writable.clone(),
+    };
+    manage(update()).unwrap();
+    assert!(manage(update()).is_err());
+    assert!(reader.projects().await.is_err());
+    timeout(Duration::from_secs(5), async {
+        while let Some(Ok(_)) = stream.next().await {}
+    })
+    .await
+    .unwrap();
+    let renew = || {
+        reader.renew_desktop("mobile-tls-test-node", &public, |msg| {
+            key.sign(msg).to_bytes().to_vec()
+        })
+    };
+    assert!(renew().await.unwrap().authenticated);
+    assert!(
+        reader
+            .session_access(&sibling)
+            .await
+            .unwrap()
+            .supports_command("prompt")
+    );
+    assert!(reader.get_session(&other).await.is_err());
+    manage(InvitationRequest::UpdateDevice {
+        id: id.clone(),
+        revision: 1,
+        scope: grant,
+    })
+    .unwrap();
+    assert!(reader.sessions().await.is_err());
+    assert!(renew().await.unwrap().authenticated);
+    assert!(reader.prompt(&first, "downgraded").await.is_err());
+    assert!(reader.subscribe(&sibling, 0).await.is_err());
+    manage(InvitationRequest::RevokeDevice { id }).unwrap();
+    assert!(renew().await.is_err());
+    assert!(reader.sessions().await.is_err());
+    assert_eq!(writer.sessions().await.unwrap().len(), 2);
+    sharing
+        .set_scope(work_node_service::CollaborationScope {
+            projects: Some(vec![b.id]),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(writer.sessions().await.is_err());
+    assert_eq!(owner.sessions().await.unwrap().len(), 3);
+}

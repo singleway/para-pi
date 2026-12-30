@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../raster_image.dart';
 import '../work_language.dart';
 
 const _channel = MethodChannel('para_pi/clipboard_attachments');
@@ -159,18 +160,11 @@ class DraftAttachment {
   );
 
   static String? imageMime(Uint8List bytes) {
-    const png = [137, 80, 78, 71, 13, 10, 26, 10];
-    if (bytes.length >= png.length &&
-        Iterable<int>.generate(png.length).every((i) => bytes[i] == png[i])) {
-      return 'image/png';
-    }
-    if (bytes.length >= 3 &&
-        bytes[0] == 255 &&
-        bytes[1] == 216 &&
-        bytes[2] == 255) {
-      return 'image/jpeg';
-    }
-    return null;
+    // Only these two formats are accepted by the message attachment protocol.
+    final format = RasterImageFormat.detect(bytes);
+    return format == RasterImageFormat.png || format == RasterImageFormat.jpeg
+        ? format?.mime
+        : null;
   }
 
   static void _checkAttachmentCount(int count) {

@@ -347,9 +347,7 @@ impl Shell {
             .max_w(px(680.))
             .max_h_full()
             .p_4()
-            .rounded_xl()
-            .bg(palette.bg)
-            .shadow_lg()
+            .map(|panel| palette.dialog_surface(panel))
             .child(header)
             .children(status.map(|s| {
                 self.text(

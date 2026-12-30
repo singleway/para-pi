@@ -36,6 +36,15 @@ pub enum Part {
         #[serde(skip)]
         attachments: Vec<ContentRef>,
     },
+    /// Only the history-reference renderer receives these rows. Never serialize
+    /// the raw entry, which can include the retained conversation tail.
+    Compaction {
+        key: String,
+        #[serde(skip)]
+        message: usize,
+        #[serde(skip)]
+        durable: bool,
+    },
     Notice {
         key: String,
         #[serde(rename = "readingKey", skip_serializing_if = "Option::is_none")]
@@ -135,7 +144,7 @@ type AttachmentFilter = fn(&Value, &str) -> bool;
 #[derive(Clone, Copy, Default)]
 struct PresentationOptions {
     attachment: Option<AttachmentFilter>,
-    defer_tool_arguments: bool,
+    history_refs: bool,
 }
 
 impl ActivityItem {
@@ -185,7 +194,16 @@ pub fn present_with_attachments(
     )
 }
 
-/// Keep historical tool arguments in the supplied history until a card displays them.
+/// The node exposes both native and display-history compaction records.
+#[must_use]
+pub fn is_compaction(message: &Value) -> bool {
+    matches!(
+        message["role"].as_str(),
+        Some("compaction" | "compactionSummary")
+    )
+}
+
+/// Keep tool arguments and compaction details in history until a card displays them.
 /// Consumers must resolve them against the same history used to present the rows.
 #[must_use]
 pub fn present_with_history_refs(
@@ -206,7 +224,7 @@ pub fn present_with_history_refs(
         pending,
         PresentationOptions {
             attachment: Some(attachment),
-            defer_tool_arguments: true,
+            history_refs: true,
         },
     )
 }
@@ -254,14 +272,27 @@ fn present_conversation(
         collapsed,
         streaming_tail: false,
         attachment: options.attachment,
-        defer_tool_arguments: options.defer_tool_arguments,
+        defer_tool_arguments: options.history_refs,
     };
     for (index, row) in rows.iter().enumerate() {
         builder.streaming_tail = index + 1 == rows.len() && phase == Some(&RunPhase::Text);
         match row.source {
             RowSource::History(index) => {
                 if let Some(message) = history.get(index) {
-                    builder.history(message, index, row.key, &results);
+                    if options.history_refs && is_compaction(message) {
+                        builder.flush();
+                        let id = work_client::canonical_entry_id(message);
+                        builder.parts.push(Part::Compaction {
+                            key: id.map_or_else(
+                                || format!("compaction/row/{}", row.key),
+                                |id| format!("compaction/{id}"),
+                            ),
+                            message: index,
+                            durable: id.is_some(),
+                        });
+                    } else {
+                        builder.history(message, index, row.key, &results);
+                    }
                 }
             }
             RowSource::Projection(index) => {

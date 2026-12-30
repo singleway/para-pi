@@ -78,11 +78,7 @@ impl Shell {
             .flex_col()
             .gap_2()
             .p_3()
-            .rounded(px(8.0))
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.line)
-            .shadow_md()
+            .map(|panel| palette.menu_surface(panel))
             .capture_key_down(
                 cx.listener(move |shell, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape"
@@ -145,7 +141,7 @@ impl Shell {
                 anchored()
                     .anchor(Corner::TopRight)
                     .snap_to_window_with_margin(px(8.0))
-                    .child(editor),
+                    .child(self.motion.appear("profile-editor-enter", editor)),
             )
             .with_priority(5),
         )

@@ -75,6 +75,11 @@ pub(super) enum Row {
         view: Rc<MessageMarkdown>,
         attachments: Vec<message_attachments::UserAttachment>,
     },
+    Compaction {
+        key: String,
+        message: usize,
+        durable_key: bool,
+    },
     Notice {
         key: String,
         entry_id: Option<String>,
@@ -215,6 +220,7 @@ impl Row {
     pub(super) fn key(&self) -> &str {
         match self {
             Self::User { key, .. }
+            | Self::Compaction { key, .. }
             | Self::Notice { key, .. }
             | Self::TurnBoundary { key, .. }
             | Self::Assistant { key, .. }
@@ -226,7 +232,9 @@ impl Row {
 
     pub(super) fn has_durable_key(&self) -> bool {
         match self {
-            Self::User { durable_key, .. } | Self::Assistant { durable_key, .. } => *durable_key,
+            Self::User { durable_key, .. }
+            | Self::Assistant { durable_key, .. }
+            | Self::Compaction { durable_key, .. } => *durable_key,
             Self::Notice { entry_id, .. } | Self::TurnBoundary { entry_id, .. } => {
                 entry_id.is_some()
             }
@@ -508,6 +516,15 @@ impl<'a> RowBuilder<'a> {
                     attachments,
                 }
             }
+            Part::Compaction {
+                key,
+                message,
+                durable,
+            } => Row::Compaction {
+                key,
+                message,
+                durable_key: durable,
+            },
             Part::Notice {
                 key,
                 reading_key,

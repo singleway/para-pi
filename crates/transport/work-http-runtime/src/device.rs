@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use work_node_api::api::InvitationScope;
 mod invitations;
 use invitations::{invitation_id, now_seconds, Invitation};
 pub use invitations::{
@@ -37,9 +38,21 @@ struct Device {
     expires_at: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     invited: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "invitations::scope_field"
+    )]
+    scope: Option<InvitationScope>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    revision: u64,
     relay_ids: Vec<String>,
     #[serde(skip)]
     sessions: Vec<Weak<SessionEntry>>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 struct Challenge {
@@ -62,6 +75,8 @@ enum StoredRegistry {
     Current {
         devices: BTreeMap<String, Device>,
         invitations: BTreeMap<String, Invitation>,
+        #[serde(default)]
+        scoped_invitations: BTreeMap<String, Invitation>,
     },
     Legacy(BTreeMap<String, Device>),
 }
@@ -69,7 +84,11 @@ enum StoredRegistry {
 #[derive(Serialize)]
 struct RegistrySnapshot<'a> {
     devices: &'a BTreeMap<String, Device>,
-    invitations: &'a BTreeMap<String, Invitation>,
+    invitations: BTreeMap<&'a String, &'a Invitation>,
+    // Older hosts ignored extra fields on individual invitations. Keep scoped
+    // tickets outside their redeemable inventory even after a downgrade.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scoped_invitations: BTreeMap<&'a String, &'a Invitation>,
 }
 
 /// One registry per owner directory. Shared listeners revoke the same live leases.
@@ -136,8 +155,16 @@ impl DeviceRegistry {
             Ok(data) => match serde_json::from_slice(&data).map_err(|_| UNAVAILABLE)? {
                 StoredRegistry::Current {
                     devices,
-                    invitations,
-                } => (devices, invitations),
+                    mut invitations,
+                    scoped_invitations,
+                } => {
+                    for (id, invite) in scoped_invitations {
+                        if invite.scope.is_none() || invitations.insert(id, invite).is_some() {
+                            return Err(UNAVAILABLE.into());
+                        }
+                    }
+                    (devices, invitations)
+                }
                 StoredRegistry::Legacy(devices) => (devices, BTreeMap::new()),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -172,11 +199,15 @@ impl DeviceRegistry {
         if invitations.is_empty() && !devices.values().any(|device| device.invited) {
             serde_json::to_writer(temp.as_file(), devices)
         } else {
+            let (scoped_invitations, invitations) = invitations
+                .iter()
+                .partition(|(_, invite)| invite.scope.is_some());
             serde_json::to_writer(
                 temp.as_file(),
                 &RegistrySnapshot {
                     devices,
                     invitations,
+                    scoped_invitations,
                 },
             )
         }
@@ -226,6 +257,17 @@ impl DeviceRegistry {
     }
 
     fn revoke_locked(&self, state: &mut State, id: Option<&str>) -> Result<Vec<String>, String> {
+        self.replace_branch(state, id, None)
+    }
+
+    // Changing a legacy grant also retires delegations issued under the old
+    // permissions. Persist the whole replacement before retiring live leases.
+    fn replace_branch(
+        &self,
+        state: &mut State,
+        id: Option<&str>,
+        replacement: Option<Device>,
+    ) -> Result<Vec<String>, String> {
         let mut remaining = state.devices.clone();
         remaining.retain(|key, _| id.is_some_and(|id| key != id));
         loop {
@@ -252,14 +294,17 @@ impl DeviceRegistry {
         if remaining.len() == state.devices.len() && invitations.len() == state.invitations.len() {
             return Ok(Vec::new());
         }
+        if let (Some(id), Some(device)) = (id, replacement) {
+            remaining.insert(id.to_owned(), device);
+        }
         self.save(&remaining, &invitations)?;
         state.invitations = invitations;
         let mut ids = Vec::new();
-        state
-            .challenges
-            .retain(|_, c| remaining.contains_key(&c.device_id));
+        state.challenges.retain(|_, c| {
+            id != Some(c.device_id.as_str()) && remaining.contains_key(&c.device_id)
+        });
         for (key, device) in &state.devices {
-            if !remaining.contains_key(key) {
+            if id == Some(key.as_str()) || !remaining.contains_key(key) {
                 for session in device.sessions.iter().filter_map(Weak::upgrade) {
                     session.revoke();
                 }
@@ -349,6 +394,8 @@ impl DeviceRegistry {
                         issuer: invite.issuer.clone(),
                         expires_at,
                         invited: true,
+                        scope: invite.scope.clone(),
+                        revision: 0,
                         relay_ids: Vec::new(),
                         sessions: Vec::new(),
                     },
@@ -374,6 +421,8 @@ impl DeviceRegistry {
                     issuer: None,
                     expires_at: None,
                     invited: false,
+                    scope: None,
+                    revision: 0,
                     relay_ids: previous.map(|d| d.relay_ids.clone()).unwrap_or_default(),
                     sessions: Vec::new(),
                 };
@@ -430,7 +479,12 @@ impl DeviceRegistry {
         }
         // Reconnects rotate the cookie. Otherwise switching networks can exhaust
         // the shared login quota before the old cookies expire.
-        session.bind_device(id.clone(), device.invited, device.expires_at);
+        session.bind_device(
+            id.clone(),
+            device.invited,
+            device.expires_at,
+            device.scope.clone(),
+        );
         device.sessions = vec![Arc::downgrade(session)];
         let previous = state.devices.insert(id.clone(), device);
         let redeemed =
@@ -514,6 +568,118 @@ mod tests {
             signature: crate::hex(&key.sign(message.as_bytes()).to_bytes()),
             easy_tier: true,
         }
+    }
+
+    #[test]
+    fn scoped_invites_survive_restart_and_cannot_delegate_or_expand_access() {
+        use work_node_api::api::InvitationTarget;
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = crate::InvitationEndpoint {
+            address: "https://node.test".into(),
+            certificate_sha256: "c".repeat(64),
+            bridge: crate::InvitationBridge {
+                url: "wss://node.test/pair".into(),
+                channel: "a".repeat(64),
+            },
+        };
+        let registry = DeviceRegistry::open(root.path()).unwrap();
+        let scope = InvitationScope {
+            target: InvitationTarget::Sessions(["session".to_owned()].into()),
+            read_only: true,
+        };
+        let input = json!({"op":"createScoped","inviteSeconds":null,"accessSeconds":3600,"scope":{"target":{"sessions":["session"]},"readOnly":true}});
+        let invite = registry
+            .manage_invitations(
+                &endpoint,
+                "node",
+                None,
+                serde_json::from_value(input.clone()).unwrap(),
+            )
+            .unwrap();
+        let encoded = invite["link"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("parapi://pair#")
+            .unwrap();
+        let body: Value = serde_json::from_slice(
+            &data_encoding::BASE64URL_NOPAD
+                .decode(encoded.as_bytes())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(body.get("scope").is_none());
+        let pending: Value =
+            serde_json::from_slice(&fs::read(root.path().join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(pending["invitations"], json!({}));
+        assert_eq!(
+            pending["scoped_invitations"][invite["id"].as_str().unwrap()]["scope"],
+            json!(scope)
+        );
+        drop(registry);
+        let registry = DeviceRegistry::open(root.path()).unwrap();
+        let server = server();
+        let access = server.sharing.snapshot();
+        let key = SigningKey::from_bytes(&[48; 32]);
+        let entry = session(access);
+        let id = registry
+            .authorize(
+                &server,
+                access,
+                Proof::Invite {
+                    ticket: body["ticket"].as_str().unwrap(),
+                    key: &crate::hex(key.verifying_key().as_bytes()),
+                    name: "Guest",
+                },
+                &entry,
+            )
+            .unwrap()
+            .id;
+        assert_eq!(
+            registry.manage_invitations(
+                &endpoint,
+                "node",
+                Some(&id),
+                InvitationRequest::Create {
+                    invite_seconds: None,
+                    access_seconds: None
+                }
+            ),
+            Err(StatusCode::FORBIDDEN)
+        );
+        let update = || InvitationRequest::UpdateDevice {
+            id: id.clone(),
+            revision: 0,
+            scope: InvitationScope::default(),
+        };
+        assert_eq!(
+            registry.manage_invitations(&endpoint, "node", Some(&id), update()),
+            Err(StatusCode::FORBIDDEN)
+        );
+        let old = request(&registry, &server, &id, &key);
+        registry
+            .manage_invitations(&endpoint, "node", None, update())
+            .unwrap();
+        assert!(!entry.is_live());
+        assert!(registry
+            .authorize(&server, access, Proof::Renew(&old), &session(access))
+            .is_err());
+        drop(registry);
+        let registry = DeviceRegistry::open(root.path()).unwrap();
+        let list = registry
+            .manage_invitations(&endpoint, "node", None, InvitationRequest::List)
+            .unwrap();
+        assert_eq!(
+            list["devices"][0]["scope"],
+            json!(InvitationScope::default())
+        );
+        assert_eq!(list["devices"][0]["revision"], 1);
+        drop(registry);
+        let path = root.path().join(FILE_NAME);
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved["devices"][&id]["scope"] = Value::Null;
+        fs::write(path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert!(DeviceRegistry::open(root.path()).is_err());
+        assert_eq!(json!(scope), input["scope"]);
     }
 
     #[test]

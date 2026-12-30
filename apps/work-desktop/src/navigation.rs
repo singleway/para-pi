@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui::{
@@ -124,64 +124,23 @@ pub(super) struct Panel {
 struct ProjectControls {
     row: Stateful<Div>,
     actions: Div,
+    duration: Duration,
     menu_open: bool,
-}
-
-#[derive(Clone, Copy)]
-struct ActionFade {
-    visible: bool,
-    from: f32,
-    started: Instant,
-}
-
-impl ActionFade {
-    fn hidden(now: Instant) -> Self {
-        Self {
-            visible: false,
-            from: 0.0,
-            started: now,
-        }
-    }
-
-    fn opacity(&mut self, visible: bool, now: Instant) -> f32 {
-        let duration = if self.visible { 0.15 } else { 0.10 };
-        let progress = (now.duration_since(self.started).as_secs_f32() / duration).min(1.0);
-        let target = f32::from(self.visible);
-        let opacity = target + (self.from - target) * (1.0 - progress).powi(3);
-        // A quick change of direction continues from the current opacity.
-        if visible != self.visible {
-            *self = Self {
-                visible,
-                from: opacity,
-                started: now,
-            };
-        }
-        opacity
-    }
 }
 
 impl gpui::RenderOnce for ProjectControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_state(cx, |_, cx| {
-            (
-                false,
-                cx.focus_handle(),
-                Cell::new(ActionFade::hidden(Instant::now())),
-            )
-        });
-        let (hovered, focus, motion) = state.read(cx);
+        let state = window.use_state(cx, |_, cx| (false, cx.focus_handle()));
+        let (hovered, focus) = state.read(cx);
         let visible = *hovered || self.menu_open || focus.contains_focused(window, cx);
-        let mut fade = motion.get();
-        let opacity = fade.opacity(visible, Instant::now());
-        motion.set(fade);
-        if opacity != f32::from(visible) {
-            window.request_animation_frame();
-        }
-        let actions = self
-            .actions
-            .track_focus(focus)
-            .tab_stop(false)
-            .opacity(opacity);
+        let actions = self.actions.track_focus(focus).tab_stop(false);
+        let opacity = super::motion::slide(
+            "project-actions",
+            f32::from(visible),
+            self.duration,
+            window,
+            cx,
+        );
         self.row
             .on_hover(move |hovered, _, cx| {
                 state.update(cx, |state, cx| {
@@ -189,7 +148,7 @@ impl gpui::RenderOnce for ProjectControls {
                     cx.notify();
                 });
             })
-            .child(actions)
+            .child(actions.opacity(opacity))
     }
 }
 
@@ -362,6 +321,7 @@ enum ProjectAction {
     Open,
     NewConversation,
     SavedConversations,
+    Share,
     Plugin(super::desktop_plugins::ProjectDestination),
     ResourceConfiguration,
     Rename,
@@ -383,6 +343,7 @@ impl ProjectAction {
             ),
             Self::Open => ("folder", locale.text("打开此项目", "Open This Project")),
             Self::Plugin(destination) => ("plus", &destination.title),
+            Self::Share => ("arrow-up-right", locale.text("分享项目…", "Share Project…")),
             Self::SavedConversations => (
                 "message-circle",
                 locale.text("打开 rpi 历史会话", "Open Saved rpi Conversations"),
@@ -762,6 +723,7 @@ impl Shell {
             .when(merged, |heading| {
                 heading.child(
                     self.text(section.label(self.preferences.locale), 12.0, palette.muted)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .flex_1()
                         .pl(tree_inset(0)),
                 )
@@ -782,11 +744,10 @@ impl Shell {
                             12.0,
                             palette.muted,
                         ))
-                        .child(self.text(
-                            section.label(self.preferences.locale),
-                            12.0,
-                            palette.muted,
-                        ))
+                        .child(
+                            self.text(section.label(self.preferences.locale), 12.0, palette.muted)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
                         .when(section == Section::Attention, |row| {
                             row.child(div().flex_1()).child(
                                 self.text(count.to_string(), 12.0, palette.text)
@@ -1447,15 +1408,11 @@ impl Shell {
                 .justify_start()
                 .gap_1()
                 .pl(tree_inset(depth))
-                .child(icon(
-                    if opened {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    12.0,
-                    palette.muted,
-                ))
+                .child(super::motion::Disclosure {
+                    open: opened,
+                    duration: self.motion.fast,
+                    color: palette.muted,
+                })
                 .child(icon(target.project_icon(project), 14.0, palette.muted))
                 .child(
                     self.text(project.name.clone(), 13.0, palette.text)
@@ -1643,7 +1600,7 @@ impl Shell {
         button
             .tab_index(0)
             .tab_stop(enabled && self.navigation_keyboard_enabled())
-            .focus(|button| button.bg(palette.hover).border_color(palette.muted))
+            .focus(|button| button.border_color(palette.focus))
             .border_1()
             .border_color(gpui::transparent_black())
     }
@@ -1674,15 +1631,11 @@ impl Shell {
                 self.session.is_none() && self.project == Some(index),
                 |row| row.bg(palette.subtle).border_color(palette.line),
             )
-            .child(icon(
-                if opened {
-                    "chevron-down"
-                } else {
-                    "chevron-right"
-                },
-                12.0,
-                palette.muted,
-            ))
+            .child(super::motion::Disclosure {
+                open: opened,
+                duration: self.motion.fast,
+                color: palette.muted,
+            })
             .child(icon(self.project_icon(project), 14.0, palette.muted))
             .child(
                 self.text(project.name.clone(), 13.0, palette.text)
@@ -1777,19 +1730,21 @@ impl Shell {
                 )
             })
             .child(
-                self.navigation_tooltip(
-                    self.navigation_control(self.button(("project-menu", index), ""), true)
-                        .w(px(24.0))
-                        .h(px(30.0))
-                        .px_0()
-                        // A mouse-opened menu should not leave the button focused on dismissal.
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .when(menu_open, |button| button.bg(palette.hover))
-                        .child(icon("ellipsis", 14.0, palette.muted)),
-                    format!("{name} · {}", self.tr("项目操作", "Project Actions")),
-                )
-                .on_click(cx.listener(
-                    move |shell, event: &ClickEvent, window, cx| {
+                self.navigation_control(self.button(("project-menu", index), ""), true)
+                    .w(px(24.0))
+                    .h(px(30.0))
+                    .px_0()
+                    // A mouse-opened menu should not leave the button focused on dismissal.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .when(menu_open, |button| button.bg(palette.hover))
+                    .child(icon("ellipsis", 14.0, palette.muted))
+                    .when(!menu_open, |button| {
+                        self.navigation_tooltip(
+                            button,
+                            format!("{name} · {}", self.tr("项目操作", "Project Actions")),
+                        )
+                    })
+                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                         if menu_open {
                             shell.dismiss_project_menu(window);
                             cx.notify();
@@ -1802,10 +1757,10 @@ impl Shell {
                                 cx,
                             );
                         }
-                    },
-                )),
+                    })),
             );
         ProjectControls {
+            duration: self.motion.fast,
             row,
             actions,
             menu_open,
@@ -1959,11 +1914,7 @@ impl Shell {
             .w(bounds.size.width)
             .h(bounds.size.height)
             .p(px(4.0))
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.line)
-            .rounded(px(10.0))
-            .shadow_lg()
+            .map(|panel| palette.menu_surface(panel))
             .occlude()
             .on_mouse_down_out(cx.listener(|shell, _, _, cx| {
                 if shell.navigation.clear_project_preview() {
@@ -2053,7 +2004,7 @@ impl Shell {
                         cx.notify();
                     }
                 }))
-                .child(panel),
+                .child(self.motion.appear("project-preview-enter", panel)),
         )
     }
 
@@ -2082,6 +2033,10 @@ impl Shell {
             (ProjectAction::Open, inactive),
             (ProjectAction::NewConversation, true),
             (ProjectAction::SavedConversations, local),
+            (
+                ProjectAction::Share,
+                local && !target.local_node_unavailable(),
+            ),
             (ProjectAction::ResourceConfiguration, target.node.is_some()),
             (ProjectAction::Rename, target.node.is_some()),
             (ProjectAction::Icon, true),
@@ -2152,11 +2107,7 @@ impl Shell {
             .flex_col()
             .w(px(236.0))
             .p_1()
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.line)
-            .rounded(px(9.0))
-            .shadow_lg()
+            .map(|panel| palette.menu_surface(panel))
             .occlude()
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                 if shell.dismiss_project_menu(window) {
@@ -2250,7 +2201,7 @@ impl Shell {
                 .position(menu.anchor)
                 .offset(point(px(2.0), px(2.0)))
                 .snap_to_window_with_margin(px(8.0))
-                .child(popup),
+                .child(self.motion.appear("project-menu-enter", popup)),
         )
     }
 
@@ -2368,6 +2319,11 @@ impl Shell {
                     self.open_project_welcome(index, window, cx);
                 }
             }
+            ProjectAction::Share => self.share_selection(
+                work_core::api::InvitationTarget::Projects([id].into()),
+                window,
+                cx,
+            ),
             ProjectAction::SavedConversations => self.open_saved_conversations(index, window, cx),
             ProjectAction::NewConversation => {
                 self.create_project_session(index, super::SessionCreation::New, window, cx);
@@ -2732,24 +2688,6 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn project_actions_fade_continuously_on_quick_hover_changes() {
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let mut fade = ActionFade::hidden(start);
-        assert_eq!(fade.opacity(false, start), 0.0);
-        assert_eq!(fade.opacity(true, start), 0.0);
-        let halfway = fade.opacity(true, at(60));
-        assert!(halfway > 0.0 && halfway < 1.0);
-        assert_eq!(fade.opacity(false, at(60)), halfway);
-        let fading = fade.opacity(false, at(90));
-        assert!(fading > 0.0 && fading < halfway);
-        assert_eq!(fade.opacity(true, at(90)), fading);
-        assert_eq!(fade.opacity(true, at(240)), 1.0);
-        assert_eq!(fade.opacity(false, at(300)), 1.0);
-        assert_eq!(fade.opacity(false, at(400)), 0.0);
-    }
 
     #[cfg(feature = "ui-tests")]
     #[gpui::test]

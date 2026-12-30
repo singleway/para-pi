@@ -1,6 +1,7 @@
 package org.wscif.ai.agent.parapi
 
 import android.content.ClipboardManager
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.DragEvent
@@ -19,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private var networkMonitor: NetworkMonitor? = null
     private var deliveryChannel: MethodChannel? = null
     private var taskNotifications: TaskNotifications? = null
+    private var imageDownload: ImageDownload? = null
     private var replySpeech: ReplySpeech? = null
     private var dropChannel: MethodChannel? = null
     private var dropTarget: Int? = null
@@ -51,6 +53,10 @@ class MainActivity : FlutterActivity() {
         }
         taskNotifications = TaskNotifications(this,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/task_notifications"),
+        )
+        imageDownload = ImageDownload(
+            this,
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "para_pi/image_download"),
         )
         replySpeech = ReplySpeech(
             this,
@@ -169,6 +175,12 @@ class MainActivity : FlutterActivity() {
         super.onStop()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (imageDownload?.onResult(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         taskNotifications?.onPermissionResult(requestCode)
@@ -186,6 +198,8 @@ class MainActivity : FlutterActivity() {
         deliveryChannel = null
         taskNotifications?.close()
         taskNotifications = null
+        imageDownload?.close()
+        imageDownload = null
         replySpeech?.close()
         replySpeech = null
         super.cleanUpFlutterEngine(flutterEngine)

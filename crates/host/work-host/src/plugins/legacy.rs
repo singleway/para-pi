@@ -7,6 +7,7 @@ use std::{
 };
 
 use serde_json::Value;
+use work_plugin_api::canonical_plugin_id;
 
 use super::is_builtin;
 
@@ -46,7 +47,7 @@ impl LegacyCatalog {
         let mut tokens = HashSet::new();
         for path in paths {
             let result = read_plugin(&path).and_then(|plugin| {
-                if ids.contains(&plugin.id) {
+                if ids.contains(canonical_plugin_id(&plugin.id)) {
                     return Err(format!("插件 ID {} 已存在。", plugin.id));
                 }
                 if let Some(prompt) = plugin
@@ -60,7 +61,7 @@ impl LegacyCatalog {
             });
             match result {
                 Ok(plugin) => {
-                    ids.insert(plugin.id.clone());
+                    ids.insert(canonical_plugin_id(&plugin.id).to_owned());
                     tokens.extend(plugin.prompts.iter().map(|prompt| prompt.token.clone()));
                     self.plugins.push(plugin);
                 }
@@ -70,6 +71,14 @@ impl LegacyCatalog {
                 )),
             }
         }
+    }
+
+    #[must_use]
+    pub fn contains_plugin(&self, id: &str) -> bool {
+        let id = canonical_plugin_id(id);
+        self.plugins
+            .iter()
+            .any(|plugin| canonical_plugin_id(&plugin.id) == id)
     }
 
     pub fn prompts(&self) -> impl Iterator<Item = &Prompt> {

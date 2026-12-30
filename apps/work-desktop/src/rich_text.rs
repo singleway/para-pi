@@ -125,7 +125,7 @@ impl Shell {
         )
     }
 
-    pub(super) fn render_reasoning(&self, key: &str, source: &str) -> impl IntoElement {
+    pub(super) fn render_reasoning(&self, key: &str, source: &str) -> gpui::Stateful<Div> {
         let view = work_viewmodel::conversation::markdown::present(source);
         self.render_markdown_with_code(
             key,
@@ -135,6 +135,11 @@ impl Shell {
             LinkTarget::Inspector,
             None,
         )
+        // Reserve the full wrapped height and keep paint and hit testing inside
+        // this note, even when a nested block overflows during reflow.
+        .flex_none()
+        .overflow_hidden()
+        .debug_selector(|| "reasoning-body".into())
     }
 
     fn render_markdown_with_code(
@@ -540,6 +545,15 @@ impl Markdown<'_> {
         column
     }
 
+    fn image_blocks(&self, children: &[Node]) -> Option<Div> {
+        const IMAGE_GAP: f32 = 4.0;
+        (self.preview_images != ImagePolicy::LinksOnly
+            && children
+                .iter()
+                .any(|node| matches!(node, Node::Image { .. })))
+        .then(|| self.blocks(children, IMAGE_GAP))
+    }
+
     fn block(&self, node: &Node) -> Option<AnyElement> {
         let (tag, children, start) = match node {
             Node::Image { .. } if self.preview_images != ImagePolicy::LinksOnly => {
@@ -607,21 +621,17 @@ impl Markdown<'_> {
         };
         let block = match tag {
             Tag::Div => self.blocks(children, self.spacing),
-            Tag::P
-                if self.preview_images != ImagePolicy::LinksOnly
-                    && children
-                        .iter()
-                        .any(|node| matches!(node, Node::Image { .. })) =>
-            {
-                self.blocks(children, 4.0)
-            }
-            Tag::P => super::message_attachments::markdown_link(
-                children,
-                self.palette,
-                self.keyboard,
-                self.preview_images,
-            )
-            .unwrap_or_else(|| div().child(self.inline(children))),
+            Tag::P => self
+                .image_blocks(children)
+                .or_else(|| {
+                    super::message_attachments::markdown_link(
+                        children,
+                        self.palette,
+                        self.keyboard,
+                        self.preview_images,
+                    )
+                })
+                .unwrap_or_else(|| div().child(self.inline(children))),
             Tag::H1 | Tag::H2 | Tag::H3 | Tag::H4 | Tag::H5 | Tag::H6 => {
                 let size = match tag {
                     Tag::H1 => self.font_size + 6.0,
@@ -778,9 +788,15 @@ impl Markdown<'_> {
                             .when(row == 0, |row| {
                                 row.rounded_t(px(8.0)).bg(self.palette.subtle)
                             })
-                            .children(cells.iter().filter_map(|cell| {
+                            .children(cells.iter().enumerate().filter_map(|(column, cell)| {
                                 let Node::Element { tag, children, .. } = cell else {
                                     return None;
+                                };
+                                // Cells contain inline nodes without a paragraph wrapper.
+                                // Scope image state and controls to their own column.
+                                let content = match self.image_blocks(children) {
+                                    Some(images) => images.id(("cell", column)).into_any_element(),
+                                    None => self.inline(children).into_any_element(),
                                 };
                                 Some(
                                     div()
@@ -795,7 +811,7 @@ impl Markdown<'_> {
                                         .when(*tag == Tag::Th, |cell| {
                                             cell.font_weight(FontWeight::SEMIBOLD)
                                         })
-                                        .child(self.inline(children)),
+                                        .child(content),
                                 )
                             }))
                     })),

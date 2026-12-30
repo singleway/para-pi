@@ -155,11 +155,7 @@ impl Shell {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .rounded(px(14.0))
-                        .border_1()
-                        .border_color(palette.line)
-                        .shadow_lg()
-                        .bg(palette.bg)
+                        .map(|panel| palette.dialog_surface(panel))
                         .capture_key_down(cx.listener(
                             |shell, event: &gpui::KeyDownEvent, window, cx| {
                                 let keys = &event.keystroke;

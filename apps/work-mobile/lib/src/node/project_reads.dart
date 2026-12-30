@@ -4,13 +4,6 @@ const _projectImageLimit = 20 * 1024 * 1024;
 // Allow room for JSON escaping around the native 1 MiB file and 2 MiB Git caps.
 const _projectJsonLimit = 16 * 1024 * 1024;
 const _projectErrorLimit = 4096;
-const _rasterTypes = {
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'image/bmp',
-};
 
 /// Validates a decoded path against the project browser's private-path policy.
 bool isProjectRelativePath(String path) {
@@ -122,32 +115,13 @@ extension ProjectReads on WorkNode {
     projectId,
     ['image'],
     path: path,
-    accept: _rasterTypes.join(', '),
+    accept: RasterImageFormat.mediaTypes.join(', '),
     limit: _projectImageLimit,
-    mediaTypes: _rasterTypes,
+    mediaTypes: RasterImageFormat.mediaTypes,
     decode: (bytes, mime) {
-      final matches = switch (mime) {
-        'image/png' => _hasImagePrefix(bytes, const [
-          137,
-          80,
-          78,
-          71,
-          13,
-          10,
-          26,
-          10,
-        ]),
-        'image/jpeg' => _hasImagePrefix(bytes, const [255, 216, 255]),
-        'image/gif' =>
-          _hasImagePrefix(bytes, ascii.encode('GIF87a')) ||
-              _hasImagePrefix(bytes, ascii.encode('GIF89a')),
-        'image/webp' =>
-          _hasImagePrefix(bytes, ascii.encode('RIFF')) &&
-              _hasImagePrefix(bytes, ascii.encode('WEBP'), offset: 8),
-        'image/bmp' => _hasImagePrefix(bytes, ascii.encode('BM')),
-        _ => false,
-      };
-      if (!matches) throw const NodeException('图片格式与内容不符。', status: 415);
+      if (RasterImageFormat.detect(bytes)?.mime != mime) {
+        throw const NodeException('图片格式与内容不符。', status: 415);
+      }
       return bytes;
     },
   );
@@ -370,12 +344,4 @@ Future<Uint8List> _readProjectBody(
   } finally {
     await chunks.cancel();
   }
-}
-
-bool _hasImagePrefix(Uint8List bytes, List<int> signature, {int offset = 0}) {
-  if (bytes.length < offset + signature.length) return false;
-  for (var i = 0; i < signature.length; i++) {
-    if (bytes[offset + i] != signature[i]) return false;
-  }
-  return true;
 }

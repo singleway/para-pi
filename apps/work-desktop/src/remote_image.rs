@@ -571,7 +571,12 @@ mod tests {
             let view = cx.new(|cx| {
                 let mut snapshot = Snapshot::fixture();
                 snapshot.history = Arc::new(vec![serde_json::json!({
-                    "role":"assistant", "content":"### 图一\n![胜场](charts/win%20rate.png)\n\n### 图二\n![横评](/work/demo/compare.png)"
+                    "role":"assistant", "content":concat!(
+                        "### 图一\n![胜场](charts/win%20rate.png)\n\n### 图二\n![横评](/work/demo/compare.png)\n\n",
+                        "| 投诉管理 | 诉讼管理 |\n|---|---|\n",
+                        "| ![投诉](shots/a.png) | 示例 ![诉讼](/work/demo/b.png) |\n",
+                        "| 查看列表 | ![无效](file:///private/blocked.png) |",
+                    )
                 })]);
                 snapshot.blocks.clear();
                 let mut shell = Shell::new(snapshot, None, window.appearance(), cx);
@@ -584,9 +589,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             cx.run_until_parked();
-            if let (Some(first), Some(second)) = (
+            if let (Some(first), Some(second), Some(_), Some(_)) = (
                 cx.debug_bounds("project-image-胜场"),
                 cx.debug_bounds("project-image-横评"),
+                cx.debug_bounds("project-image-投诉"),
+                cx.debug_bounds("project-image-诉讼"),
             ) {
                 assert!(first.size.height > px(100.) && second.size.height > px(100.));
                 assert!(second.top() >= first.bottom());
@@ -599,11 +606,23 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+        for width in [540., 1440.] {
+            cx.simulate_resize(gpui::size(px(width), px(1300.)));
+            cx.run_until_parked();
+            let left = cx.debug_bounds("project-image-投诉").unwrap();
+            let right = cx.debug_bounds("project-image-诉讼").unwrap();
+            let next = cx.debug_bounds("markdown-row-2-2").unwrap();
+            assert!(left.right() <= right.left(), "{width}: {left:?} {right:?}");
+            assert!(left.bottom().max(right.bottom()) <= next.top());
+        }
         server.abort();
         let paths = requests.try_iter().collect::<Vec<_>>();
+        assert!(!paths.iter().any(|path| path.contains("blocked.png")));
         for path in [
             "image?path=charts%2Fwin+rate.png",
             "checkout-image?path=%2Fwork%2Fdemo%2Fcompare.png",
+            "image?path=shots%2Fa.png",
+            "checkout-image?path=%2Fwork%2Fdemo%2Fb.png",
         ] {
             assert!(
                 paths.contains(&format!("GET /api/v1/projects/para-pi/{path} HTTP/1.1")),

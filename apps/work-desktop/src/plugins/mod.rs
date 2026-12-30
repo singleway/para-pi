@@ -10,7 +10,9 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Deref,
 };
-pub(super) use ui::{DevicePreferences, Input, PluginCommand, ProjectDestination, State, Surface};
+pub(super) use ui::{
+    DevicePreferences, Input, PluginCommand, ProjectDestination, SlashCommand, State, Surface,
+};
 
 use ui::{Entry, Key};
 use work_host::plugins::{
@@ -86,11 +88,7 @@ impl Catalog {
         for record in store.records() {
             if !record.enabled
                 || record.manifest.validate(HOST_VERSION).is_err()
-                || self
-                    .legacy
-                    .plugins
-                    .iter()
-                    .any(|plugin| plugin.id == record.manifest.id)
+                || self.legacy.contains_plugin(&record.manifest.id)
             {
                 continue;
             }

@@ -37,6 +37,7 @@ impl work_http_component::RemoteAccessOwner for SharingOwner {
             web_public_url: None,
             web_trusted_hosts: None,
             web_allow_prompts: None,
+            web_workspace: None,
             restart_required: false,
             discovery_enabled: Some(self.discovery.load(Ordering::Relaxed)),
             device_name: None,
@@ -112,10 +113,58 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
                     .unwrap(),
                 list
             );
+            let projects_cap = work_component_api::jobs::LIST_PROJECTS;
+            let other_dir = root.path().join("other");
+            std::fs::create_dir(&other_dir).unwrap();
+            let other = local
+                .create_project("other", other_dir.to_str(), false)
+                .await
+                .unwrap();
+            let page = local
+                .component_capability_bound(projects_cap, context.clone())
+                .await
+                .unwrap();
+            let rows = page["projects"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert!(rows.contains(
+                &serde_json::json!({"name":project.name,"path":project.path,"current":true})
+            ));
+            assert!(rows.contains(
+                &serde_json::json!({"name":other.name,"path":other.path,"current":false})
+            ));
+            assert!(page["nextCursor"].is_null());
+            let mut cursor = context.clone();
+            cursor["cursor"] = serde_json::json!(1);
+            let second = local
+                .component_capability_bound(projects_cap, cursor)
+                .await
+                .unwrap();
+            assert_eq!(second["projects"], serde_json::json!([rows[1]]));
+            local.remove_project(&other.id).await.unwrap();
+            let after = local
+                .component_capability_bound(projects_cap, context.clone())
+                .await
+                .unwrap();
+            assert_eq!(after["projects"].as_array().unwrap().len(), 1);
+            assert_eq!(after["projects"][0]["current"], true);
+            let mut forged = context.clone();
+            forged["project"] = serde_json::json!(other.id);
+            assert!(
+                local
+                    .component_capability_bound(projects_cap, forged)
+                    .await
+                    .is_err()
+            );
             for invalid in [
                 serde_json::json!({}),
                 serde_json::json!({"__workProject":"missing"}),
             ] {
+                assert!(
+                    local
+                        .component_capability_bound(projects_cap, invalid.clone())
+                        .await
+                        .is_err()
+                );
                 assert!(
                     local
                         .component_capability_bound("node.jobs.list", invalid)
@@ -153,7 +202,7 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
             let remote = WorkClient::new(&format!("http://{}/", server.address())).unwrap();
             assert!(remote.component_catalog().await.is_err());
             remote.login("fixture-only").await.unwrap();
-            for capability in ["node.scheduler.list", "node.jobs.list"] {
+            for capability in ["node.scheduler.list", "node.jobs.list", projects_cap] {
                 assert!(
                     WorkspaceClient::Remote(remote.clone())
                         .component_capability_bound(capability, context.clone())
@@ -391,7 +440,6 @@ async fn components_share_the_owner_and_do_not_start_an_agent() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
 async fn scheduled_jobs_work_through_both_generations_of_the_panel() {
     use serde_json::json;
     use std::time::Duration;
@@ -491,40 +539,6 @@ async fn scheduled_jobs_work_through_both_generations_of_the_panel() {
             .unwrap();
         assert_eq!(call(list, json!({})).await.unwrap()["jobs"], json!([]));
     }
-    let custom = root.path().join("custom-work");
-    std::fs::create_dir(&custom).unwrap();
-    let page = call("node.jobs.list", json!({})).await.unwrap();
-    let cwd_job = call(
-        "node.jobs.create",
-        json!({"revision":page["revision"],"requestId":"custom-cwd","title":"Custom cwd",
-            "cwd":custom,"schedule":{"type":"manual"},"action":{"type":"command","argv":["pwd"]}}),
-    )
-    .await
-    .unwrap();
-    let run = call(
-        "node.jobs.run",
-        json!({"id":cwd_job["id"],"revision":cwd_job["revision"],"requestId":"custom-run"}),
-    )
-    .await
-    .unwrap();
-    for _ in 0..120 {
-        let detail = call("node.jobs.get", json!({"id":cwd_job["id"]}))
-            .await
-            .unwrap();
-        if !matches!(
-            detail["lastRun"]["status"].as_str(),
-            Some("queued" | "running")
-        ) {
-            assert_eq!(detail["lastRun"]["id"], run["runId"]);
-            assert_eq!(
-                std::fs::canonicalize(detail["lastRun"]["stdout"].as_str().unwrap().trim())
-                    .unwrap(),
-                std::fs::canonicalize(&custom).unwrap()
-            );
-            break;
-        }
-        sleep(Duration::from_millis(50)).await;
-    }
     owner.shutdown().await;
 }
 
@@ -578,5 +592,108 @@ async fn prompt_job_returns_main_agent_result_instead_of_acceptance() {
     .await
     .unwrap();
     assert!(!root.path().join("data/rpc/job-work").exists());
+    owner.shutdown().await;
+}
+
+#[tokio::test]
+async fn jobs_do_not_register_or_remove_user_projects_or_sessions() {
+    use serde_json::json;
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join(format!(
+        "creation-native-queries-fixture{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    std::fs::copy(env!("CARGO_BIN_EXE_work-server-rpc-fixture"), &executable).unwrap();
+    let owner = Arc::new(
+        LocalWorkspace::with_session_dir(
+            executable,
+            root.path().join("data"),
+            Some(root.path().join("sessions")),
+        )
+        .unwrap(),
+    );
+    let project = owner.create_project("jobs", None, false).await.unwrap();
+    let chat = owner.create_session(Some(&project.id)).await.unwrap();
+    let custom = root.path().join("custom work");
+    std::fs::create_dir(&custom).unwrap();
+    std::fs::write(custom.join("keep"), "original").unwrap();
+    let target = owner.create_project("target", None, false).await.unwrap();
+    let projects = owner.projects().await.unwrap();
+    let local = WorkspaceClient::Local(Arc::new(work_client::LocalWorkspace::from_node_owner(
+        owner.clone(),
+    )));
+    let call = |capability: &'static str, mut args: serde_json::Value| {
+        args["__workProject"] = json!(project.id);
+        local.component_capability_bound(capability, args)
+    };
+    let choices = call(work_component_api::jobs::LIST_PROJECTS, json!({}))
+        .await
+        .unwrap();
+    let selected = choices["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["current"] == false)
+        .unwrap();
+    assert_eq!(selected["path"], target.path);
+    let selected_dir = std::path::Path::new(selected["path"].as_str().unwrap());
+    let prompt = json!({"type":"prompt","text":"job-cwd-fixture"});
+    let mut last_temp = None;
+    for (cwd, action) in [
+        (None, prompt.clone()),
+        (None, prompt.clone()),
+        (Some(std::path::Path::new(&project.path)), prompt.clone()),
+        (Some(selected_dir), prompt.clone()),
+        (Some(custom.as_path()), prompt),
+        (
+            Some(custom.as_path()),
+            json!({"type":"command","argv":["git","-C",".","rev-parse","--show-toplevel"]}),
+        ),
+    ] {
+        if action["type"] == "command" {
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&custom)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let page = call("node.jobs.list", json!({})).await.unwrap();
+        let saved=call("node.jobs.create",json!({"revision":page["revision"],"title":"Check working directory","schedule":{"type":"manual"},"action":action,"cwd":cwd})).await.unwrap();
+        let args = json!({"id":saved["id"],"revision":saved["revision"]});
+        let run = call("node.jobs.run", args.clone()).await.unwrap();
+        let actual = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                assert_eq!(owner.projects().await.unwrap(), projects);
+                assert_eq!(owner.sessions().await.unwrap().len(), 1);
+                let detail = call("node.jobs.get", args.clone()).await.unwrap();
+                let last = &detail["lastRun"];
+                assert_eq!(last["id"], run["runId"]);
+                if !matches!(last["status"].as_str(), Some("queued" | "running")) {
+                    assert_eq!(last["status"], "succeeded", "{last}");
+                    break std::path::PathBuf::from(last["stdout"].as_str().unwrap().trim());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        if let Some(cwd) = cwd {
+            assert_eq!(actual.canonicalize().unwrap(), cwd.canonicalize().unwrap());
+        } else {
+            assert!(actual.is_absolute());
+            assert!(!actual.exists());
+            assert_ne!(last_temp.as_ref(), Some(&actual));
+            last_temp = Some(actual);
+        }
+        assert_eq!(owner.snapshot(&chat).await.unwrap().session_id, chat);
+        assert_eq!(
+            std::fs::read_to_string(custom.join("keep")).unwrap(),
+            "original"
+        );
+    }
     owner.shutdown().await;
 }

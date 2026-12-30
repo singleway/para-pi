@@ -172,28 +172,27 @@ impl Shell {
                 move |children, _, _| bounds.set(children.first().copied())
             })
             .child(
-                self.navigation_tooltip(
-                    self.navigation_control(
-                        self.icon_button(id, glyph, Self::COMPACT_ICON_SIZE.into()),
-                        true,
-                    )
-                    .track_focus(self.sidebar_menu_trigger(kind))
-                    .when(active, |button| button.bg(self.palette.hover))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        if shell
-                            .navigation
-                            .display_menu
-                            .as_ref()
-                            .is_some_and(|menu| menu.kind == kind)
-                        {
-                            shell.dismiss_sidebar_display(window);
-                        } else if let Some(anchor) = bounds.get() {
-                            shell.open_sidebar_display(kind, anchor, window, cx);
-                        }
-                        cx.notify();
-                    })),
-                    label,
-                ),
+                self.navigation_control(
+                    self.icon_button(id, glyph, Self::COMPACT_ICON_SIZE.into()),
+                    true,
+                )
+                .debug_selector(|| id.into())
+                .track_focus(self.sidebar_menu_trigger(kind))
+                .when(!active, |button| self.navigation_tooltip(button, label))
+                .when(active, |button| button.bg(self.palette.hover))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if shell
+                        .navigation
+                        .display_menu
+                        .as_ref()
+                        .is_some_and(|menu| menu.kind == kind)
+                    {
+                        shell.dismiss_sidebar_display(window);
+                    } else if let Some(anchor) = bounds.get() {
+                        shell.open_sidebar_display(kind, anchor, window, cx);
+                    }
+                    cx.notify();
+                })),
             )
     }
 
@@ -262,11 +261,7 @@ impl Shell {
             .flex_col()
             .w(px(206.0))
             .p_1()
-            .rounded(px(9.0))
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.line)
-            .shadow_lg()
+            .map(|panel| palette.menu_surface(panel))
             .on_mouse_down_out(
                 cx.listener(move |shell, event: &gpui::MouseDownEvent, _, cx| {
                     if !anchor.contains(&event.position) && shell.close_sidebar_display() {
@@ -341,7 +336,10 @@ impl Shell {
                             })
                             .child(
                                 self.navigation_control(
-                                    self.button(("navigation-display-option", index), ""),
+                                    self.selectable_button(
+                                        ("navigation-display-option", index),
+                                        selected,
+                                    ),
                                     true,
                                 )
                                 .w_full()
@@ -349,7 +347,6 @@ impl Shell {
                                 .justify_start()
                                 .gap_2()
                                 .track_focus(focus)
-                                .focus(|button| button.bg(palette.hover))
                                 .child(icon(glyph, 14.0, palette.muted))
                                 .child(self.text(label, 13.0, palette.text).flex_1())
                                 .when(selected, |button| {
@@ -382,7 +379,7 @@ impl Shell {
                 .position(anchor.bottom_left())
                 .offset(point(px(0.0), px(4.0)))
                 .snap_to_window_with_margin(px(8.0))
-                .child(popup),
+                .child(self.motion.appear("display-menu-enter", popup)),
         )
     }
 }
@@ -404,6 +401,57 @@ mod tests {
         assert_eq!(sessions[0].id, "architecture");
         sessions.sort_by_key(|s| std::cmp::Reverse(SessionOrder::Created.timestamp(s)));
         assert_eq!(sessions[0].id, "dark");
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn menu_hides_trigger_tooltip_and_keeps_selection_on_arrow_keys(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                Shell::new(
+                    crate::data::Snapshot::fixture(),
+                    None,
+                    window.appearance(),
+                    cx,
+                )
+            });
+            crate::prepare_node_view(&view, window, cx, false);
+            crate::Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+        cx.run_until_parked();
+        let trigger = cx.debug_bounds("sidebar-display").unwrap().center();
+        let view = cx.update(|window, cx| {
+            crate::Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active()
+        });
+        let layout = cx.update(|_, cx| view.read(cx).preferences.navigation.layout);
+        cx.simulate_click(trigger, Default::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(trigger, None, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("navigation-tooltip").is_none());
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let shell = view.read(cx);
+            assert_eq!(shell.preferences.navigation.layout, layout);
+            let items = &shell.navigation.display_menu.as_ref().unwrap().items;
+            let selected = items
+                .iter()
+                .position(|(choice, _)| *choice == Choice::Layout(layout))
+                .unwrap();
+            assert!(items[selected + 1].1.is_focused(window));
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(view.read(cx).navigation.display_menu.is_none()));
     }
 
     #[test]

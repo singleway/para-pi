@@ -133,6 +133,20 @@ src/main.ts:99
       }
     });
     expect(find.byType(RawImage), findsOneWidget);
+    const download = MethodChannel('para_pi/image_download');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final saves = <MethodCall>[];
+    messenger.setMockMethodCallHandler(download, (call) async {
+      saves.add(call);
+      return 'saved';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(download, null));
+    await tester.longPress(find.byType(RawImage));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载图片'));
+    await tester.pumpAndSettle();
+    expect(saves.single.arguments['bytes'], bytes);
+    expect(paths, hasLength(1));
     await tester.tap(find.byType(RawImage));
     await tester.pumpAndSettle();
     expect(

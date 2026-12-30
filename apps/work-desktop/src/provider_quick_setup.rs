@@ -4,7 +4,8 @@ use std::time::Duration;
 use gpui::{Context, Div, FontWeight, Task, Window, div, prelude::*, px};
 use work_client::WorkspaceClient;
 use work_core::api::{
-    ProviderCatalog, ProviderEntry, ProviderExtensionInstall, ProviderExtensionStatus,
+    OAuthDisplay, OAuthProvider, ProviderCatalog, ProviderDirectory, ProviderEntry,
+    ProviderExtensionInstall, ProviderExtensionStatus, ProviderLogin, ProviderLoginStep,
     StoredCredential, SubscriptionCancel, SubscriptionChallenge, SubscriptionExchange,
     SubscriptionProvider, SubscriptionStart,
 };
@@ -14,14 +15,11 @@ use crate::shell::gateway::{PROVIDER_ID, PROVIDER_MANAGEMENT_VISIBLE, PROVIDER_N
 
 #[path = "provider_callback.rs"]
 mod callback;
+#[path = "provider_oauth.rs"]
+mod oauth;
 
 const START_TIMEOUT: Duration = Duration::from_secs(25);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(50);
-
-const SUBSCRIPTIONS: [SubscriptionProvider; 2] = [
-    SubscriptionProvider::OpenaiCodex,
-    SubscriptionProvider::Antigravity,
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DirectoryGroup {
@@ -35,9 +33,6 @@ impl DirectoryGroup {
     const ALL: [Self; 4] = [Self::Subscription, Self::Vendor, Self::Gateway, Self::Local];
 
     fn for_provider(id: &str) -> Self {
-        if subscription_for(id).is_some() {
-            return Self::Subscription;
-        }
         match id {
             "openrouter" | "siliconflow" | "siliconflow-cn" | "vercel" | "aihubmix"
             | "opencode-go" | "opencode-zen" | "modelscope" | "proxy" => Self::Gateway,
@@ -48,7 +43,7 @@ impl DirectoryGroup {
 
     fn title(self, shell: &Shell) -> &'static str {
         match self {
-            Self::Subscription => shell.tr("订阅", "Subscriptions"),
+            Self::Subscription => shell.tr("订阅与授权", "Subscriptions & Sign-in"),
             Self::Vendor => shell.tr("模型厂商", "Model Providers"),
             Self::Gateway => shell.tr("聚合与中转", "Gateways and Relays"),
             Self::Local => shell.tr("本地服务", "Local Services"),
@@ -67,10 +62,14 @@ fn subscription_name(provider: SubscriptionProvider) -> &'static str {
     }
 }
 
-fn subscription_for(id: &str) -> Option<SubscriptionProvider> {
-    SUBSCRIPTIONS
-        .into_iter()
-        .find(|provider| provider.id() == id)
+fn legacy_provider(id: &str) -> Option<SubscriptionProvider> {
+    // Decode only the legacy protocol enum for older nodes and their existing
+    // URL restrictions. Current directory membership comes from get_auth_status.
+    use serde::Deserialize as _;
+    SubscriptionProvider::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(id),
+    )
+    .ok()
 }
 
 pub(super) fn provider_name(id: &str) -> &str {
@@ -90,7 +89,7 @@ pub(super) fn provider_name(id: &str) -> &str {
         "siliconflow" => "SiliconFlow",
         "groq" => "Groq",
         "opencode-go" => "OpenCode Go",
-        _ => match subscription_for(id) {
+        _ => match legacy_provider(id) {
             Some(provider) => subscription_name(provider),
             None => id,
         },
@@ -110,11 +109,42 @@ pub(super) fn entry_name<'a>(id: &'a str, entry: Option<&'a ProviderEntry>) -> &
 
 pub(super) enum QuickSetup {
     Loading { _task: Task<()> },
-    Ready(Vec<String>),
+    Ready(ProviderDirectory),
     Failed(Option<String>),
 }
 
+impl QuickSetup {
+    fn registration(&self, id: &str) -> Option<&OAuthProvider> {
+        let Self::Ready(directory) = self else {
+            return None;
+        };
+        directory
+            .oauth
+            .as_ref()?
+            .iter()
+            .find(|entry| entry.id == id)
+    }
+
+    fn group(&self, id: &str) -> DirectoryGroup {
+        if self.registration(id).is_some()
+            || (matches!(self, Self::Ready(directory) if directory.oauth.is_none())
+                && legacy_provider(id).is_some())
+        {
+            DirectoryGroup::Subscription
+        } else {
+            DirectoryGroup::for_provider(id)
+        }
+    }
+
+    fn name<'a>(&'a self, id: &'a str, entry: Option<&'a ProviderEntry>) -> &'a str {
+        self.registration(id)
+            .and_then(|p| p.display_name.as_deref())
+            .unwrap_or_else(|| entry_name(id, entry))
+    }
+}
+
 struct Authorization {
+    display: Option<OAuthDisplay>,
     challenge: SubscriptionChallenge,
     deadline: tokio::time::Instant,
     client: WorkspaceClient,
@@ -124,6 +154,9 @@ struct Authorization {
 impl Drop for Authorization {
     fn drop(&mut self) {
         let client = self.client.clone();
+        if self.challenge.flow_id.is_empty() {
+            return;
+        }
         let request = SubscriptionCancel {
             flow_id: self.challenge.flow_id.clone(),
         };
@@ -149,13 +182,14 @@ pub(super) enum ExtensionInstall {
 }
 
 pub(super) struct Dialog {
-    provider: SubscriptionProvider,
+    provider: String,
     state: LoginState,
     // Dropping the dialog cancels both the UI delivery and the loopback socket.
     listener: Option<(Task<()>, crate::data::AbortRead)>,
 }
 
 enum LoginState {
+    Choose,
     Checking { _task: Task<()> },
     Install,
     CheckFailed,
@@ -167,22 +201,29 @@ enum LoginState {
 
 impl Dialog {
     pub(super) fn accepting_callback(&self) -> bool {
-        self.provider != SubscriptionProvider::OpenaiCodex
-            && matches!(self.state, LoginState::Authorize(_))
+        let LoginState::Authorize(auth) = &self.state else {
+            return false;
+        };
+        self.provider != SubscriptionProvider::OpenaiCodex.id()
+            && auth
+                .display
+                .as_ref()
+                .is_none_or(|display| display.user_code.is_none())
     }
 }
 
 fn install_subscription(panel: &super::Panel) -> Option<SubscriptionProvider> {
     let dialog = panel.subscription.as_ref()?;
-    matches!(dialog.state, LoginState::Install).then_some(dialog.provider)
+    legacy_provider(&dialog.provider).filter(|_| matches!(dialog.state, LoginState::Install))
 }
 
 impl Shell {
     pub(super) fn load_quick_providers(&mut self, cx: &mut Context<Self>) {
         let Some(node) = &self.node else { return };
         let client = node.resource_client();
+        let runtime_id = node.provider_request_runtime().handle().id();
         let read = node.provider_request_runtime().spawn(async move {
-            work_viewmodel::config_requests::bounded("读取可用供应商", client.provider_available())
+            work_viewmodel::config_requests::bounded("读取可用供应商", client.provider_directory())
                 .await
         });
         self.provider_settings.quick_setup = Some(QuickSetup::Loading {
@@ -192,10 +233,20 @@ impl Shell {
                     Ok(Err(error)) => QuickSetup::Failed(Some(error.to_string())),
                     Err(_) => QuickSetup::Failed(None),
                 };
-                let _ = this.update(cx, |shell, cx| {
-                    shell.provider_settings.quick_setup = Some(setup);
-                    cx.notify();
-                });
+                let _ =
+                    this.update(cx, |shell, cx| {
+                        if shell.node.as_ref().is_none_or(|n| {
+                            n.provider_request_runtime().handle().id() != runtime_id
+                        }) {
+                            shell.provider_settings.quick_setup = None;
+                            if shell.model_settings_open() {
+                                shell.load_quick_providers(cx);
+                            }
+                            return;
+                        }
+                        shell.provider_settings.quick_setup = Some(setup);
+                        cx.notify();
+                    });
             }),
         });
         cx.notify();
@@ -362,14 +413,15 @@ impl Shell {
                         ),
                     )
                 }),
-            Some(QuickSetup::Ready(ids)) => {
+            Some(setup @ QuickSetup::Ready(directory)) => {
+                let ids = &directory.providers;
                 let matching: Vec<_> = ids
                     .iter()
                     .map(String::as_str)
                     .filter(|id| {
                         let entry = catalog.providers.iter().find(|entry| entry.id == *id);
                         id.to_lowercase().contains(&query)
-                            || entry_name(id, entry).to_lowercase().contains(&query)
+                            || setup.name(id, entry).to_lowercase().contains(&query)
                             || provider_name(id).to_lowercase().contains(&query)
                     })
                     .collect();
@@ -395,7 +447,7 @@ impl Shell {
                         let entries: Vec<_> = matching
                             .iter()
                             .copied()
-                            .filter(|id| DirectoryGroup::for_provider(id) == group)
+                            .filter(|id| setup.group(id) == group)
                             .collect();
                         if entries.is_empty() {
                             return None;
@@ -411,9 +463,10 @@ impl Shell {
                     .when(
                         writable
                             && query.is_empty()
-                            && SUBSCRIPTIONS
-                                .iter()
-                                .any(|provider| !ids.iter().any(|id| id == provider.id())),
+                            && directory.oauth.as_ref().map_or_else(
+                                || !ids.iter().any(|id| legacy_provider(id).is_some()),
+                                Vec::is_empty,
+                            ),
                         |body| body.child(self.provider_extension_install_view(None, cx)),
                     )
             }
@@ -510,6 +563,9 @@ impl Shell {
     ) -> Div {
         let palette = self.palette;
         let writable = self.provider_settings.writable_catalog().is_some();
+        let Some(setup) = &self.provider_settings.quick_setup else {
+            return div();
+        };
         div()
             .flex()
             .flex_col()
@@ -525,8 +581,8 @@ impl Shell {
                     .gap_2()
                     .children(ids.iter().map(|&id| {
                         let entry = catalog.providers.iter().find(|entry| entry.id == id);
-                        let name = entry_name(id, entry);
-                        let group = DirectoryGroup::for_provider(id);
+                        let name = setup.name(id, entry);
+                        let group = setup.group(id);
                         let saved = entry.is_some_and(|entry| match group {
                             DirectoryGroup::Local => entry.configured,
                             DirectoryGroup::Subscription => {
@@ -544,7 +600,14 @@ impl Shell {
                         } else if group == DirectoryGroup::Local {
                             self.tr("配置服务地址", "Configure endpoint")
                         } else if group == DirectoryGroup::Subscription {
-                            self.tr("登录订阅", "Sign in")
+                            if setup
+                                .registration(&id)
+                                .is_some_and(|p| p.is_subscription != Some(true))
+                            {
+                                self.tr("授权登录", "Sign in")
+                            } else {
+                                self.tr("登录订阅", "Sign in to subscription")
+                            }
                         } else {
                             self.tr("使用 API Key", "Use an API key")
                         };
@@ -577,24 +640,28 @@ impl Shell {
     fn select_quick_provider(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let panel = &mut self.provider_settings;
         if !panel.choosing_provider()
-            || !matches!(&panel.quick_setup, Some(QuickSetup::Ready(ids)) if ids.iter().any(|item| item == id))
+            || !matches!(&panel.quick_setup, Some(QuickSetup::Ready(directory)) if directory.providers.iter().any(|item| item == id))
             || panel.writable_catalog().is_none()
         {
             return;
         }
-        let subscription = subscription_for(id);
+        let subscription = panel
+            .quick_setup
+            .as_ref()
+            .is_some_and(|setup| setup.group(id) == DirectoryGroup::Subscription);
         let configured = panel.provider_entry(id).is_some_and(|entry| {
             entry.configured
                 || entry.stored_credential != StoredCredential::None
                 || entry.config_key_present
         });
         if !configured
-            && subscription.is_some()
+            && subscription
             && matches!(panel.extension_install, ExtensionInstall::Installing { .. })
         {
             return;
         }
-        if is_local_service(id)
+        if !subscription
+            && is_local_service(id)
             && !panel
                 .provider_entry(id)
                 .is_some_and(|entry| entry.configured)
@@ -605,8 +672,8 @@ impl Shell {
         panel.begin_provider_setup();
         if configured {
             self.open_provider_management(id, window, cx);
-        } else if let Some(provider) = subscription {
-            self.begin_subscription(provider, window, cx);
+        } else if subscription {
+            self.begin_subscription(id, window, cx);
         } else {
             self.begin_credential_edit(id, CredentialChange::SetKey, window, cx);
         }
@@ -623,7 +690,11 @@ impl Shell {
         if !PROVIDER_MANAGEMENT_VISIBLE {
             return None;
         }
-        let provider = subscription_for(&entry.id)?;
+        let setup = self.provider_settings.quick_setup.as_ref()?;
+        if setup.group(&entry.id) != DirectoryGroup::Subscription {
+            return None;
+        }
+        let provider = entry.id.clone();
         let enabled = enabled
             && !matches!(
                 self.provider_settings.extension_install,
@@ -633,7 +704,12 @@ impl Shell {
             self.provider_button(
                 "manage-provider-subscription",
                 if entry.stored_credential == StoredCredential::OAuth {
-                    self.tr("重新登录订阅", "Sign In Again")
+                    self.tr("重新授权", "Sign In Again")
+                } else if setup
+                    .registration(&entry.id)
+                    .is_some_and(|p| p.is_subscription != Some(true))
+                {
+                    self.tr("授权登录", "Sign In")
                 } else {
                     self.tr("登录订阅", "Sign In to Subscription")
                 },
@@ -641,11 +717,8 @@ impl Shell {
             .when(!enabled, |button| button.opacity(0.55).tab_stop(false))
             .when(enabled, |button| {
                 button.on_click(cx.listener(move |shell, _, window, cx| {
-                    if shell
-                        .provider_settings
-                        .begin_management_action(provider.id())
-                    {
-                        shell.begin_subscription(provider, window, cx);
+                    if shell.provider_settings.begin_management_action(&provider) {
+                        shell.begin_subscription(&provider, window, cx);
                     }
                 }))
             }),
@@ -755,12 +828,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn begin_subscription(
-        &mut self,
-        provider: SubscriptionProvider,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn begin_subscription(&mut self, provider: &str, window: &mut Window, cx: &mut Context<Self>) {
         let panel = &self.provider_settings;
         if panel.editing()
             || matches!(panel.extension_install, ExtensionInstall::Installing { .. })
@@ -770,7 +838,24 @@ impl Shell {
             return;
         }
         self.provider_settings.notice = None;
-        self.check_subscription_extension(provider, cx);
+        if self
+            .provider_settings
+            .quick_setup
+            .as_ref()
+            .and_then(|setup| setup.registration(provider))
+            .is_some()
+        {
+            self.provider_settings.subscription = Some(Dialog {
+                provider: provider.to_owned(),
+                state: LoginState::Choose,
+                listener: None,
+            });
+        } else if let Some(legacy) = legacy_provider(provider) {
+            self.check_subscription_extension(legacy, cx);
+        } else {
+            return;
+        }
+
         self.search.clear();
         self.focus_provider_modal(window, cx);
     }
@@ -794,7 +879,7 @@ impl Shell {
             let _ = this.update(cx, |shell, cx| {
                 let panel = &mut shell.provider_settings;
                 let Some(dialog) = panel.subscription.as_mut().filter(|dialog| {
-                    dialog.provider == provider
+                    dialog.provider == provider.id()
                         && matches!(dialog.state, LoginState::Checking { .. })
                 }) else {
                     return;
@@ -813,7 +898,7 @@ impl Shell {
             });
         });
         self.provider_settings.subscription = Some(Dialog {
-            provider,
+            provider: provider.id().to_owned(),
             state: LoginState::Checking { _task: task },
             listener: None,
         });
@@ -843,6 +928,7 @@ impl Shell {
                     .ok()?
                     .ok()?;
             Some(Authorization {
+                display: None,
                 challenge,
                 deadline,
                 client,
@@ -865,7 +951,7 @@ impl Shell {
                         .subscription
                         .as_mut()
                         .filter(|dialog| {
-                            dialog.provider == provider
+                            dialog.provider == provider.id()
                                 && matches!(dialog.state, LoginState::Starting { .. })
                         })
                 {
@@ -875,7 +961,7 @@ impl Shell {
             });
         });
         panel.subscription = Some(Dialog {
-            provider,
+            provider: provider.id().to_owned(),
             state: LoginState::Starting { _task: task },
             listener: None,
         });
@@ -909,6 +995,14 @@ impl Shell {
             return;
         }
         let url = &auth.challenge.url;
+        if auth
+            .display
+            .as_ref()
+            .is_some_and(|display| display.user_code.is_some())
+        {
+            cx.open_url(url);
+            return;
+        }
         if dialog.accepting_callback() {
             cx.open_url(url);
             self.search.focus.focus(window);
@@ -965,10 +1059,20 @@ impl Shell {
         let callback = std::mem::take(&mut self.search.buffer.text);
         self.search.clear();
         self.exchange_subscription(callback, cx);
-        self.focus_settings_title(window);
+        if self.provider_settings.subscription.is_some() {
+            self.focus_provider_modal(window, cx);
+        } else {
+            self.focus_settings_title(window);
+        }
     }
 
     fn exchange_subscription(&mut self, callback: String, cx: &mut Context<Self>) {
+        if matches!(self.provider_settings.subscription.as_ref().map(|dialog| &dialog.state),
+            Some(LoginState::Authorize(auth)) if auth.display.is_some())
+        {
+            self.runtime_login(Some(callback), cx);
+            return;
+        }
         let origin = self.navigation_node_key();
         let panel = &mut self.provider_settings;
         let Some(Dialog {
@@ -992,6 +1096,7 @@ impl Shell {
         }
         let exchange = runtime.spawn({
             let client = auth.client.clone();
+            let provider = provider.clone();
             async move {
                 let request = SubscriptionExchange {
                     flow_id: auth.challenge.flow_id.clone(),
@@ -1013,13 +1118,13 @@ impl Shell {
                 Some((receipt, catalog)).filter(|(receipt, catalog)| {
                     catalog.revision == receipt.catalog.revision
                         && catalog.providers.iter().any(|entry| {
-                            entry.id == provider.id()
+                            entry.id == provider.as_str()
                                 && entry.stored_credential == StoredCredential::OAuth
                         })
                 })
             }
         });
-        panel.leave_for_write(Some(provider.id()));
+        panel.leave_for_write(Some(provider.as_str()));
         panel.writing = true;
         panel.pending = Some(cx.spawn(async move |this, cx| {
             let result = exchange.await.ok().flatten();
@@ -1043,7 +1148,7 @@ impl Shell {
                     Some((receipt, catalog)) => {
                         panel.catalog_node = Some(origin);
                         panel.catalog = Some(Ok(catalog));
-                        panel.reveal_provider(provider.id().to_owned());
+                        panel.reveal_provider(provider);
                         Notice::Saved {
                             requires_restart: receipt.requires_restart,
                         }
@@ -1061,18 +1166,23 @@ impl Shell {
 
     pub(super) fn subscription_form(&self, dialog: &Dialog, cx: &mut Context<Self>) -> Div {
         let palette = self.palette;
+        let name = self.provider_settings.quick_setup.as_ref().map_or_else(
+            || provider_name(&dialog.provider),
+            |setup| setup.name(&dialog.provider, None),
+        );
         let form = div().flex().flex_col().gap_3().child(
-            self.text(subscription_name(dialog.provider), 16.0, palette.text)
+            self.text(name.to_owned(), 16., palette.text)
                 .font_weight(FontWeight::SEMIBOLD),
         );
-        let provider = dialog.provider;
+        let provider = legacy_provider(&dialog.provider);
         let form = match &dialog.state {
+            LoginState::Choose => self.runtime_login_choices(form, &dialog.provider, cx),
             LoginState::Checking { .. } => form.child(self.text(
                 self.tr("正在检查 rpi-provider 安装状态…", "Checking whether rpi-provider is installed…"),
                 13.0,
                 palette.muted,
             )),
-            LoginState::Install => form.child(self.provider_extension_install_view(Some(provider), cx)),
+            LoginState::Install => form.child(self.provider_extension_install_view(provider, cx)),
             LoginState::CheckFailed => form.child(self.text(
                 self.tr("无法检查当前节点的 rpi-provider 安装状态。", "Could not check whether rpi-provider is installed on this node."),
                 13.0,
@@ -1086,13 +1196,13 @@ impl Shell {
             LoginState::Unavailable => form
                 .child(self.text(
                     self.tr(
-                        "节点未能开始授权。",
-                        "The node could not start authorization.",
+                        "未能确认授权。请检查节点上的供应商扩展及其依赖，刷新模型后重试。",
+                        "Sign-in could not be confirmed. Check the provider extension and its dependencies on the node, then refresh models and retry.",
                     ),
                     13.0,
                     palette.muted,
                 ))
-                .when(dialog.provider == SubscriptionProvider::Antigravity, |form| {
+                .when(provider == Some(SubscriptionProvider::Antigravity), |form| {
                     form.child(self.text(
                         self.tr("Antigravity 还需要在节点上配置 Google OAuth 客户端。", "Antigravity also requires a Google OAuth client configured on the node."),
                         13.0,
@@ -1108,10 +1218,11 @@ impl Shell {
                 };
                 form.child(self.text(message, 13.0, palette.danger))
             }
+            LoginState::Authorize(auth) if auth.display.is_some() => self.runtime_login_prompt(form, dialog, auth, cx),
             LoginState::Authorize(_) => {
                 let replacing = self.provider_settings.writable_catalog().is_some_and(|catalog| {
                     catalog.providers.iter().any(|entry| {
-                        entry.id == dialog.provider.id() && entry.stored_credential != StoredCredential::None
+                        entry.id == dialog.provider && entry.stored_credential != StoredCredential::None
                     })
                 });
                 let instructions = if dialog.listener.is_some() {
@@ -1174,7 +1285,18 @@ impl Shell {
                             .on_click(cx.listener(
                                 move |shell, _, window, cx| {
                                     shell.focus_provider_modal(window, cx);
-                                    shell.check_subscription_extension(provider, cx);
+                                    if let Some(legacy) = provider.filter(|legacy| {
+                                        shell
+                                            .provider_settings
+                                            .quick_setup
+                                            .as_ref()
+                                            .and_then(|s| s.registration(legacy.id()))
+                                            .is_none()
+                                    }) {
+                                        shell.check_subscription_extension(legacy, cx);
+                                    } else {
+                                        shell.runtime_login(None, cx);
+                                    }
                                 },
                             )),
                         )

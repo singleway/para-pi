@@ -7,7 +7,7 @@ use super::{
     ActivityItem, Row, Shell, ToolView, editor::SearchInput, message_attachments, tool_result,
     transcript::RowChange, transcript_history::SearchScope,
 };
-use crate::icons::icon;
+use crate::{data::CompactionDetails, icons::icon};
 use serde_json::Value;
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -54,16 +54,28 @@ fn search_rows<'a>(
     history: &[Value],
     query: &str,
     tools: bool,
+    observed: Option<&CompactionDetails>,
 ) -> Vec<Hit> {
     let mut hits = Vec::new();
     if query.is_empty() {
         return hits;
     }
     for (index, row) in rows {
+        let compaction;
         let text = match row {
             Row::User { text, .. } => text,
             Row::Assistant { view, .. } => &view.copy_text,
             Row::Notice { view, .. } => &view.copy_text,
+            Row::Compaction { message, .. } => {
+                let Some(record) = history.get(*message) else {
+                    continue;
+                };
+                compaction = CompactionDetails::for_display(record, observed);
+                let Some(summary) = &compaction.summary else {
+                    continue;
+                };
+                summary
+            }
             Row::Failure { detail, .. } => detail,
             Row::Activity { items, .. } if tools => {
                 for item in items {
@@ -168,7 +180,13 @@ impl Find {
         self.jump = false;
     }
 
-    fn refresh(&mut self, rows: &[Row], history: &[Value], change: RowChange) -> bool {
+    fn refresh(
+        &mut self,
+        rows: &[Row],
+        history: &[Value],
+        change: RowChange,
+        observed: Option<&CompactionDetails>,
+    ) -> bool {
         if !self.open {
             return false;
         }
@@ -226,9 +244,15 @@ impl Find {
                     .then(|| rows.get(hit.row).map(|row| (hit.row, row)))
                     .flatten()
             });
-            search_rows(candidates, history, &self.query, self.tools)
+            search_rows(candidates, history, &self.query, self.tools, observed)
         } else {
-            search_rows(rows.iter().enumerate(), history, &self.query, self.tools)
+            search_rows(
+                rows.iter().enumerate(),
+                history,
+                &self.query,
+                self.tools,
+                observed,
+            )
         };
         let retained = previous
             .filter(|_| !query_changed)
@@ -326,11 +350,12 @@ impl Shell {
         } else {
             &[]
         };
-        if self
-            .transcript
-            .search
-            .refresh(rows, &self.transcript.history, change)
-        {
+        if self.transcript.search.refresh(
+            rows,
+            &self.transcript.history,
+            change,
+            self.session_context.observed_compaction(),
+        ) {
             self.transcript.earlier.cancel_search();
         }
     }
@@ -567,6 +592,62 @@ mod tests {
     use work_viewmodel::transcript::TranscriptOrder;
 
     #[test]
+    fn compaction_search_indexes_only_the_public_summary() {
+        let history = [json!({"entryId":"c", "role":"compactionSummary", "data":{
+            "summary":"Visible summary", "retainedTail":[{"text":"private"}]}})];
+        let rows = present_rows(
+            &mut TranscriptOrder::default(),
+            "s",
+            &history,
+            &[],
+            None,
+            Default::default(),
+            &[],
+        );
+        let search = |query| search_rows(rows.iter().enumerate(), &history, query, true, None);
+        assert_eq!(search("visible")[0].key, "compaction/c");
+        assert!(search("private").is_empty());
+    }
+
+    #[test]
+    fn regression_search_public_summary_from_a_matching_observation() {
+        let history = [
+            json!({"entryId":"a","role":"compactionSummary","summary":"Persisted"}),
+            json!({"entryId":"b","role":"compactionSummary","data":{"retainedTail":["private"]}}),
+        ];
+        let rows = present_rows(
+            &mut TranscriptOrder::default(),
+            "s",
+            &history,
+            &[],
+            None,
+            Default::default(),
+            &[],
+        );
+        let search = |entry: Option<&str>, query| {
+            let observed = CompactionDetails {
+                entry: entry.map(str::to_owned),
+                summary: Some("Snapshot keyword".into()),
+                ..Default::default()
+            };
+            search_rows(
+                rows.iter().enumerate(),
+                &history,
+                query,
+                true,
+                Some(&observed),
+            )
+        };
+        assert_eq!(search(Some("b"), "keyword").len(), 1);
+        assert_eq!(search(Some("b"), "keyword")[0].key, "compaction/b");
+        assert!(search(Some("b"), "private").is_empty());
+        assert!(search(Some("a"), "keyword").is_empty());
+        assert!(search(Some("stale"), "keyword").is_empty());
+        assert!(search(None, "keyword").is_empty());
+        assert_eq!(search(Some("a"), "persisted").len(), 1);
+    }
+
+    #[test]
     fn partial_results_never_claim_the_entire_conversation_was_searched() {
         for scope in [
             SearchScope::Loaded,
@@ -610,12 +691,12 @@ mod tests {
             Default::default(),
             &[],
         );
-        assert!(search_rows(rows.iter().enumerate(), &history, "", true).is_empty());
+        assert!(search_rows(rows.iter().enumerate(), &history, "", true, None).is_empty());
         assert_eq!(
-            search_rows(rows.iter().enumerate(), &history, "database", false).len(),
+            search_rows(rows.iter().enumerate(), &history, "database", false, None).len(),
             1
         );
-        let matches = search_rows(rows.iter().enumerate(), &history, "database", true);
+        let matches = search_rows(rows.iter().enumerate(), &history, "database", true, None);
         assert_eq!(matches.len(), 3);
         assert!(matches[0].tool_preview.is_none());
         assert_eq!(matches[1].row, matches[2].row);
@@ -623,7 +704,7 @@ mod tests {
         assert!(matches[1].tool_preview.as_deref().unwrap().contains("迁移"));
         assert!(matches[2].tool_preview.as_deref().unwrap().contains("备份"));
         for hidden in ["internal-note", "argument-only"] {
-            assert!(search_rows(rows.iter().enumerate(), &history, hidden, true).is_empty());
+            assert!(search_rows(rows.iter().enumerate(), &history, hidden, true, None).is_empty());
         }
     }
 
@@ -678,14 +759,15 @@ mod tests {
                 ] {
                     find.input.buffer.select_all();
                     find.input.buffer.replace(None, query);
-                    assert!(find.refresh(&rows, &history, change));
+                    assert!(find.refresh(&rows, &history, change, None));
                     assert_eq!(
                         find.matches,
                         search_rows(
                             rows.iter().enumerate(),
                             &history,
                             &query.to_lowercase(),
-                            true
+                            true,
+                            None
                         )
                     );
                     assert_eq!(find.current, (!find.matches.is_empty()).then_some(0));
@@ -716,8 +798,8 @@ mod tests {
             Default::default(),
             &[],
         );
-        assert!(search_rows(rows.iter().enumerate(), &[], "encoded-bytes", true).is_empty());
-        let matches = search_rows(rows.iter().enumerate(), &[], "迁移", true);
+        assert!(search_rows(rows.iter().enumerate(), &[], "encoded-bytes", true, None).is_empty());
+        let matches = search_rows(rows.iter().enumerate(), &[], "迁移", true, None);
         assert_eq!(matches.len(), 1);
         assert!(
             matches[0]

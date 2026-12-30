@@ -61,6 +61,8 @@ pub enum UiSlot {
     BrowserToolbar,
     #[serde(rename = "composer.actions")]
     ComposerActions,
+    #[serde(rename = "composer.commands")]
+    ComposerCommands,
     #[serde(rename = "composer.completions")]
     ComposerCompletions,
     #[serde(rename = "composer.footer.items")]
@@ -131,6 +133,7 @@ pub enum UiMetric {
     deny_unknown_fields
 )]
 pub enum UiAction {
+    RunCommand { target: String },
     OpenPanel { target: String },
     OpenSettings { target: String },
     InsertDraft { text: String },
@@ -255,9 +258,10 @@ impl UiAction {
             return false;
         }
         if matches!(slot, UiSlot::SidebarRailActions | UiSlot::SettingsMenuItems) {
-            return self.target_slots().is_some();
+            return matches!(self, Self::OpenPanel { .. } | Self::OpenSettings { .. });
         }
         match self {
+            Self::RunCommand { .. } => slot == UiSlot::ComposerCommands,
             Self::OpenPanel { .. } | Self::OpenSettings { .. } => true,
             Self::InsertDraft { text: body } | Self::CopyText { text: body } => {
                 text(body, 4096, true)
@@ -271,6 +275,7 @@ impl UiAction {
 
     fn target_slots(&self) -> Option<(&str, &'static [UiSlot])> {
         match self {
+            Self::RunCommand { target } => Some((target, &[UiSlot::InspectorTabs])),
             Self::OpenPanel { target } => Some((target, UiSlot::PANELS)),
             Self::OpenSettings { target } => Some((target, &[UiSlot::SettingsSections])),
             _ => None,
@@ -317,6 +322,24 @@ pub(super) fn valid_contribution(contribution: &Contribution) -> bool {
     {
         return false;
     }
+    if *slot == UiSlot::ComposerCommands {
+        return title.strip_prefix('/').is_some_and(|name| {
+            identifier(name.split(' ').next().unwrap_or_default(), 24, false)
+                && name == name.to_ascii_lowercase()
+        }) && UiSlot::valid_completion(title, body.as_deref())
+            && matches!(
+                action,
+                Some(
+                    UiAction::OpenPanel { .. }
+                        | UiAction::OpenSettings { .. }
+                        | UiAction::RunCommand { .. }
+                )
+            )
+            && metric.is_none()
+            && tool.is_none()
+            && fields.is_empty()
+            && tool_progress_style.is_none();
+    }
     if *slot == UiSlot::ComposerCompletions {
         return UiSlot::valid_completion(title, body.as_deref())
             && action.is_none()
@@ -348,8 +371,12 @@ pub(super) fn valid_contribution(contribution: &Contribution) -> bool {
         || (icon.is_some()
             && (!matches!(
                 slot,
-                UiSlot::SidebarRailActions | UiSlot::ComposerActions | UiSlot::BrowserToolbar
-            ) || body.is_some()
+                UiSlot::SidebarRailActions
+                    | UiSlot::ComposerActions
+                    | UiSlot::ComposerFooterItems
+                    | UiSlot::BrowserToolbar
+            ) || action.is_none()
+                || body.is_some()
                 || metric.is_some()))
         || (tool_progress_style.is_some()
             && (*slot != UiSlot::NestedComponents
@@ -417,7 +444,39 @@ fn valid_fields(fields: &[UiField]) -> bool {
         })
 }
 
+impl Contribution {
+    /// A plugin owns one namespace for its command and all its subcommands.
+    #[must_use]
+    pub fn command_root(&self) -> Option<&str> {
+        match self {
+            Self::PromptTemplate { command, .. } => Some(command),
+            Self::Ui {
+                slot: UiSlot::ComposerCommands,
+                title,
+                ..
+            } => title.strip_prefix('/')?.split(' ').next(),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn validate_targets(contributions: &[Contribution]) -> Result<(), String> {
+    let mut names = BTreeSet::new();
+    for item in contributions {
+        if let Contribution::Ui {
+            slot: UiSlot::ComposerCommands,
+            title,
+            ..
+        } = item
+        {
+            let root = item.command_root();
+            if !names.insert(title) || contributions.iter().any(|other| {
+                matches!(other,Contribution::PromptTemplate{command,..} if Some(command.as_str()) == root)
+            }) {
+                return Err(format!("Duplicate slash command {title}"));
+            }
+        }
+    }
     let targets: BTreeMap<_, _> = contributions
         .iter()
         .filter_map(|contribution| match contribution {
@@ -461,7 +520,11 @@ pub(super) fn validate_targets(contributions: &[Contribution]) -> Result<(), Str
         if !targets.get(target).is_some_and(|(slot, target_scope)| {
             expected_slots.contains(slot)
                 && (!source.is_project_action() || *slot == UiSlot::InspectorTabs)
-                && (*slot != UiSlot::SidebarTabs || *source == UiSlot::SidebarRailActions)
+                && (*slot != UiSlot::SidebarTabs
+                    || matches!(
+                        source,
+                        UiSlot::SidebarRailActions | UiSlot::ComposerCommands
+                    ))
                 && scope.permits_target(*target_scope)
                 && (!source.is_project_action() || *target_scope == UiScope::Project)
         }) {

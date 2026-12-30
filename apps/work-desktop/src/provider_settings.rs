@@ -822,11 +822,7 @@ impl Shell {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .rounded(px(16.0))
-                        .border_1()
-                        .border_color(palette.line)
-                        .bg(palette.bg)
-                        .shadow_lg()
+                        .map(|panel| palette.dialog_surface(panel))
                         .when_some(
                             panel.add_step.filter(|_| !panel.discard_confirmation),
                             |dialog, step| {
@@ -1127,7 +1123,7 @@ impl Shell {
                     body.when(PROVIDER_MANAGEMENT_VISIBLE, |body| {
                         body.child(self.provider_search(ProviderSearch::Models, cx))
                     })
-                    .child(self.provider_cards(&catalog.providers, cx))
+                    .child(self.provider_cards(catalog, cx))
                 }
             }
         }

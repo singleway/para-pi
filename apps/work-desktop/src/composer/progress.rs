@@ -31,11 +31,7 @@ impl Shell {
         Some(self.tr(chinese, english))
     }
 
-    pub(super) fn reply_wait_indicator(
-        &self,
-        label: &'static str,
-        animate: bool,
-    ) -> gpui::Stateful<Div> {
+    fn reply_wait_indicator(&self, label: &'static str) -> gpui::Stateful<Div> {
         let color = self.palette.muted;
         self.navigation_tooltip(
             div()
@@ -45,20 +41,15 @@ impl Shell {
                 .gap_1()
                 .children((0..3_u32).map(|index| {
                     let dot = div().size(px(4.0)).rounded_full().bg(color);
-                    if animate {
-                        let phase_offset = index as f32 / 3.0;
-                        self.status_animation(
-                            ("reply-wait-dot", index),
-                            Duration::from_millis(1150),
-                            move |progress| {
-                                let angle = (progress - phase_offset) * std::f32::consts::TAU;
-                                dot.opacity(0.55 + 0.45 * angle.cos())
-                            },
-                        )
-                        .into_any_element()
-                    } else {
-                        dot.into_any_element()
-                    }
+                    let phase_offset = index as f32 / 3.0;
+                    self.status_animation(
+                        ("reply-wait-dot", index),
+                        Duration::from_millis(1150),
+                        move |progress| {
+                            let angle = (progress - phase_offset) * std::f32::consts::TAU;
+                            dot.opacity(0.55 + 0.45 * angle.cos())
+                        },
+                    )
                 })),
             label,
         )
@@ -137,7 +128,7 @@ impl Shell {
             );
         }
 
-        Some(badge.child(self.reply_wait_indicator(label, true)))
+        Some(badge.child(self.reply_wait_indicator(label)))
     }
 
     fn pending_dialog_badge(

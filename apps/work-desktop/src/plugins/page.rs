@@ -692,8 +692,8 @@ impl Shell {
             .collect::<Vec<_>>()
             .join("\n");
         let warning = self.tr(
-            "以下官方插件可能安装、复用本机全局资源或升级自己的全局扩展。原生扩展加载后拥有 rpi 进程的权限。",
-            "These official plugins may install, reuse or upgrade their own global extensions. Native extensions run with the rpi process’s privileges when loaded.",
+            "以下插件会复用兼容资源、自动安装缺失的官方依赖，也可能升级自己的全局扩展。原生扩展加载后拥有 rpi 进程的权限。",
+            "These plugins reuse compatible resources, automatically install missing official dependencies and may upgrade their own global extensions. Native extensions run with the rpi process’s privileges when loaded.",
         );
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -1443,6 +1443,7 @@ impl Shell {
             installed.map(|record| record.manifest.version.as_str()),
             Some(actions.into_any_element()),
         )
+        .child(self.compatibility_badges(&[]))
         .when_some(download, |card, job| {
             card.child(self.plugin_download_controls(job, cx))
         })
@@ -1579,6 +1580,7 @@ impl Shell {
             installed.map(|r| r.manifest.version.as_str()),
             Some(actions.into_any_element()),
         )
+        .child(self.compatibility_badges(&entry.tags))
         .when_some(entry.description(self.tr("zh", "en")), |card, text| {
             card.child(self.text(text.to_owned(), 12.0, self.palette.muted))
         })
@@ -1907,6 +1909,22 @@ impl Shell {
                 "读取节点的逐条用量记录，包括模型、Token 数及已记录费用",
                 "Read individual usage records, including models, token counts, and recorded costs",
             ),
+            "desktop.readToolDefinitionUsage" => (
+                "查看本机当前会话的启用工具数量与定义用量估算",
+                "Read active tool count and estimated definition size for the current local session",
+            ),
+            "desktop.readExtensionHistory" => (
+                "读取和订阅依赖扩展发布的本机跨会话统计记录",
+                "Read and subscribe to local cross-session statistics published by extension dependencies",
+            ),
+            "desktop.setExtensionCollection" => (
+                "更改本机依赖扩展的历史记录与上下文采集开关",
+                "Change local extension history and context collection preferences",
+            ),
+            "desktop.readExtensionSnapshot" => (
+                "读取本机当前会话中依赖扩展公开的统计快照",
+                "Read snapshots published by extension dependencies for the current local session",
+            ),
             "desktop.storage.get" => (
                 "读取此插件保存在本机的数据",
                 "Read this plugin's locally stored data",
@@ -1961,6 +1979,10 @@ impl Shell {
             "desktop.insertDraft" => ("向会话输入框填入草稿", "Insert a conversation draft"),
             "desktop.notify" => ("显示桌面通知", "Show desktop notifications"),
             "desktop.observeTools" => ("查看会话工具调用状态", "View conversation tool activity"),
+            work_plugin_api::TAKE_SLASH_COMMAND => (
+                "接收你主动执行的本插件斜杠命令和参数，不读取其他草稿",
+                "Receive this plugin’s submitted slash commands and arguments, without reading other drafts",
+            ),
             "desktop.setComposerCompletions" => {
                 ("设置输入框的补全建议", "Set composer suggestions")
             }
@@ -2194,7 +2216,15 @@ impl Shell {
                 "End this panel's event subscriptions",
             ),
             "desktop.openProjectSession" => ("打开项目会话", "Open project conversations"),
+            work_core::components::jobs::LIST_PROJECTS => (
+                "查看本机已注册项目的名称和目录",
+                "Read registered local project names and paths",
+            ),
             "desktop.listProjectModels" => ("查看项目可用的模型", "List available project models"),
+            "desktop.observeContext" => (
+                "查看当前会话的上下文用量、窗口大小与压缩阈值",
+                "View current session context usage, window size and compaction threshold",
+            ),
             "desktop.observeSession" => ("查看当前会话状态", "View current session state"),
             "desktop.observeWorkspace" => ("查看当前工作区状态", "View current workspace state"),
             "desktop.observeChat" => ("查看当前会话消息", "View current conversation messages"),
@@ -2247,6 +2277,7 @@ impl Shell {
             UiSlot::BrowserMenu => ("浏览器菜单", "Browser menu"),
             UiSlot::BrowserToolbar => ("浏览器工具栏", "Browser toolbar"),
             UiSlot::ComposerActions => ("会话输入区操作栏", "Composer action bar"),
+            UiSlot::ComposerCommands => ("输入框斜杠命令", "Composer slash commands"),
             UiSlot::ComposerCompletions => ("输入框补全列表", "Composer suggestions"),
             UiSlot::ComposerFooterItems => ("会话输入区底部", "Composer footer"),
             UiSlot::SettingsMenuItems => ("设置菜单", "Settings menu"),
@@ -2497,6 +2528,14 @@ impl Shell {
             .when(!enabled, |button| button.opacity(0.55))
     }
 
+    fn plugin_host_requirement(&self, manifest: &Manifest) -> String {
+        let current = self.tr("当前版本", "Current");
+        format!(
+            "ParaPi {} · {current} {HOST_VERSION}",
+            manifest.engines.work
+        )
+    }
+
     fn plugin_card(&self, manifest: &Manifest, status: &str) -> Div {
         let palette = self.palette;
         div()
@@ -2516,6 +2555,7 @@ impl Shell {
                 12.0,
                 palette.muted,
             ))
+            .child(self.text(self.plugin_host_requirement(manifest), 12.0, palette.muted))
             .children(manifest.resources.iter().map(|resource| {
                 let origin = match &resource.source {
                     Source::Global { .. } => self.tr("复用全局", "Reuse global"),
@@ -2798,14 +2838,26 @@ impl Shell {
             );
             self.plugin_review_row(label, action)
         });
-        let dependencies = manifest.dependencies.iter().map(|resource| {
+        let dependencies = manifest.external_dependencies().map(|resource| {
             let label = format!(
                 "{} {} · {}",
                 kind_name(resource.kind),
                 resource.name,
                 resource.version
             );
-            self.plugin_review_row(label, self.tr("全局依赖", "Global dependency"))
+            let label = match &resource.bundle {
+                Some(bundle) => format!("{label} · {bundle}"),
+                None => label,
+            };
+            let action = if resource.kind == NativeKind::Skill && resource.bundle.is_none() {
+                self.tr("核验本机全局技能", "Verify installed global skill")
+            } else {
+                self.tr(
+                    "复用或自动安装官方依赖",
+                    "Reuse or install official dependency",
+                )
+            };
+            self.plugin_review_row(label, action)
         });
         let panel_permissions = panel.map(|panel| {
             if panel.actions().is_empty() {
@@ -2841,6 +2893,7 @@ impl Shell {
         let body = div()
             .flex().flex_col().gap_4().min_w_0()
             .child(header)
+            .child(self.text(self.plugin_host_requirement(manifest), 13.0, palette.muted))
             .when_some(error, |body, error| body.child(self.text(self.plugin_install_error(error), 13.0, palette.danger)))
             .when(!available && !installed && !working, |body| {
                 let message = self.tr(
@@ -3138,15 +3191,26 @@ impl Shell {
             let query = term.to_lowercase();
             let mut seen = std::collections::HashSet::new();
             let resources: Vec<_> = portal_entries
-                .map(|entry| (entry.name.as_str(), entry.version.as_str()))
+                .map(|entry| {
+                    (
+                        entry.name.as_str(),
+                        entry.version.as_str(),
+                        entry.tags.as_slice(),
+                    )
+                })
                 .chain(
                     verified
                         .filter(|_| page.portal.as_ref().is_some_and(Result::is_err))
                         .filter(|entry| matches_plugin_query(&query, &[&entry.id, &entry.version]))
-                        .map(|entry| (entry.id.as_str(), entry.version.as_str())),
+                        .map(|entry| (entry.id.as_str(), entry.version.as_str(), &[][..])),
                 )
-                .filter(|(id, _)| seen.insert(canonical_plugin_id(id)))
-                .map(|(id, version)| serde_json::json!({"id":id,"version":version}))
+                .filter(|(id, ..)| seen.insert(canonical_plugin_id(id)))
+                .map(|(id, version, tags)| {
+                    serde_json::json!({
+                        "id":id,"version":version,"tags":tags,
+                        "desktopSupport":super::portal::desktop_support(tags),
+                    })
+                })
                 .collect();
             let loading =
                 page.portal_read.is_some() || (resources.is_empty() && page.index_read.is_some());

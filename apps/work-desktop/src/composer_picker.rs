@@ -617,15 +617,13 @@ impl Shell {
                     a.name.clone()
                 };
                 self.navigation_tooltip(
-                    self.button(("picker-agent", i), "")
+                    self.selectable_button(("picker-agent", i), selected)
                         .debug_selector(|| format!("picker-agent-{}", a.id))
                         .px_0()
                         .size(px(32.))
                         .rounded(px(8.))
                         .tab_index(0)
-                        .when(selected, |b| b.bg(p.hover))
                         .when(!a.available && !selected, |b| b.opacity(0.55))
-                        .focus(|b| b.border_1().border_color(p.strong_line))
                         .child(self.agent_icon(&a.id))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.pick_row(Row::Agent(i), window, cx)
@@ -701,12 +699,8 @@ impl Shell {
             .flex_col()
             .w(menu.width)
             .occlude()
-            .bg(p.bg)
-            .rounded(px(10.))
             .overflow_hidden()
-            .border_1()
-            .border_color(p.line)
-            .shadow_md()
+            .map(|panel| p.menu_surface(panel))
             .capture_action(cx.listener(|shell, _: &input::Escape, window, cx| {
                 if let Some(menu) = &shell.composer.config.menu
                     && menu.input.update(cx, |state, cx| {
@@ -742,6 +736,7 @@ impl Shell {
             .child(self.picker_search(menu, cx))
             .child(body)
             .child(footer)
+            .map(|menu| self.motion.appear("picker-enter", menu))
     }
 
     fn agent_preview(&self, menu: &Picker, cx: &Context<Self>) -> Div {

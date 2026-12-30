@@ -52,7 +52,7 @@ impl Shell {
             self.navigation_tooltip(
                 self.navigation_control(self.icon_button(id, shape, 34.0), true)
                     .h(px(34.0))
-                    .when(active, |button| button.bg(palette.hover)),
+                    .when(active, |button| button.bg(palette.selected_bg)),
                 label,
             )
         };
@@ -492,7 +492,7 @@ impl Shell {
                                     .clone()
                                     .tab_stop(self.navigation_keyboard_enabled()),
                             )
-                            .when(immersive, |button| button.bg(palette.subtle))
+                            .when(immersive, |button| button.bg(palette.selected_bg))
                             .on_click(cx.listener(
                                 |shell, _, window, cx| shell.toggle_immersive(window, cx),
                             )),
@@ -537,7 +537,7 @@ impl Shell {
                             self.icon_button("header-inspector", "panel-right", 28.0),
                             true,
                         )
-                        .when(inspector_visible, |button| button.bg(palette.subtle))
+                        .when(inspector_visible, |button| button.bg(palette.selected_bg))
                         .on_click(cx.listener(
                             move |shell, _, window, cx| {
                                 if inspector_visible {

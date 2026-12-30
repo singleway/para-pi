@@ -216,33 +216,35 @@ impl Shell {
                 let strip_bottom = strip_bottom.clone();
                 let keyboard = self.project_keyboard_enabled();
                 let pinned = self.browser.pinned.contains(&id);
+                let selected = self.selected_browser_tab() == Some(id);
                 gpui::div()
                     .id(("browser-tab-menu", id))
                     .flex()
                     .flex_none()
                     .items_center()
                     .rounded(px(7.0))
-                    .when(self.selected_browser_tab() == Some(id), |row| {
-                        row.bg(palette.subtle)
-                    })
+                    .when(selected, |row| row.bg(palette.selected_bg))
                     .child(
-                        self.navigation_control(self.button(("browser-tab", id), ""), keyboard)
-                            .gap(px(5.0))
-                            .child(
-                                icon(if pinned { "pin" } else { "globe" }, 13.0, palette.muted)
-                                    .flex_none(),
-                            )
-                            .child(
-                                self.text(label, 12.0, palette.text)
-                                    .max_w(px(150.0))
-                                    .truncate(),
-                            )
-                            .when(self.browser.tab_menu.is_none(), |button| {
-                                self.navigation_tooltip(button, title.clone())
-                            })
-                            .on_click(
-                                cx.listener(move |shell, _, _, cx| shell.show_project_tab(tab, cx)),
-                            ),
+                        self.navigation_control(
+                            self.selectable_button(("browser-tab", id), selected),
+                            keyboard,
+                        )
+                        .gap(px(5.0))
+                        .child(
+                            icon(if pinned { "pin" } else { "globe" }, 13.0, palette.muted)
+                                .flex_none(),
+                        )
+                        .child(
+                            self.text(label, 12.0, palette.text)
+                                .max_w(px(150.0))
+                                .truncate(),
+                        )
+                        .when(self.browser.tab_menu.is_none(), |button| {
+                            self.navigation_tooltip(button, title.clone())
+                        })
+                        .on_click(
+                            cx.listener(move |shell, _, _, cx| shell.show_project_tab(tab, cx)),
+                        ),
                     )
                     .child(
                         self.navigation_control(

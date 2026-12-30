@@ -24,7 +24,7 @@ mod mdns;
 use mdns::MdnsState;
 #[path = "sharing_preference.rs"]
 mod preference;
-pub use work_http_component::{CollaborationScope, WebAccess, WebPort, WebPublicUrl};
+pub use work_http_component::{CollaborationScope, WebAccess, WebPort, WebPublicUrl, WebWorkspace};
 use work_http_component::{Configuration, Configure};
 
 /// Extension startup overrides; never serialize or log the password.
@@ -128,6 +128,7 @@ pub struct Sharing {
     pub web_public_url: Option<WebPublicUrl>,
     pub web_trusted_hosts: Option<Vec<String>>,
     pub web_allow_prompts: Option<bool>,
+    pub web_workspace: Option<WebWorkspace>,
 }
 type QrIssuer = Arc<dyn Fn() -> Result<work_node_service::QrAuthorization, String> + Send + Sync>;
 pub use work_http_component::MobileAuthorization;
@@ -202,6 +203,7 @@ impl OwnedSharing {
         if let Some(supervisor) = &self.attached_web {
             let (access, port) = supervisor.snapshot();
             info.web = access;
+            info.web_workspace = self.attached_settings.as_ref().map(|s| s.workspace);
             info.web_allow_prompts = self
                 .attached_settings
                 .as_ref()
@@ -252,6 +254,17 @@ pub fn configure(request: Configure) -> Result<(), String> {
     let configuration_changed = request.configuration.is_some();
     let web_public_url_changed = request.web_public_url.is_some();
     let web_trusted_hosts_changed = request.web_trusted_hosts.is_some();
+    let web_workspace = request.web_workspace;
+    if let Some(access) = web_workspace {
+        let settings = state
+            .attached_settings
+            .as_ref()
+            .filter(|_| state.attached_web.is_some())
+            .ok_or("web_workspace_unavailable")?;
+        if access != WebWorkspace::Off && !settings.authenticated() {
+            return Err("web_workspace_auth_required".into());
+        }
+    }
     let web_allow_prompts = request.web_allow_prompts;
     if let Some(enabled) = web_allow_prompts {
         let settings = state
@@ -334,12 +347,19 @@ pub fn configure(request: Configure) -> Result<(), String> {
         state.info.password.clear();
         state.info.password_configured = Some(true);
     }
+    if let (Some(access), Some(settings)) = (web_workspace, &mut state.attached_settings) {
+        settings.workspace = access;
+    }
     if let Some(enabled) = web_allow_prompts
         && let Some(settings) = &mut state.attached_settings
     {
         settings.allow_prompts = enabled;
     }
-    if password_changed || web_trusted_hosts_changed || web_allow_prompts.is_some() {
+    if password_changed
+        || web_trusted_hosts_changed
+        || web_allow_prompts.is_some()
+        || web_workspace.is_some()
+    {
         let enabled = state.snapshot().web.enabled;
         state.reconcile_web(enabled);
     }
@@ -1045,6 +1065,10 @@ fn prepare(
         bind,
         port: web_listen_port(port, saved_web_port.clone()),
         password_digest,
+        workspace: saved
+            .as_ref()
+            .and_then(|s| s.web_workspace)
+            .unwrap_or_default(),
         allow_prompts: saved
             .as_ref()
             .and_then(|saved| saved.web_allow_prompts)

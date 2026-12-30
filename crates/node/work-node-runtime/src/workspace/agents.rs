@@ -61,6 +61,7 @@ struct Runtime {
     permissions: HashMap<String, Value>,
 }
 struct Store {
+    changes: watch::Sender<()>,
     path: PathBuf,
     records: HashMap<String, Record>,
     runtime: HashMap<String, Runtime>,
@@ -90,6 +91,7 @@ impl Store {
             })?)?;
             file.sync_all()?;
             std::fs::rename(tmp, &self.path)?;
+            self.changes.send_replace(());
             Ok(())
         })())
     }
@@ -321,6 +323,7 @@ impl Manager {
             Err(e) => return Err(e.into()),
         };
         let mut store = Store {
+            changes: watch::channel(()).0,
             path,
             records,
             runtime: HashMap::new(),
@@ -339,6 +342,9 @@ impl Manager {
             live: Mutex::new(HashMap::new()),
             start: tokio::sync::Mutex::new(()),
         })
+    }
+    pub(super) fn changes(&self) -> Result<watch::Receiver<()>, WorkspaceError> {
+        Ok(lock_store(&self.store)?.changes.subscribe())
     }
     pub(super) fn find_summary(&self, id: &str) -> Result<Option<SessionSummary>, WorkspaceError> {
         Ok(lock_store(&self.store)?

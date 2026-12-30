@@ -94,12 +94,16 @@ pub const SESSION_OPERATIONS: &[&str] = &[
     "desktop.events.unsubscribe",
 ];
 
+/// One explicit desktop command delivered to its own inspector, never the raw draft.
+pub const TAKE_SLASH_COMMAND: &str = "desktop.takeSlashCommand";
+
 /// Stable inspector actions that do not require a dedicated operation dispatcher.
 pub const INSPECTOR_OPERATIONS: &[&str] = &[
     "desktop.insertDraft",
     "desktop.notify",
     "desktop.observeTools",
     "desktop.setComposerCompletions",
+    TAKE_SLASH_COMMAND,
     "desktop.usageNodes",
     "desktop.queryUsage",
     "desktop.queryUsageEntries",
@@ -113,6 +117,10 @@ pub const INSPECTOR_OPERATIONS: &[&str] = &[
     "desktop.runtime.status",
     "desktop.runtime.logs",
     "desktop.runtime.message",
+    "desktop.readToolDefinitionUsage",
+    "desktop.readExtensionSnapshot",
+    "desktop.readExtensionHistory",
+    "desktop.setExtensionCollection",
     "desktop.storage.get",
     "desktop.storage.set",
     "desktop.storage.delete",
@@ -121,6 +129,7 @@ pub const INSPECTOR_OPERATIONS: &[&str] = &[
     "desktop.setProjectEntries",
     "desktop.openProjectSession",
     "desktop.listProjectModels",
+    "desktop.observeContext",
     "desktop.observeSession",
     "desktop.observeWorkspace",
     "desktop.observeChat",
@@ -308,6 +317,7 @@ impl Bundle {
             !a.local_only
                 && (PROJECT_OPERATIONS.contains(&a.capability.as_str())
                     || SESSION_OPERATIONS.contains(&a.capability.as_str())
+                    || a.capability == "desktop.readToolDefinitionUsage"
                     || a.capability.starts_with("desktop.runtime.")
                     || matches!(
                         a.capability.as_str(),

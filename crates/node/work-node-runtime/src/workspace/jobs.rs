@@ -1,9 +1,10 @@
 //! Node-owned project jobs. The component surface is intentionally small and
 //! receives the project binding from the trusted desktop panel host.
-use super::{Inner, LocalError, LocalWorkspace};
+use super::{Inner, LocalError, LocalWorkspace, decode};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use croner::Cron;
 use futures_util::StreamExt;
+use rpi_extcore::service::{self, BackendConfig, Service};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +18,7 @@ use std::{
 };
 
 use work_component_api::jobs::{Operation, PROJECT_FIELD};
+use work_node_api::api::HostResponse;
 
 const MAX_JOBS: usize = 128;
 // Job execution must not hold a session forever if a provider never settles.
@@ -195,6 +197,7 @@ impl JobService {
                 .map_err(|error| error.to_string())?;
         }
         match operation {
+            Operation::ListProjects => self.list_projects(&project, args),
             Operation::List => self.list(&project),
             Operation::Get => self.get(&project, &args),
             Operation::Save => self.save(&project, &args),
@@ -204,6 +207,43 @@ impl JobService {
             Operation::Delete => self.delete(&project, &args),
             Operation::Subscribe => Ok(json!({"subscription": "node-jobs"})),
         }
+    }
+
+    fn list_projects(&self, project: &str, args: Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Page {
+            #[serde(default)]
+            cursor: usize,
+        }
+        let page: Page = serde_json::from_value(args).map_err(|_| "invalid_project_cursor")?;
+        let inner = self
+            .owner()
+            .and_then(|owner| owner.upgrade())
+            .ok_or("workspace_unavailable")?;
+        let workspace = LocalWorkspace { inner };
+        let state = workspace.lock().map_err(|_| "workspace_unavailable")?;
+        let mut projects = Vec::new();
+        let mut next = None;
+        // Reserve space for the envelope, numeric cursor and JSON array separators.
+        let mut remaining = MAX_REPLY_BYTES - 128;
+        for (index, alias) in state.registered_projects().enumerate().skip(page.cursor) {
+            let Ok(item) = workspace.public_project(alias) else {
+                continue;
+            };
+            let entry = json!({"name":item.name,"path":item.path,"current":item.id == project});
+            let size = entry.to_string().len() + 1;
+            if size > remaining {
+                if projects.is_empty() {
+                    return Err("project_entry_too_large".into());
+                }
+                next = Some(index);
+                break;
+            }
+            remaining -= size;
+            projects.push(entry);
+        }
+        Ok(json!({"projects":projects,"nextCursor":next}))
     }
 
     fn list(&self, project: &str) -> Result<Value, String> {
@@ -266,7 +306,16 @@ impl JobService {
             serde_json::from_value(object.get("action").cloned().ok_or("缺少任务动作。")?)
                 .map_err(|_| "任务动作无效。")?;
         validate_action(&action)?;
-        let cwd = normalize_cwd(object.get("cwd").and_then(Value::as_str))?;
+        let cwd = match object.get("cwd") {
+            Some(Value::String(value)) if !value.trim().is_empty() => Some(
+                checked_directory(value.trim())?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "job_invalid_cwd")?,
+            ),
+            Some(Value::Null | Value::String(_)) | None => None,
+            _ => return Err("job_invalid_cwd".into()),
+        };
         let expected = object.get("revision").and_then(Value::as_u64).unwrap_or(0);
         let id = object
             .get("id")
@@ -302,8 +351,10 @@ impl JobService {
             title.clone_into(&mut job.title);
             job.schedule = schedule;
             job.action = action;
-            job.cwd = cwd;
-            job.next_at = next_at;
+            if object.contains_key("cwd") {
+                job.cwd = cwd;
+            }
+            job.next_at = next_at.filter(|_| job.enabled);
             job.revision = next_revision;
         } else {
             state.jobs.push(Job {
@@ -532,45 +583,6 @@ impl JobService {
         }
     }
 
-    async fn prompt_project(
-        &self,
-        owner: &LocalWorkspace,
-        _project: &str,
-        job_id: &str,
-        cwd: Option<&str>,
-    ) -> Result<(String, Option<(String, Option<PathBuf>)>), RunFailure> {
-        if let Some(cwd) = cwd {
-            let requested =
-                fs::canonicalize(cwd).map_err(|error| RunFailure::Error(error.to_string()))?;
-            if let Some(existing) = owner
-                .projects()
-                .await
-                .map_err(|error| RunFailure::Error(error.to_string()))?
-                .into_iter()
-                .find(|project| fs::canonicalize(&project.path).is_ok_and(|root| root == requested))
-            {
-                return Ok((existing.id, None));
-            }
-            let project = owner
-                .create_project("job-work", Some(cwd), false)
-                .await
-                .map_err(|error| RunFailure::Error(error.to_string()))?;
-            return Ok((project.id.clone(), Some((project.id, None))));
-        }
-        let path = self
-            .path
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join("job-work")
-            .join(job_id);
-        fs::create_dir_all(&path).map_err(|error| RunFailure::Error(error.to_string()))?;
-        let project = owner
-            .create_project("job-work", path.to_str(), false)
-            .await
-            .map_err(|error| RunFailure::Error(error.to_string()))?;
-        Ok((project.id.clone(), Some((project.id, Some(path)))))
-    }
-
     fn spawn_run(&self, project: String, id: String, run_id: String) {
         let Some(owner) = self
             .owner()
@@ -621,7 +633,7 @@ impl JobService {
         id: &str,
         run_id: &str,
     ) -> Result<(i32, String, String, bool), RunFailure> {
-        let action = {
+        let (action, cwd) = {
             let mut state = self
                 .state
                 .lock()
@@ -631,32 +643,32 @@ impl JobService {
                 .iter_mut()
                 .find(|job| job.project == project && job.id == id)
                 .ok_or_else(|| RunFailure::Error("任务不存在。".into()))?;
-            if job
+            let run = job
                 .last_run
-                .as_ref()
-                .is_some_and(|run| run.status == Status::Cancelled)
-                || self.is_cancelled(run_id)
-            {
+                .as_mut()
+                .filter(|run| run.id == run_id && run.status == Status::Queued)
+                .ok_or(RunFailure::Cancelled)?;
+            if self.is_cancelled(run_id) {
                 return Err(RunFailure::Cancelled);
             }
-            if let Some(run) = &mut job.last_run {
-                run.status = Status::Running;
-                run.started_at = Some(Utc::now());
-            }
+            run.status = Status::Running;
+            run.started_at = Some(Utc::now());
             let action = job.action.clone();
             let cwd = job.cwd.clone();
             self.persist_locked(&state)
                 .map_err(|error| RunFailure::Error(error.to_string()))?;
             (action, cwd)
         };
-        let (action, cwd) = action;
+        // Recheck the owning project even for a scheduled run with an explicit cwd.
+        let project_root = owner.project_root(project).map_err(run_error)?;
+        let cwd = cwd
+            .as_deref()
+            .map(checked_directory)
+            .transpose()
+            .map_err(RunFailure::Error)?;
         match action {
             Action::Command { argv } => {
-                let root = cwd
-                    .as_deref()
-                    .map(PathBuf::from)
-                    .map_or_else(|| owner.project_root(project), Ok)
-                    .map_err(|error: LocalError| RunFailure::Error(error.to_string()))?;
+                let root = cwd.unwrap_or(project_root);
                 let mut command = tokio::process::Command::new(&argv[0]);
                 command
                     .args(&argv[1..])
@@ -679,38 +691,68 @@ impl JobService {
                     stdout_truncated || stderr_truncated,
                 ))
             }
-            Action::Prompt { text } => {
-                if self.is_cancelled(run_id) {
-                    return Err(RunFailure::Cancelled);
-                }
-                let (prompt_project, temporary) = self
-                    .prompt_project(&owner, project, id, cwd.as_deref())
-                    .await?;
-                let session = owner
-                    .create_session(Some(&prompt_project))
-                    .await
-                    .map_err(|error| RunFailure::Error(error.to_string()))?;
-                let result = tokio::select! {
-                    result = run_prompt(&owner, &session, &text) => result,
-                    () = wait_for_cancellation(self.cancellation_token(run_id)) => Err(RunFailure::Cancelled),
-                    () = tokio::time::sleep(RUN_TIMEOUT) => Err(RunFailure::TimedOut),
-                };
-                let _ = tokio::time::timeout(CLEANUP_TIMEOUT, owner.delete_session(&session)).await;
-                if let Some((temporary_id, path)) = temporary {
-                    let _ = owner.remove_project(&temporary_id).await;
-                    if let Some(path) = path {
-                        let parent = path.parent().map(Path::to_owned);
-                        let _ = fs::remove_dir_all(path);
-                        if let Some(parent) = parent {
-                            let _ = fs::remove_dir(parent);
-                        }
-                    }
-                }
-                let text = result?;
-                let (stdout, truncated) = bounded_string(text);
-                Ok((0, stdout, String::new(), truncated))
-            }
+            Action::Prompt { text } => self.execute_prompt(&owner, cwd, &text, run_id).await,
         }
+    }
+
+    async fn execute_prompt(
+        &self,
+        owner: &LocalWorkspace,
+        cwd: Option<PathBuf>,
+        text: &str,
+        run_id: &str,
+    ) -> Result<(i32, String, String, bool), RunFailure> {
+        if self.is_cancelled(run_id) {
+            return Err(RunFailure::Cancelled);
+        }
+        // A job must never register a project or borrow a writer from the UI workspace.
+        // Only this randomly named directory is owned by the job, never a supplied path.
+        let scratch = tempfile::Builder::new()
+            .prefix("workrpi-job-")
+            .tempdir()
+            .map_err(run_error)?;
+        let root = scratch.path().canonicalize().map_err(run_error)?;
+        let work = if let Some(path) = cwd {
+            path
+        } else {
+            let path = root.join("work");
+            fs::create_dir(&path).map_err(run_error)?;
+            path
+        };
+        let transcripts = root.join("sessions");
+        fs::create_dir(&transcripts).map_err(run_error)?;
+        let config = BackendConfig {
+            project: work,
+            projects: Vec::new(),
+            projects_root: None,
+            rpi_bin: owner
+                .inner
+                .runtime_launcher
+                .as_ref()
+                .unwrap_or(&owner.inner.executable)
+                .clone(),
+            registry: root.join("registry.json"),
+            session_dir: Some(transcripts),
+            auto_names: false,
+            title_generator: None,
+        };
+        let worker =
+            Service::with_client_tools(config, owner.inner.local_host_socket.clone(), None)
+                .await
+                .map_err(run_error)?;
+        let result = tokio::select! {
+            result = run_prompt(&worker, text) => result,
+            () = wait_for_cancellation(self.cancellation_token(run_id)) => Err(RunFailure::Cancelled),
+            () = tokio::time::sleep(RUN_TIMEOUT) => Err(RunFailure::TimedOut),
+        };
+        let shutdown = tokio::time::timeout(CLEANUP_TIMEOUT, worker.shutdown()).await;
+        drop(worker);
+        let cleanup = scratch.close();
+        let text = result?;
+        shutdown.map_err(|_| RunFailure::TimedOut)?;
+        cleanup.map_err(run_error)?;
+        let (stdout, truncated) = bounded_string(text);
+        Ok((0, stdout, String::new(), truncated))
     }
 
     fn finish(
@@ -787,15 +829,32 @@ impl JobService {
     }
 }
 
+fn run_error(error: impl std::fmt::Display) -> RunFailure {
+    RunFailure::Error(error.to_string())
+}
+
 // Subscribe before submission so that a fast answer cannot race the acknowledgement.
-async fn run_prompt(
-    owner: &LocalWorkspace,
-    session: &str,
-    text: &str,
-) -> Result<String, RunFailure> {
-    let failure = |error: super::WorkspaceError| RunFailure::Error(error.to_string());
-    let mut events = owner.subscribe(session, 0).await.map_err(failure)?;
-    let response = owner.prompt(session, text).await.map_err(failure)?;
+async fn run_prompt(worker: &Arc<Service>, text: &str) -> Result<String, RunFailure> {
+    #[derive(Deserialize)]
+    struct Created {
+        #[serde(rename = "sessionId")]
+        id: String,
+    }
+    let request = service::CreateSessionRequest {
+        project_id: None,
+        resources: None,
+    };
+    let session: Created =
+        decode(service::create_session(worker, request).await).map_err(run_error)?;
+    let subscription = worker
+        .subscribe_events(&session.id, Some(0))
+        .await
+        .ok_or_else(|| RunFailure::Error("job_prompt_disconnected".into()))?;
+    let mut events = LocalWorkspace::project_subscription(subscription, Some(worker.clone()));
+    let command =
+        serde_json::from_value(json!({"type":"prompt", "message":text})).map_err(run_error)?;
+    let response: HostResponse<Value> =
+        decode(service::command(worker, session.id, command).await).map_err(run_error)?;
     if !response.success
         || response
             .data
@@ -810,7 +869,7 @@ async fn run_prompt(
     }
     let mut last_text = String::new();
     while let Some(event) = events.next().await {
-        let event = event.map_err(failure)?;
+        let event = event.map_err(run_error)?;
         let data = &event.data;
         if data["lane"].as_str().is_some_and(|lane| lane != "main") {
             continue;
@@ -915,20 +974,12 @@ fn bounded_string(mut value: String) -> (String, bool) {
 fn bounded_output(bytes: &[u8]) -> (String, bool) {
     bounded_string(String::from_utf8_lossy(bytes).into_owned())
 }
-fn normalize_cwd(value: Option<&str>) -> Result<Option<String>, String> {
-    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(None);
-    };
+fn checked_directory(value: &str) -> Result<PathBuf, String> {
     let path = Path::new(value);
     if !path.is_absolute() || !path.is_dir() {
         return Err("工作目录必须是存在的绝对目录。".into());
     }
-    Ok(Some(
-        fs::canonicalize(path)
-            .map_err(|_| "工作目录无法访问。")?
-            .to_string_lossy()
-            .into_owned(),
-    ))
+    fs::canonicalize(path).map_err(|_| "工作目录无法访问。".into())
 }
 
 fn validate_schedule(schedule: &Schedule) -> Result<(), String> {
@@ -1070,6 +1121,21 @@ mod tests {
                 offset: "+08:00".into()
             })
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn daily_china_time_skips_the_consumed_minute() {
+        let daily = Schedule::Cron {
+            expression: "5 0 * * *".into(),
+            offset: "+08:00".into(),
+        };
+        let before = "2026-11-27T16:04:59Z".parse().unwrap();
+        let due = "2026-11-27T16:05:00Z".parse().unwrap();
+        assert_eq!(next_at(&daily, before, None).unwrap(), Some(due));
+        assert_eq!(
+            next_at(&daily, due, Some(due)).unwrap(),
+            Some("2026-11-28T16:05:00Z".parse().unwrap())
         );
     }
 

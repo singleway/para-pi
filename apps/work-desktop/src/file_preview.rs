@@ -25,6 +25,9 @@ use crate::shell::{
     message_attachments::{PreviewLink, image_viewer::ImageEntry, original_raster},
 };
 
+#[path = "project_stylesheets.rs"]
+mod stylesheets;
+
 fn extension(path: &str) -> Option<String> {
     Some(Path::new(path).extension()?.to_str()?.to_ascii_lowercase())
 }
@@ -55,6 +58,12 @@ pub(in crate::shell) fn answer_image_path(source: &str) -> Option<String> {
 }
 
 fn document_image_path(document: &str, source: &str) -> Option<String> {
+    let path = document_asset_path(document, source)?;
+    image_format(&path)?;
+    Some(path)
+}
+
+fn document_asset_path(document: &str, source: &str) -> Option<String> {
     let path = source.split(['?', '#']).next()?;
     let decoded = percent_encoding::percent_decode_str(path)
         .decode_utf8()
@@ -63,7 +72,6 @@ fn document_image_path(document: &str, source: &str) -> Option<String> {
         || decoded.starts_with('/')
         || decoded.contains([':', '\\'])
         || decoded.chars().any(char::is_control)
-        || image_format(&decoded).is_none()
     {
         return None;
     }
@@ -138,16 +146,72 @@ impl Shell {
         if matches!(format, TextPreview::Html | TextPreview::Svg) {
             self.ensure_gtk_events(cx);
         }
+        let Some(id) = self.active_document_id().filter(|id| id.path == path) else {
+            return;
+        };
+        let node = self.node.clone();
         let work = cx.background_executor().spawn(async move {
-            format.present(&text, |source| document_image_path(&path, source))
+            let mut view = format.present(&text, |source| document_image_path(&path, source));
+            let links = if format == TextPreview::Html
+                && let Some(html) = view.html_mut()
+            {
+                stylesheets::links(&path, html)
+            } else {
+                Vec::new()
+            };
+            (view, links)
         });
         self.files.preview = Some(Preview {
             source,
             view: None,
             _load: cx.spawn(async move |this, cx| {
-                let view = work.await;
+                let (mut view, links) = work.await;
+                let current = |shell: &Shell| {
+                    shell.files.sequence == sequence
+                        && shell.active_document_id().as_ref() == Some(&id)
+                        && match (&node, &shell.node) {
+                            (Some(before), Some(now)) => before.same_connection(now),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                };
+                if let Some(node) = &node
+                    && !links.is_empty()
+                {
+                    let mut sheets = Vec::new();
+                    let mut remaining = work_core::api::PROJECT_TEXT_MAX_BYTES;
+                    for link in links {
+                        if remaining == 0 {
+                            break;
+                        }
+                        if !this
+                            .read_with(cx, |shell, _| current(shell))
+                            .unwrap_or(false)
+                        {
+                            return;
+                        }
+                        let read =
+                            node.read_project(id.project.clone(), Route::Source(link.path.clone()));
+                        let _abort = crate::data::AbortRead(read.abort_handle());
+                        if let Ok(Ok(Contents::Source(css))) = read.await
+                            && css.content.len() <= remaining
+                        {
+                            remaining -= css.content.len();
+                            sheets.push((link, css.content));
+                        }
+                    }
+                    view = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if let Some(html) = view.html_mut() {
+                                stylesheets::inline(html, sheets);
+                            }
+                            view
+                        })
+                        .await;
+                }
                 let _ = this.update(cx, |shell, cx| {
-                    if shell.files.sequence == sequence
+                    if current(shell)
                         && let Some(preview) = shell.files.preview.as_mut()
                     {
                         preview.view = Some(view);

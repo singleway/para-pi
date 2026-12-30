@@ -38,9 +38,19 @@ fn requires_acceptance(kind: &str) -> bool {
 
 impl Acknowledgement {
     fn response(kind: &str, result: Option<PromptResult>) -> Self {
+        Self::with_output(kind, result, |data| {
+            (kind == "execute_command").then(|| slash_output(data))
+        })
+    }
+
+    fn with_output(
+        kind: &str,
+        result: Option<PromptResult>,
+        output: impl FnOnce(Option<&Value>) -> Option<String>,
+    ) -> Self {
         match result {
             Some(Ok(Ok(reply))) => {
-                let output = (kind == "execute_command").then(|| slash_output(reply.data.as_ref()));
+                let output = output(reply.data.as_ref());
                 let native_request = reply.id.clone();
                 match command_admission(reply, Some(kind), requires_acceptance(kind)) {
                     Some(Ok(())) => Self::Accepted {
@@ -60,6 +70,27 @@ impl Acknowledgement {
             Some(Err(error)) => Self::Rejected(error),
             None => Self::Unknown(None),
         }
+    }
+
+    // Goal owns its feedback. Route only admitted output away from the draft,
+    // keeping rejection, unknown delivery and receipt handling identical.
+    fn goal_response(result: Option<PromptResult>) -> (Self, Option<String>) {
+        let mut outcome = Self::with_output("execute_command", result, |data| {
+            let data = data?;
+            let text = if data["kind"] == "message" {
+                &data["text"]
+            } else {
+                data
+            };
+            text.as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|_| slash_output(Some(text)))
+        });
+        let feedback = match &mut outcome {
+            Self::Accepted { output, .. } => output.take(),
+            _ => None,
+        };
+        (outcome, feedback)
     }
 
     fn receipt(kind: &str, status: Option<OperationStatus>) -> Self {
@@ -190,7 +221,7 @@ impl Shell {
             self.open_question(dialog, window, cx);
             return;
         }
-        if self.send_slash_command(cx) {
+        if self.submit_plugin_slash(window, cx) || self.send_slash_command(cx) {
             return;
         }
         if self.welcome_can_send() {
@@ -364,14 +395,20 @@ impl Shell {
             self.drafts.persist(key, &self.queue);
         }
         let goal_command = matches!(&input, Prompt::Command { kind: "execute_command", payload }
-            if payload["command"] == "goal");
+            if payload["command"] == "goal")
+        .then(|| (self.navigation_revision, self.composer.goal.current.clone()));
         crate::data::plugin_sessions::control::take_over(&id);
         let request = node.prompt(id, input);
         if self.session == Some(index) {
             self.repaint_transcript(cx);
         }
         cx.spawn(async move |this, cx| {
-            let outcome = Acknowledgement::response(kind, request.await.ok());
+            let result = request.await.ok();
+            let (outcome, feedback) = if goal_command.is_some() {
+                Acknowledgement::goal_response(result)
+            } else {
+                (Acknowledgement::response(kind, result), None)
+            };
             this.update(cx, |shell, cx| {
                 if std::env::var_os("RPI_GPUI_TRACE").is_some() {
                     let label = match &outcome {
@@ -388,8 +425,11 @@ impl Shell {
                 if shell.session == Some(index) {
                     shell.repaint_transcript(cx);
                 }
-                if goal_command && shell.session == Some(index) {
-                    shell.refresh_goal(cx);
+                if let Some((revision, previous)) = goal_command
+                    && shell.session == Some(index)
+                    && shell.navigation_revision == revision
+                {
+                    shell.refresh_goal_after_command(previous, feedback, cx);
                 }
                 shell.send_deferred_prompt(cx);
                 cx.notify();
@@ -695,6 +735,134 @@ mod tests {
             delivery.start_check(0, &drafts).unwrap().0.operation_id,
             "two"
         );
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn active_goal_shows_its_strip_without_a_command_status(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, px, size};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut shell = Shell::new(
+                    crate::data::Snapshot::fixture(),
+                    None,
+                    window.appearance(),
+                    cx,
+                );
+                let index = shell.session.unwrap();
+                shell.set_test_goal_frame(work_core::RunPhase::Text);
+                shell.drafts.edit(DraftKey::Session(index)).begin(
+                    false,
+                    "execute_command",
+                    None,
+                    None,
+                );
+                let response = reply(
+                    "execute_command",
+                    json!({"kind":"message","text":"🎯 Goal started: demo"}),
+                );
+                let (ack, _) = Acknowledgement::goal_response(Some(Ok(Ok(
+                    serde_json::from_value(response).unwrap(),
+                ))));
+                ack.apply(index, &mut shell.drafts, &mut shell.queue);
+                shell.composer.goal.current = Some(
+                    serde_json::from_value(json!({"id":"test","title":"demo","status":"active"}))
+                        .unwrap(),
+                );
+                shell
+            });
+            crate::prepare_node_view(&view, window, cx, false);
+            crate::Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1240.), px(900.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("goal-summary").is_some());
+        assert!(cx.debug_bounds("composer-operation-status").is_none());
+        cx.update(|window, cx| {
+            let view = crate::Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.refresh_goal_after_command(None, Some("query".into()), cx);
+                assert_eq!(
+                    shell.composer.goal.notice.as_ref().unwrap().0.as_str(),
+                    "query"
+                );
+                shell.composer.reset_session();
+                assert!(shell.composer.goal.notice.is_none());
+            });
+        });
+    }
+
+    #[test]
+    fn goal_acknowledgement_never_writes_the_command_envelope_to_the_footer() {
+        for include_draft in [false, true] {
+            let mut drafts = Drafts::default();
+            let mut queue = message_queue::Panel::default();
+            let key = DraftKey::Session(0);
+            let draft = drafts.edit(key);
+            draft.input.replace(
+                None,
+                if include_draft {
+                    "/goal start demo"
+                } else {
+                    "keep me"
+                },
+            );
+            draft.begin(include_draft, "execute_command", None, None);
+            let text = "🎯 Goal started: demo\nturns 0";
+            let response = reply(
+                "execute_command",
+                json!({"kind":"message", "text":text, "accepted":true}),
+            );
+            let (outcome, feedback) = Acknowledgement::goal_response(Some(Ok(Ok(
+                serde_json::from_value(response).unwrap(),
+            ))));
+            outcome.apply(0, &mut drafts, &mut queue);
+            let draft = drafts.get(&key).unwrap();
+            assert!(draft.notice.is_none());
+            assert!(draft.request_kind().is_none());
+            assert_eq!(draft.message(), if include_draft { "" } else { "keep me" });
+            assert_eq!(feedback.as_deref(), Some(text));
+        }
+    }
+
+    #[test]
+    fn goal_feedback_never_changes_admission_or_displays_arbitrary_objects() {
+        let result = |data| {
+            Some(Ok(Ok(serde_json::from_value(reply(
+                "execute_command",
+                data,
+            ))
+            .unwrap())))
+        };
+        let (rejected, feedback) = Acknowledgement::goal_response(result(
+            json!({"kind":"message","text":"ignored","accepted":false}),
+        ));
+        assert!(matches!(rejected, Acknowledgement::Rejected(_)));
+        assert!(feedback.is_none());
+        assert!(matches!(
+            Acknowledgement::goal_response(None),
+            (Acknowledgement::Unknown(None), None)
+        ));
+        assert_eq!(
+            Acknowledgement::goal_response(result(json!("legacy")))
+                .1
+                .as_deref(),
+            Some("legacy")
+        );
+        for invalid in [
+            json!({"kind":"message","text":{}}),
+            json!({"other":true}),
+            Value::Null,
+        ] {
+            assert!(Acknowledgement::goal_response(result(invalid)).1.is_none());
+        }
     }
 
     #[test]

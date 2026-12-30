@@ -158,9 +158,9 @@ async function watchSelected(work, onChange) {
 
 ### 挂载和清理
 
-`work.scope()` 创建一个独立的客户端作用域。`scope.effect(signal => disposer)` 注册同步初始化和清理。`scope.child()` 的生命周期跟随父级。`scope.dispose()` 中止信号，按注册的逆序释放监听器、子作用域和订阅，可以重复调用。`scope.call()` 在释放后丢弃迟到的响应。已经交给宿主的写操作仍可能完成。关闭面板后宿主也会释放挂载。
+`work.scope()` 创建一个独立的客户端作用域。`scope.effect(signal => disposer)` 注册同步初始化和清理。`scope.child()` 的生命周期跟随父级。`scope.dispose()` 中止信号，按注册的逆序释放监听器、子作用域和订阅，可以重复调用。`scope.call()` 在释放后丢弃迟到的响应。已经交给宿主的写操作仍可能完成。关闭面板后宿主也会释放挂载。每次注册事件监听器都可独立释放，即使共用同一个回调。派发期间新增的监听器从下一条事件起生效。
 
-`scope.subscribe` 的前两个参数是订阅和取消订阅的动作 ID。每个事件类别分别授权。宿主只投递主会话事件。SDK 按句柄和订阅 ID 匹配，最多暂存 64 条先于回执到达的通知。收到 `reset` 时，旧流结束，应重新读取快照，再用新游标订阅。四个类别共用 8 个订阅名额。
+`scope.subscribe` 的前两个参数是订阅和取消订阅的动作 ID。每个事件类别分别授权。宿主只投递主会话事件。SDK 按句柄和订阅 ID 匹配，最多暂存 64 条先于回执到达的通知。收到 `reset` 时，旧流结束，应重新读取快照，再用新游标订阅。四个类别共用 8 个订阅名额。请求并发已满时，SDK 会在有空位后发送待处理的退订请求，普通调用仍立即返回超限错误。
 
 ```js
 const scope = work.scope();
@@ -282,7 +282,7 @@ remove();
 
 `resources.register({protocol,open})` 注册唯一提供方。`open(address,{signal})` 返回异步迭代器，产出 `{ok:true,value}` 或 `{ok:false,failure}`。资源地址使用 `workrpi-resource://<协议名>/<路径>`。例如 `workrpi-resource://note/item` 由 `note` 提供方处理。其他地址方案返回 `none`。地址是面板内的键，不触发网络请求。
 
-`resources.source(address)` 返回稳定的读取对象。`getSnapshot()` 只读取，`subscribe(listener)` 开始持有并返回释放函数。`resources.pin(address,signal)` 持有到信号中止。相同地址共享一条流，最后一个持有者释放时中止读取并清空值。状态有 `none`、`loading`、`live`、`failed`。失败时保留上次成功值。提供方撤销时回到 `none`，旧流迟到的帧会被丢弃。重新注册后有持有者的地址会自动重开。提供方应响应中止信号。每个不同地址的记录保留到作用域树被回收，避免用无限增长的序号作地址。
+`resources.source(address)` 返回稳定的读取对象。`getSnapshot()` 只读取，`subscribe(listener)` 开始持有并返回释放函数。`resources.pin(address,signal)` 持有到信号中止。相同地址共享一条流，最后一个持有者释放时中止读取并清空值。状态有 `none`、`loading`、`live`、`failed`。失败时保留上次成功值。提供方撤销时回到 `none`，旧流迟到的帧会被丢弃。重新注册后有持有者的地址会自动重开。提供方应响应中止信号。读取对象只在当前作用域内按地址缓存，释放作用域时清空。共享的流记录在最后一个持有者释放时删除。只需暂时持有的地址可用 `pin`，它不缓存读取对象。
 
 ## 本机 Git 工作树
 
@@ -363,6 +363,8 @@ if (models.length) {
 }
 ```
 
+`streamText(panel, actions, request, signal)` 可接收可选的 `AbortSignal`。中止时 SDK 会请求取消已打开的流，丢弃迟到的帧。
+
 `catalog` 返回 `{models,revision,truncated}`。用户逐次核对模型、请求正文、Token 预算和费用限制。配置版本改变时拒绝发起请求。`generate` 返回 `{stream}`，仅限本次挂载使用。`readStream` 接收 `{stream,offset}`，首个字节偏移为 0，后续使用响应中的 `offset`。`cancelStream` 接收 `{stream}`。终帧、提前退出、导航变化、撤权或关闭面板后释放。单面板最多四条流，超过十秒未读取会取消上游请求。代理节点不对共享访问者开放此接口。
 
 每次最多输入 8192 字节、请求输出 8192 Token、总预算 128000 Token。预检将提示词 UTF-8 长度加 256 作为输入估算，再加请求输出上限。`maxCostMicros` 可选，单位为百万分之一美元。填写时要求模型配置含按百万 Token 计价的 `cost.input` 和 `cost.output`。宿主按预算范围内的高价组合预检，向供应商传递输出上限，并按其返回的 Token 数据核对。缺少用量数据时 `usage` 为 `null`，没有价格时 `costMicros` 为 `null`。实际收费由供应商决定，预算检查不能撤回已经产生的费用。
@@ -410,6 +412,7 @@ if (models.length) {
 | `workspace.editor.tabs` | 文件检查器的编辑器页签。「文件」返回源文件视图 |
 | `workspace.bottom.panels` | 工作区下方的可收起面板 |
 | `command.palette` | 注册带 `action` 的可搜索命令，按项目和会话作用域筛选 |
+| `composer.commands` | 注册打开面板、打开设置或执行回调的 `/` 命令。`runCommand` 需要独立授权 `desktop.takeSlashCommand`，面板就绪后用 `work.call` 一次读取命令和参数。参见[命令示例](../../../../examples/work-plugin-commands/plugin.json)。 |
 | `command.shortcuts` | `title` 使用 `mod-shift-j` 等格式，`text` 用于搜索结果标题。`mod` 在 macOS 为 Cmd，其他平台为 Ctrl。内置命令优先，重复快捷键不触发。输入法组合期间或持续按住时不触发 |
 | `context.menu` | 消息上下文菜单，使用 `scope:session`，可用 `copyMessage` 复制选中消息 |
 | `conversation.message.renderer` | 仅会话，按可选的 `tool` 值 `user` 或 `assistant` 匹配正文 |

@@ -876,11 +876,7 @@ impl Shell {
                     .max_w(px(620.0))
                     .max_h(px((height - 32.0).max(0.0)))
                     .overflow_hidden()
-                    .bg(palette.bg)
-                    .border_1()
-                    .border_color(palette.line)
-                    .rounded(px(16.0))
-                    .shadow_lg()
+                    .map(|panel| palette.dialog_surface(panel))
                     .child(
                         div()
                             .flex()

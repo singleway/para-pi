@@ -17,7 +17,11 @@ fn main() {
             .unwrap();
         assert!(std::env::var_os("RPI_WEB_DESKTOP_PASSWORD_DIGEST").is_some());
         let allowed = std::env::var("RPI_WEB_DESKTOP_ALLOW_PROMPTS").as_deref() == Ok("1");
-        writeln!(launches, "{allowed}").unwrap();
+        if std::env::var("RPI_WEB_DESKTOP_WORKSPACE").as_deref() == Ok("1") {
+            writeln!(launches, "workspace").unwrap();
+        } else {
+            writeln!(launches, "{allowed}").unwrap();
+        }
         println!("RPI_WEB_ATTACHED_READY {}", listener.local_addr().unwrap());
         io::stdout().flush().unwrap();
         for _ in io::stdin().lock().lines() {}

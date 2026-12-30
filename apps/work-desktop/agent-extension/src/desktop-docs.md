@@ -148,7 +148,7 @@ Managed local Pi supports its own login or a supported local custom provider. Co
 
 ## Install extensions from Settings
 
-- Use **Search and actions** (Cmd/Ctrl+K) to open **Goal Mode**. In a supported RPI conversation, enter the objective, optional notes and token budget, then choose **Start goal**. This leaves the chat draft intact. Click the goal above the composer to pause, resume, edit or clear it. The composer **+** menu also offers Goal Mode when available.
+- Use **Search and actions** (Cmd/Ctrl+K) to open **Goal Mode**. In a supported RPI conversation, enter the objective, optional notes and token budget, then choose **Start goal**. This leaves the chat draft intact. Goal status appears above the composer without repeating the command response beside the usage metrics. Click the goal to pause, resume, edit or clear it. The composer **+** menu also offers Goal Mode when available.
 - **Settings → General → Quick Access** controls sidebar shortcuts. Hiding Goal Mode leaves the current goal running. Git Changes opens the local project's changes panel. Collaboration opens connection and sharing settings.
 - Open **Tools & MCP → MCP Servers** to check for `rpi-mcp-adapter` and add a server on the computer running the node. The **Desktop Tools** tab manages built-in actions.
 
@@ -184,14 +184,18 @@ Desktop restores drafts by node, project and session, including attachment copie
 
 Answer questions above the composer. Choose an option or enter a custom response when allowed, then submit. Review recorded answers in the transcript. Handle approvals separately. For unknown outcomes, use **Verify Delivery** to check the receipt or reload the session without resending. Expand or copy errors for details. Compact context if full or switch an unavailable model. The draft and attachments survive compaction.
 
+During compaction, a pulsing dot appears beside **Compacting context** in the conversation. The **Session context compacted** row stays in the transcript, including in minimal mode. It shows token counts before and after compaction and the number of retained messages when reported by the node. Click the heading to expand an available summary.
+
 With `rpi-btw` loaded, use `/btw question` for a separate answer while work continues. Open with `/btw` and stop with `/btw cancel`.
 
-Type `/` in an empty draft for commands including `/new`, `/status` and `/review`. Under Appearance choose narrow, standard, wide or full message width. Use Execution display or ⋯ beside the conversation title to choose Minimal, Grouped or Expanded. In Minimal mode, open the progress line below the question or the elapsed time of a finished turn for details. About shows the local host path and updates.
+**Settings → Appearance → Interface animations** is on by default for all conversations on this device. Turn it off for instant menu, selection and tool detail changes. Running indicators stay still while progress and timers keep updating. The desktop respects the system preference for reduced motion.
+
+Type `/` in an empty draft for commands including `/new`, `/status` and `/review`. Under Appearance choose narrow, standard, wide or full message width. Use Execution display or ⋯ beside the conversation title to choose Minimal, Grouped or Expanded. In **Settings → Appearance**, turn on **Group commands and reasoning together** to show adjacent commands and reasoning on one line in Grouped mode. Click the summary to expand them in order. In Minimal mode, open the progress line below the question or the elapsed time of a finished turn for details. About shows the local host path and updates.
 
 ## Files, Git and review
 
 - In **Files**, right-click a file to copy its path, inspect changes or add a reference. Right-click a directory or project heading to create files or folders, or paste a copied or cut file within the project. A cut moves the file on successful paste. Resolve unsaved edits before renaming or confirming deletion.
-- Use the editor menu to find text or jump to a line or supported function. Use the tab menu to locate or close the file. Switch between source and preview for Markdown, HTML, SVG, CSV, TSV, JSON and Mermaid, including read-only file links. HTML displays inline styles. For a trusted report, choose **Enable interaction** to run inline scripts in an isolated view. External resources and plugin actions stay blocked. Click Markdown thumbnails to enlarge them. Markdown supports relative project images and public HTTP(S) images. Image servers can see the requested URL and client IP.
+- Use the editor menu to find text or jump to a line or supported function. Use the tab menu to locate or close the file. Switch between source and preview for Markdown, HTML, SVG, CSV, TSV, JSON and Mermaid, including read-only file links. HTML displays inline styles. When you open project HTML from the file tree, the preview also reads saved `.css` files linked by relative paths in `<link rel="stylesheet">` through the project node. Attachments and read-only checkouts do not load linked stylesheets. For a trusted report, choose **Enable interaction** to run inline scripts in an isolated view. Network resources and plugin actions stay blocked. Click Markdown thumbnails to enlarge them. Markdown supports relative project images and public HTTP(S) images. Image servers can see the requested URL and client IP.
 - Save with **⌘S** or **Ctrl+S** when permitted. Disconnect checks that node for edits. Quitting or restarting for an update checks every window. Save all, discard or cancel. A failed save keeps the window and edits open. Hiding on macOS skips this prompt.
 - Use **⌘P** / **Ctrl+P** to open by filename and **⌘⇧F** / **Ctrl+Shift+F** for project text. Right-click a folder to limit the search. Results open at the matching line.
 - In **Changes**, compare staged and unstaged diffs. Local edits refresh automatically and remote projects refresh periodically. Right-click a diff line to open source or attach feedback to the next message. File and change lists offer commit history and comparison with the last commit.
@@ -199,6 +203,8 @@ Type `/` in an empty draft for commands including `/new`, `/status` and `/review
 - Run a review of the working tree in the current session or a separate conversation to preserve your draft.
 
 ## Resources and plugins
+
+Resource cards show catalog tags. ParaPi, Desktop or Universal indicates desktop support. Cards marked **No desktop UI** list interfaces only for TUI, Web or mobile. Missing platform tags show **Desktop support unknown**. Check the node platform and version before installing.
 
 1. Open **Settings → Integrations → Resource Catalog → Discover**. Search by type or category and check project and node-wide installations. Choose Install, verify the node, scope, origin and version, then **Trust and Install**. Global resources are available to all projects on that node. Track progress under **Downloads**. Find official skill bundles under **Installed → Skills**.
 2. Open **Settings → Integrations → Resource Configuration**. Choose **Project Defaults** for new sessions or expand the project and choose **Conversation Settings** for an existing session. Right-clicking a project or session provides shortcuts.
@@ -209,7 +215,9 @@ For plugins, open **Discover → Plugins** or **Installed → Plugins → Import
 
 Select **Cancel Download** on the plugin card or in Downloads. During a batch update, **Cancel Batch** stops the current download and skips later updates. Once installation starts, **Cancel Remaining** lets the current installation finish. Completed updates are preserved.
 
-In **Settings → Integrations → Plugin Management**, select a plugin’s settings page to configure it. Expand **Entry settings** to show, hide or reorder individual entries. Turning off **Show plugin** hides its interface on this device and preserves its settings, entry preferences and slash commands. **Go to uninstall** opens **Resource Catalog → Installed → Plugins** with the plugin ID filled in. Check the name, then click **Uninstall** and confirm.
+Type `/` at the start of a draft to see plugin commands. Tab completes, Enter or a click runs the selected command. For plugins without custom commands, open the panel with `/plugin-id`, or `/plugin-id panel-id` for multiple panels. Check the plugin name before adding arguments. Templates and plain completions only fill the draft.
+
+In **Settings → Integrations → Plugin Management**, select a plugin’s settings page to configure it. Expand **Entry settings** to show, hide or reorder individual entries. Turning off **Show plugin** hides its interface on this device and preserves its settings, entry preferences and prompt templates. **Go to uninstall** opens **Resource Catalog → Installed → Plugins** with the plugin ID filled in. Check the name, then click **Uninstall** and confirm.
 
 ### Native dependencies
 
@@ -235,6 +243,7 @@ On the host, open **Settings → Collaboration**, enable local collaboration, pr
 
 - **Settings → Collaboration → Connect to Another Computer** offers nearby nodes, manual addresses, recent connections and QR images. Enable **LAN Discovery** on the host for local announcements. Disconnect to keep the recent entry. Removing the node from the sidebar also clears that entry, even offline. Saved passwords and remote data remain.
 - On restart, remembered nodes reconnect in the background. Choose **Bind and Reconnect Automatically** for pairing codes and invitations, or **Authorize and Remember Sign-in** for the lifetime of a direct QR session. **This Time Only** keeps the node entry. **Disconnect** pauses automatic reconnection.
+- In **Settings → Collaboration → Share This Computer**, click **Share Invitations**, or right-click a local project or conversation in the sidebar. Share all projects, selected projects or selected conversations. Set the invitation lifetime and device access duration. New desktop invitations default to **Read only**. **Read and write** permits messages and tasks. Under **Issued Devices**, edit access or revoke the device.
 - Click **Show QR Code** in Collaboration. Scan with ParaPi, verify the computer and tap **Bind and sign in** for pairing or **Authorize and open** for direct login. Each code works once for up to two minutes. Select **Generate New Code** after expiry.
 - Under **Settings → Collaboration → Remote Discovery**, enable **Allow Remote Pairing and Reconnection** and restart when prompted. With a working pairing service, Android and iOS can pair over Wi-Fi or mobile data. The phone saves its device key in secure storage and renews access automatically. Open the computer from **Recent connections** and check the binding ID in **Connection diagnostics**. On the computer, choose **Requirements** before setup, **Bind Device** to display the code or **Manage Devices** to review and revoke access.
 - Under **Sign-in and Security → Shared Password**, use **Set Password** or **Change Password**. Saving invalidates existing logins and unused codes immediately. For **Two-Factor Authentication**, scan with an authenticator and enter six digits. This applies to desktop and mobile password logins. QR and Web sign-in remain independent of 2FA.

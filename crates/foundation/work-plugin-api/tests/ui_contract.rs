@@ -232,6 +232,39 @@ fn composer_icon_is_optional_and_cannot_hide_metrics_or_captions() {
 }
 
 #[test]
+fn footer_icons_require_an_action_and_leave_plain_metrics_available() {
+    let panel = ui("trace", "inspector.tabs", json!({"scope":"session"}));
+    let mut button = ui(
+        "entry",
+        "composer.footer.items",
+        json!({"scope":"session", "icon":"workflow", "action":{"type":"openPanel","target":"trace"}}),
+    );
+    let metric = ui(
+        "tokens",
+        "composer.footer.items",
+        json!({"scope":"session", "metric":"inputTokens"}),
+    );
+    manifest(2, vec![button.clone(), panel.clone(), metric])
+        .validate(HOST)
+        .unwrap();
+    for (field, value) in [
+        ("text", "caption"),
+        ("metric", "inputTokens"),
+        ("scope", "device"),
+    ] {
+        let mut bad = button.clone();
+        bad[field] = json!(value);
+        assert!(
+            manifest(2, vec![bad, panel.clone()])
+                .validate(HOST)
+                .is_err()
+        );
+    }
+    button.as_object_mut().unwrap().remove("action");
+    assert!(manifest(2, vec![button, panel]).validate(HOST).is_err());
+}
+
+#[test]
 fn v1_wire_and_limits_are_preserved() {
     let prompts: Vec<_> = (0..9)
         .map(|index| {
@@ -655,5 +688,85 @@ fn workspace_renderers_and_shortcuts_have_bounded_inputs() {
         );
         card["scope"] = json!("device");
         assert!(manifest(2, vec![card]).validate(HOST).is_err());
+    }
+}
+
+#[test]
+fn host_range_and_dependency_source_are_checked_before_installation() {
+    let mut plugin = manifest(2, vec![]);
+    plugin.engines.work = ">=0.1.90, <0.2.0".into();
+    plugin.dependencies = serde_json::from_value(json!([
+        {"kind":"skill","name":"sample","bundle":"collection","version":"^1"}
+    ]))
+    .unwrap();
+    plugin.validate("0.1.90").unwrap();
+    for version in ["0.1.89", "0.2.0"] {
+        let error = plugin.validate(version).unwrap_err();
+        assert!(error.contains(&plugin.engines.work) && error.contains(version));
+    }
+    for invalid in ["", "latest", "1.0.0\n"] {
+        let mut copy = plugin.clone();
+        copy.engines.work = invalid.into();
+        assert!(copy.validate("0.1.91").is_err());
+    }
+    plugin.dependencies[0].kind = work_plugin_api::NativeKind::Extension;
+    assert!(plugin.validate("0.1.90").is_err());
+    plugin.dependencies[0].kind = work_plugin_api::NativeKind::Skill;
+    plugin.dependencies[0].bundle = Some("../collection".into());
+    assert!(plugin.validate("0.1.90").is_err());
+}
+
+#[test]
+fn executable_slash_commands_require_scoped_local_targets_and_unique_names() {
+    let panel = ui("jobs", "inspector.tabs", json!({"scope":"project"}));
+    let command = |id: &str, name: &str| {
+        json!({"type":"ui", "id":id, "title":name,
+        "slot":"composer.commands","text":"Manage jobs","icon":"clock","scope":"project",
+        "action":{"type":"runCommand","target":"jobs"}})
+    };
+    let root = command("main", "/tasks");
+    let sub = command("list", "/tasks list");
+    manifest(2, vec![panel.clone(), root.clone(), sub.clone()])
+        .validate(HOST)
+        .unwrap();
+    for name in [
+        "tasks",
+        "//list",
+        "/",
+        "/skill:name",
+        "/foo  bar",
+        "/TASKS",
+        "/a\nb",
+    ] {
+        assert!(
+            manifest(2, vec![panel.clone(), command("bad", name)])
+                .validate(HOST)
+                .is_err()
+        );
+    }
+    for (key, value) in [
+        ("scope", json!("device")),
+        ("slot", json!("composer.completions")),
+        ("action", json!({"type":"openPanel","target":"other"})),
+        ("action", json!({"type":"copyText","text":"x"})),
+        ("action", Value::Null),
+    ] {
+        let mut invalid = root.clone();
+        invalid[key] = value;
+        assert!(
+            manifest(2, vec![panel.clone(), invalid])
+                .validate(HOST)
+                .is_err()
+        );
+    }
+    for conflict in [
+        command("same", "/tasks list"),
+        json!({"type":"promptTemplate","id":"tpl","command":"tasks","label":"Template","text":"hello"}),
+    ] {
+        assert!(
+            manifest(2, vec![panel.clone(), sub.clone(), conflict])
+                .validate(HOST)
+                .is_err()
+        );
     }
 }

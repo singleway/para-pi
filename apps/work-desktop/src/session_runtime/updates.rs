@@ -63,7 +63,10 @@ fn fresh_settlement<'a>(
 impl Shell {
     pub(crate) fn update_window_activity(&mut self, window: &Window) {
         self.window_active = window.is_window_active();
-        if !self.window_active {
+        if self.window_active {
+            // The user may have changed the system motion preference in another app.
+            self.motion = super::motion::Motion::current(&self.preferences);
+        } else {
             self.composer.inputs.stop_blink();
         }
         #[cfg(any(target_os = "windows", target_os = "linux"))]

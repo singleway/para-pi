@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons_300.dart';
 
+import '../image_download.dart';
 import '../work_language.dart';
 import '../work_theme.dart';
 
@@ -75,7 +76,7 @@ class MessageImage extends StatelessWidget {
                   preview.aspectRatio > 1.3 &&
                   preview.width >= size.width * 0.6 &&
                   size.height > size.width,
-              child: _image(bytes, fullscreen: true),
+              bytes: bytes,
             );
           },
         ),
@@ -90,6 +91,7 @@ class MessageImage extends StatelessWidget {
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => showPreview(context, bytes, inline: inline),
+      onLongPress: () => showImageDownload(context, bytes),
       child: ClipRRect(
         borderRadius: workControlRadius,
         child: ConstrainedBox(
@@ -113,12 +115,12 @@ class _ImageViewer extends StatefulWidget {
     super.key,
     required this.size,
     required this.magnify,
-    required this.child,
+    required this.bytes,
   });
 
   final Size size;
   final bool magnify;
-  final Widget child;
+  final Uint8List bytes;
 
   @override
   State<_ImageViewer> createState() => _ImageViewerState();
@@ -152,13 +154,14 @@ class _ImageViewerState extends State<_ImageViewer> {
     fit: StackFit.expand,
     children: [
       GestureDetector(
+        onLongPress: () => showImageDownload(context, widget.bytes),
         onDoubleTapDown: (details) => _doubleTap = details.localPosition,
         onDoubleTap: () => _toggle(_doubleTap ?? _center),
         child: InteractiveViewer(
           transformationController: _transform,
           minScale: 1,
           maxScale: 6,
-          child: widget.child,
+          child: MessageImage._image(widget.bytes, fullscreen: true),
         ),
       ),
       SafeArea(
@@ -177,6 +180,7 @@ class _ImageViewerState extends State<_ImageViewer> {
                 mainAxisSize: MainAxisSize.min,
                 spacing: 8,
                 children: [
+                  ImageDownloadButton(bytes: widget.bytes),
                   ValueListenableBuilder(
                     valueListenable: _transform,
                     builder: (context, _, _) => IconButton.filled(

@@ -1,6 +1,6 @@
 //! Edit the node's projected provider definitions using the workbench text input.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui::{ClipboardItem, Context, Div, FontWeight, Task, Window, div, prelude::*, px};
 use work_core::api::{
@@ -11,14 +11,26 @@ use work_core::api::{
 use super::{Panel, ProviderSearch, Shell, quick_setup};
 use crate::shell::gateway::{PROVIDER_ID, PROVIDER_MANAGEMENT_VISIBLE};
 use crate::shell::{editor::SearchInput, settings::Locale};
-use work_client::provider_probe;
+use work_client::provider_probe::{self, DefinitionError};
 
 #[path = "provider_model_list.rs"]
 mod model_list;
-const MAX_MODELS: usize = 128;
+const MAX_MODELS: usize = ProviderDefinition::MAX_MODELS;
 const DISCOVERY_PAGE: usize = super::cards::MODEL_PAGE;
-const APPLY_CONNECTION_FIRST: &str =
-    "请先保存服务地址或 API 协议的更改，再打开「管理」使用节点保存的授权。";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormError {
+    Definition(DefinitionError),
+    SaveConnection,
+    SaveLocalService,
+    Key,
+    UndoLimit,
+    DuplicateProvider,
+    LegacyCapabilities,
+    MissingModel,
+    EmptySelection,
+    NoMatch,
+}
 
 pub(super) enum Editor {
     Definition(Box<Draft>),
@@ -53,12 +65,27 @@ pub(super) struct Draft {
     pub(super) switch_on_save: Option<(String, String, Option<String>)>,
     discovered_page: usize,
     only_selected: bool,
-    error: Option<&'static str>,
+    error: Option<FormError>,
     key: String,
     discovered: BTreeMap<String, DiscoveredProviderModel>,
     selected: BTreeSet<String>,
     probe: Option<ProbeJob>,
     probe_status: Option<Result<ProbeStatus, String>>,
+}
+
+// The toolbar and click handler use the same selection plan. Only IDs whose
+// selection would actually change need to be copied into the draft.
+struct Discovery<'a> {
+    matches: Vec<&'a String>,
+    select: Vec<&'a String>,
+    deselect: Vec<&'a String>,
+    can_add: bool,
+}
+
+impl Discovery<'_> {
+    fn clears_selection(&self) -> bool {
+        self.select.is_empty() && !self.deselect.is_empty()
+    }
 }
 
 enum ProbeStatus {
@@ -204,23 +231,23 @@ impl Draft {
             }
     }
 
-    fn probe_route(&self, local_node: bool) -> Result<ProbeRoute, &'static str> {
+    fn probe_route(&self, local_node: bool) -> Result<ProbeRoute, FormError> {
         if let Some(original) = &self.original
             && self.key_to_save().is_none()
         {
             return if original.api == self.value.api && original.base_url == self.value.base_url {
                 Ok(ProbeRoute::Node)
             } else {
-                Err(APPLY_CONNECTION_FIRST)
+                Err(FormError::SaveConnection)
             };
         }
         if !local_node && quick_setup::is_local_service(&self.value.id) {
-            return Err("请先保存本地服务的连接，再从管理中让远程节点访问该地址。");
+            return Err(FormError::SaveLocalService);
         }
         Ok(ProbeRoute::Desktop)
     }
 
-    fn probe_action(&self, list: bool) -> Result<ProviderProbeAction, &'static str> {
+    fn probe_action(&self, list: bool) -> Result<ProviderProbeAction, FormError> {
         if list {
             return Ok(ProviderProbeAction::ModelsWithCapabilities);
         }
@@ -228,7 +255,7 @@ impl Draft {
             .and_then(|index| self.value.models.get(index))
             .filter(|model| !model.id.trim().is_empty())
             .map(|model| ProviderProbeAction::Test(model.id.clone()))
-            .ok_or("请先填写模型 ID。")
+            .ok_or(FormError::MissingModel)
     }
 
     fn has_model(&self, id: &str) -> bool {
@@ -244,18 +271,46 @@ impl Draft {
                 .count()
     }
 
-    fn discovery_matches(&self, query: &str) -> Vec<&String> {
-        self.discovered
-            .keys()
-            .filter(|id| {
-                if self.only_selected {
-                    self.selected.contains(id.as_str())
-                } else {
-                    !self.hide_configured || !self.has_model(id)
+    fn discovery(&self, query: &str) -> Discovery<'_> {
+        let saved: HashMap<_, _> = self
+            .value
+            .models
+            .iter()
+            .map(|m| (m.id.as_str(), m))
+            .collect();
+        let mut slots = MAX_MODELS.saturating_sub(self.model_count());
+        let mut results = Discovery {
+            matches: Vec::new(),
+            select: Vec::new(),
+            deselect: Vec::new(),
+            can_add: slots > 0,
+        };
+        if self.only_selected {
+            results
+                .matches
+                .extend(self.selected.iter().filter(|id| matches_id(id, query)));
+            results.deselect.clone_from(&results.matches);
+            return results;
+        }
+        for (id, model) in &self.discovered {
+            if !matches_id(id, query) {
+                continue;
+            }
+            let existing = saved.get(id.as_str()).copied();
+            if self.hide_configured && existing.is_some() {
+                continue;
+            }
+            results.matches.push(id);
+            if self.selected.contains(id) {
+                results.deselect.push(id);
+            } else if selectable(model, existing, slots > 0) {
+                if existing.is_none() {
+                    slots -= 1;
                 }
-            })
-            .filter(|id| id.to_lowercase().contains(query))
-            .collect()
+                results.select.push(id);
+            }
+        }
+        results
     }
 
     fn replace_discovered(&mut self, models: Vec<DiscoveredProviderModel>) -> bool {
@@ -266,7 +321,7 @@ impl Draft {
                 model.supported_thinking_levels = None;
             }
             let id = &model.id;
-            if !id.is_empty() && id.trim() == id && valid_text(id, 200) {
+            if !id.is_empty() && id.trim() == id && valid_text(id, ProviderModel::MAX_TEXT_BYTES) {
                 fetched.entry(id.clone()).or_insert(model);
             }
         }
@@ -304,10 +359,11 @@ impl Draft {
         let Some(discovered) = self.discovered.get(id) else {
             return false;
         };
-        match self.value.models.iter().find(|model| model.id == id) {
-            Some(model) => merged_model(discovered, Some(model)) != *model,
-            None => can_add,
-        }
+        selectable(
+            discovered,
+            self.value.models.iter().find(|model| model.id == id),
+            can_add,
+        )
     }
 
     fn toggle_discovered(&mut self, id: &str) {
@@ -320,21 +376,20 @@ impl Draft {
     }
 
     fn toggle_matching_models(&mut self, query: &str) {
-        let mut slots = MAX_MODELS.saturating_sub(self.model_count());
-        let matches = self.discovery_matches(query);
-        let select = matches.iter().any(|id| {
-            !self.selected.contains(id.as_str()) && self.can_select_discovered(id, slots > 0)
-        });
-        let ids: Vec<_> = matches.into_iter().cloned().collect();
-        for id in ids {
-            if !select {
+        let results = self.discovery(query);
+        let clear = results.clears_selection();
+        let changes = if clear {
+            results.deselect
+        } else {
+            results.select
+        };
+        let ids: Vec<_> = changes.into_iter().cloned().collect();
+        if clear {
+            for id in ids {
                 self.selected.remove(&id);
-            } else if !self.selected.contains(&id) && self.can_select_discovered(&id, slots > 0) {
-                if !self.has_model(&id) {
-                    slots -= 1;
-                }
-                self.selected.insert(id);
             }
+        } else {
+            self.selected.extend(ids);
         }
         self.finish_discovery_selection();
     }
@@ -406,12 +461,12 @@ impl Draft {
             .as_ref()
             .is_some_and(|(_, model, _)| !self.selected.contains(&model.id));
         if adds_model && self.model_count() >= MAX_MODELS {
-            self.error = Some("每个服务商最多可配置 128 个模型，无法撤销本次移除。");
+            self.error = Some(FormError::UndoLimit);
             return;
         }
         if let Some((index, model, saved)) = self.removed_model.take() {
             if self.has_model(&model.id) {
-                self.error = Some("模型 ID 须唯一且无首尾空白，ID 和名称最多 200 字节。");
+                self.error = Some(FormError::Definition(DefinitionError::ModelIdentity));
                 self.removed_model = Some((index, model, saved));
                 return;
             }
@@ -454,7 +509,7 @@ impl Draft {
         }
     }
 
-    fn set(&mut self, field: Field, value: String) -> Result<(), &'static str> {
+    fn set(&mut self, field: Field, value: String) -> Result<(), FormError> {
         match field {
             Field::Id => self.value.id = value,
             Field::Name => self.value.name = value,
@@ -465,8 +520,10 @@ impl Draft {
                 self.value.base_url = value;
             }
             Field::Key => {
-                if !valid_text(&value, 8192) || value.chars().any(char::is_whitespace) {
-                    return Err("API 密钥最多 8192 字节，且不能包含空白或控制字符。");
+                if !valid_text(&value, ProviderDefinition::MAX_KEY_BYTES)
+                    || value.chars().any(char::is_whitespace)
+                {
+                    return Err(FormError::Key);
                 }
                 if self.key != value {
                     self.reset_probe();
@@ -507,16 +564,16 @@ impl Draft {
         self.reset_probe();
     }
 
-    fn stage_selection(&mut self) -> Result<usize, &'static str> {
+    fn stage_selection(&mut self) -> Result<usize, FormError> {
         let Some(id) = self.selected.first().cloned() else {
-            return Err("请先选择模型。");
+            return Err(FormError::EmptySelection);
         };
         let value = self.submission_definition()?;
         let index = value
             .models
             .iter()
             .position(|m| m.id == id)
-            .ok_or("没有匹配的模型。")?;
+            .ok_or(FormError::NoMatch)?;
         self.switch_level = None;
         self.last_edited = (self.selected.len() == 1).then_some(id);
         self.value = value;
@@ -525,14 +582,14 @@ impl Draft {
         Ok(index)
     }
 
-    fn submission_definition(&self) -> Result<ProviderDefinition, &'static str> {
+    fn submission_definition(&self) -> Result<ProviderDefinition, FormError> {
         self.validate_submission(self.value.clone())
     }
 
     fn validate_submission(
         &self,
         mut definition: ProviderDefinition,
-    ) -> Result<ProviderDefinition, &'static str> {
+    ) -> Result<ProviderDefinition, FormError> {
         for id in &self.selected {
             let discovered = &self.discovered[id];
             if let Some(model) = definition.models.iter_mut().find(|model| &model.id == id) {
@@ -541,61 +598,14 @@ impl Draft {
                 definition.models.push(merged_model(discovered, None));
             }
         }
-        if definition.id.is_empty()
-            || definition.id.len() > 96
-            || matches!(definition.id.as_str(), "." | "..")
-            || !definition
-                .id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-        {
-            return Err("服务商 ID 须为 1–96 个字母、数字或 -_.，且不能为 . 或 ..。");
-        }
-        if !valid_text(&definition.name, 160) {
-            return Err("服务商名称最多 160 字节，且不能包含控制字符。");
-        }
-        if definition.models.len() > MAX_MODELS {
-            return Err("每个服务商最多可配置 128 个模型。");
-        }
-        let url = &definition.base_url;
-        let authority = url
-            .strip_prefix("https://")
-            .or_else(|| url.strip_prefix("http://"))
-            .and_then(|rest| rest.split('/').next())
-            .unwrap_or_default();
-        if authority.is_empty()
-            || authority.contains('@')
-            || url.contains(['?', '#', '\\'])
-            || url.len() > 2048
-            || url.chars().any(|ch| ch.is_whitespace() || ch.is_control())
-        {
-            return Err("请输入 HTTP(S) 服务地址，地址中不能包含凭据、查询、片段或空白。");
-        }
-        let mut ids = std::collections::BTreeSet::new();
-        if definition.models.iter().any(|model| {
-            model.id.is_empty()
-                || model.id.trim() != model.id
-                || !valid_text(&model.id, 200)
-                || !valid_text(&model.name, 200)
-                || !ids.insert(&model.id)
-        }) {
-            return Err("模型 ID 须唯一且无首尾空白，ID 和名称最多 200 字节。");
-        }
-        if definition.models.iter().any(|model| {
-            model
-                .context_window
-                .zip(model.max_tokens)
-                .is_some_and(|(window, max)| max > window)
-        }) {
-            return Err("最大输出 Token 不能超过上下文窗口。");
-        }
+        provider_probe::validate_definition(&definition).map_err(FormError::Definition)?;
         if !self.model_capabilities {
             if definition
                 .models
                 .iter()
                 .any(|m| m.input.is_some() || m.supported_thinking_levels.is_some())
             {
-                return Err("请更新节点后再保存模型输入类型或思考等级。");
+                return Err(FormError::LegacyCapabilities);
             }
             for model in &mut definition.models {
                 model.reasoning.get_or_insert(false);
@@ -622,6 +632,21 @@ fn discovered_id(id: String) -> DiscoveredProviderModel {
     DiscoveredProviderModel {
         id,
         ..Default::default()
+    }
+}
+
+fn matches_id(id: &str, query: &str) -> bool {
+    query.is_empty() || id.to_lowercase().contains(query)
+}
+
+fn selectable(
+    discovered: &DiscoveredProviderModel,
+    existing: Option<&ProviderModel>,
+    can_add: bool,
+) -> bool {
+    match existing {
+        Some(model) => merged_model(discovered, Some(model)) != *model,
+        None => can_add,
     }
 }
 
@@ -657,14 +682,14 @@ fn valid_text(value: &str, max: usize) -> bool {
     value.len() <= max && !value.chars().any(char::is_control)
 }
 
-fn token_count(value: &str) -> Result<Option<u64>, &'static str> {
+fn token_count(value: &str) -> Result<Option<u64>, FormError> {
     let value = value.trim();
     if value.is_empty() {
         return Ok(None);
     }
     match value.parse::<u64>() {
-        Ok(count @ 1..=100_000_000) => Ok(Some(count)),
-        _ => Err("Token 数须为 1–100000000 的整数，可留空。"),
+        Ok(count @ 1..=ProviderModel::MAX_TOKEN_LIMIT) => Ok(Some(count)),
+        _ => Err(FormError::Definition(DefinitionError::TokenCount)),
     }
 }
 
@@ -687,48 +712,68 @@ fn provider_probe_error(error: work_client::ClientError, locale: Locale) -> Stri
     format!("{hint} {error}")
 }
 
-fn provider_form_error(error: &'static str, locale: Locale) -> &'static str {
-    let english = match error {
-        APPLY_CONNECTION_FIRST => {
-            "Save the URL or API protocol changes, then reopen Manage to use the node’s saved authorization."
-        }
-        "API 密钥最多 8192 字节，且不能包含空白或控制字符。" => {
-            "API keys must be at most 8192 bytes and contain no whitespace or control characters."
-        }
-        "服务商 ID 须为 1–96 个字母、数字或 -_.，且不能为 . 或 ..。" => {
-            "Provider IDs must use 1–96 ASCII letters, digits or -_. and cannot equal a single or double dot."
-        }
-        "服务商名称最多 160 字节，且不能包含控制字符。" => {
-            "Provider names must be at most 160 bytes and contain no control characters."
-        }
-        "每个服务商最多可配置 128 个模型。" => {
-            "A provider can have at most 128 models."
-        }
-        "每个服务商最多可配置 128 个模型，无法撤销本次移除。" => {
-            "This provider already has the maximum of 128 models. This removal cannot be undone."
-        }
-        "请输入 HTTP(S) 服务地址，地址中不能包含凭据、查询、片段或空白。" => {
-            "Enter an HTTP(S) base URL without credentials, a query, a fragment or whitespace."
-        }
-        "模型 ID 须唯一且无首尾空白，ID 和名称最多 200 字节。" => {
-            "Model IDs must be unique with no leading or trailing whitespace. IDs and names must be at most 200 bytes."
-        }
-        "最大输出 Token 不能超过上下文窗口。" => {
-            "Maximum output tokens cannot exceed the context window."
-        }
-        "Token 数须为 1–100000000 的整数，可留空。" => {
-            "Enter a token count from 1 to 100000000, or leave it blank."
-        }
-        "此 ID 已有服务商配置，请从目录打开对应条目。" => {
-            "This provider ID is already configured. Open its existing entry in the catalog."
-        }
-        "请更新节点后再保存模型输入类型或思考等级。" => {
-            "Update the node to save input modalities or thinking levels."
-        }
-        "请先填写模型 ID。" => "Enter a model ID first.",
-        _ => error,
-    };
-    locale.text(error, english)
+fn provider_form_error(error: FormError, locale: Locale) -> &'static str {
+    match error {
+        FormError::SaveConnection => locale.text(
+            "请先保存服务地址或 API 协议的更改，再打开「管理」使用节点保存的授权。",
+            "Save the URL or API protocol changes, then reopen Manage to use the node’s saved authorization.",
+        ),
+        FormError::SaveLocalService => locale.text(
+            "请先保存本地服务的连接，再从管理中让远程节点访问该地址。",
+            "Save the local service connection first, then open Manage to access it from the remote node.",
+        ),
+        FormError::Key => locale.text(
+            "API 密钥最多 8192 字节，且不能包含空白或控制字符。",
+            "API keys must be at most 8192 bytes and contain no whitespace or control characters.",
+        ),
+        FormError::Definition(DefinitionError::Id) => locale.text(
+            "服务商 ID 须为 1–96 个字母、数字或 -_.，且不能为 . 或 ..。",
+            "Provider IDs must use 1–96 ASCII letters, digits or -_. and cannot equal a single or double dot.",
+        ),
+        FormError::Definition(DefinitionError::Name) => locale.text(
+            "服务商名称最多 160 字节，且不能包含控制字符。",
+            "Provider names must be at most 160 bytes and contain no control characters.",
+        ),
+        FormError::Definition(DefinitionError::ModelLimit) => locale.text(
+            "每个服务商最多可配置 128 个模型。",
+            "A provider can have at most 128 models.",
+        ),
+        FormError::UndoLimit => locale.text(
+            "每个服务商最多可配置 128 个模型，无法撤销本次移除。",
+            "This provider already has the maximum of 128 models. This removal cannot be undone.",
+        ),
+        FormError::Definition(DefinitionError::Endpoint) => locale.text(
+            "请输入 HTTP(S) 服务地址，地址中不能包含凭据、查询、片段或空白。",
+            "Enter an HTTP(S) base URL without credentials, a query, a fragment or whitespace.",
+        ),
+        FormError::Definition(DefinitionError::ModelIdentity) => locale.text(
+            "模型 ID 须唯一且无首尾空白，ID 和名称最多 200 字节。",
+            "Model IDs must be unique with no leading or trailing whitespace. IDs and names must be at most 200 bytes.",
+        ),
+        FormError::Definition(DefinitionError::Capabilities) => locale.text(
+            "模型输入类型或思考等级无效，请检查是否有重复或不支持的值。",
+            "Check the input modalities and thinking levels for duplicate or unsupported values.",
+        ),
+        FormError::Definition(DefinitionError::OutputLimit) => locale.text(
+            "最大输出 Token 不能超过上下文窗口。",
+            "Maximum output tokens cannot exceed the context window.",
+        ),
+        FormError::Definition(DefinitionError::TokenCount) => locale.text(
+            "Token 数须为 1–100000000 的整数，可留空。",
+            "Enter a token count from 1 to 100000000, or leave it blank.",
+        ),
+        FormError::DuplicateProvider => locale.text(
+            "此 ID 已有服务商配置，请从目录打开对应条目。",
+            "This provider ID is already configured. Open its existing entry in the catalog.",
+        ),
+        FormError::LegacyCapabilities => locale.text(
+            "请更新节点后再保存模型输入类型或思考等级。",
+            "Update the node to save input modalities or thinking levels.",
+        ),
+        FormError::MissingModel => locale.text("请先填写模型 ID。", "Enter a model ID first."),
+        FormError::EmptySelection => locale.text("请先选择模型。", "Select a model first."),
+        FormError::NoMatch => locale.text("没有匹配的模型。", "No matching models."),
+    }
 }
 
 impl Panel {
@@ -788,7 +833,7 @@ impl Panel {
         candidate.name = value(Field::Name).into();
         candidate.base_url = value(Field::Endpoint).into();
         let key = value(Field::Key);
-        valid_text(key, 8192)
+        valid_text(key, ProviderDefinition::MAX_KEY_BYTES)
             && !key.chars().any(char::is_whitespace)
             && (draft.original.is_some()
                 || !self
@@ -1194,7 +1239,7 @@ impl Shell {
             return;
         };
         if id_in_use {
-            draft.error = Some("此 ID 已有服务商配置，请从目录打开对应条目。");
+            draft.error = Some(FormError::DuplicateProvider);
             cx.notify();
             return;
         }
@@ -1473,16 +1518,11 @@ impl Shell {
         let query = self
             .provider_settings
             .search_query(ProviderSearch::Discovery);
-        let results = draft.discovery_matches(&query);
-        let can_add = draft.model_count() < MAX_MODELS;
-        let can_select_more = results.iter().any(|id| {
-            !draft.selected.contains(id.as_str()) && draft.can_select_discovered(id, can_add)
-        });
-        let clear_matching = !can_select_more
-            && results
-                .iter()
-                .any(|id| draft.selected.contains(id.as_str()));
-        let can_toggle = clear_matching || can_select_more;
+        let discovery = draft.discovery(&query);
+        let clear_matching = discovery.clears_selection();
+        let can_toggle = clear_matching || !discovery.select.is_empty();
+        let can_add = discovery.can_add;
+        let results = discovery.matches;
         let pages = results.len().div_ceil(DISCOVERY_PAGE);
         let page = draft.discovered_page.min(pages.saturating_sub(1));
         let filters = div()
@@ -1600,9 +1640,9 @@ impl Shell {
             )
             .when(!can_add, |list| {
                 list.child(self.text(
-                    self.tr(
-                        "每个服务商最多可配置 128 个模型。",
-                        "Each provider can have at most 128 models.",
+                    provider_form_error(
+                        FormError::Definition(DefinitionError::ModelLimit),
+                        self.preferences.locale,
                     ),
                     12.0,
                     palette.muted,
@@ -1610,7 +1650,7 @@ impl Shell {
             })
             .when(results.is_empty(), |list| {
                 list.child(self.text(
-                    self.tr("没有匹配的模型。", "No matching models."),
+                    provider_form_error(FormError::NoMatch, self.preferences.locale),
                     13.0,
                     palette.muted,
                 ))
@@ -2885,6 +2925,68 @@ mod tests {
     }
 
     #[test]
+    fn provider_contract_rejects_unparseable_authorities_before_saving() {
+        let mut draft = Draft::new(Some(definition_with_models()));
+        for url in ["http://localhost:99999", "https://[::1", "http://:80"] {
+            draft.value.base_url = url.into();
+            assert!(draft.submission_definition().is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn provider_contract_allows_case_insensitive_http_schemes_and_prefixes() {
+        let mut draft = Draft::new(Some(definition_with_models()));
+        draft.value.base_url = "HTTPS://[::1]:8443/proxy%2Fv1".into();
+        assert_eq!(draft.submission_definition().unwrap(), draft.value);
+    }
+
+    #[test]
+    fn provider_contract_validates_imported_token_bounds() {
+        let mut draft = Draft::new(Some(definition_with_models()));
+        let limit = ProviderModel::MAX_TOKEN_LIMIT;
+        for valid in [1, limit] {
+            draft.value.models[0].context_window = Some(valid);
+            draft.value.models[0].max_tokens = Some(valid);
+            assert!(draft.submission_definition().is_ok());
+            assert_eq!(token_count(&valid.to_string()), Ok(Some(valid)));
+        }
+        for invalid in [0, limit + 1] {
+            draft.value.models[0].max_tokens = None;
+            draft.value.models[0].context_window = Some(invalid);
+            assert!(draft.submission_definition().is_err(), "{invalid}");
+            draft.value.models[0].context_window = None;
+            draft.value.models[0].max_tokens = Some(invalid);
+            assert!(draft.submission_definition().is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn provider_contract_checks_capability_lists_from_external_catalogs() {
+        let mut draft = Draft::new(Some(definition_with_models()));
+        draft.value.models[0].input = Some(vec!["image".into(), "image".into()]);
+        assert!(draft.submission_definition().is_err());
+        draft.value.models[0].input = Some(vec!["text".into(), "image".into()]);
+        draft.value.models[0].supported_thinking_levels = Some(vec!["not valid".into()]);
+        assert!(draft.submission_definition().is_err());
+        draft.value.models[0].supported_thinking_levels = Some(vec!["custom-level".into()]);
+        assert!(draft.submission_definition().is_ok());
+    }
+
+    #[test]
+    fn provider_contract_localizes_selection_and_remote_route_errors() {
+        let mut draft = Draft::from_preset("llama-cpp");
+        for error in [
+            draft.probe_route(false).unwrap_err(),
+            draft.stage_selection().unwrap_err(),
+            FormError::NoMatch,
+            FormError::Definition(DefinitionError::Capabilities),
+        ] {
+            assert!(provider_form_error(error, Locale::EnUs).is_ascii());
+            assert!(!provider_form_error(error, Locale::ZhCn).is_ascii());
+        }
+    }
+
+    #[test]
     fn validation_enforces_the_nodes_model_limit() {
         let mut definition = definition_with_models();
         let template = definition.models[0].clone();
@@ -2924,15 +3026,15 @@ mod tests {
         draft.value.name = "Renamed".into();
         assert_eq!(draft.probe_route(true), Ok(ProbeRoute::Node));
         draft.value.api = ProviderApi::AnthropicMessages;
-        assert_eq!(draft.probe_route(true), Err(APPLY_CONNECTION_FIRST));
+        assert_eq!(draft.probe_route(true), Err(FormError::SaveConnection));
         draft.value.api = original.api;
         draft.value.base_url = "https://other.invalid/v1".into();
-        assert_eq!(draft.probe_route(true), Err(APPLY_CONNECTION_FIRST));
+        assert_eq!(draft.probe_route(true), Err(FormError::SaveConnection));
         draft.set(Field::Key, "replacement-key".into()).unwrap();
         assert_eq!(draft.probe_route(true), Ok(ProbeRoute::Desktop));
         assert_eq!(draft.key_to_save(), Some("replacement-key"));
         draft.set(Field::Key, String::new()).unwrap();
-        assert_eq!(draft.probe_route(true), Err(APPLY_CONNECTION_FIRST));
+        assert_eq!(draft.probe_route(true), Err(FormError::SaveConnection));
         assert_eq!(Draft::new(None).probe_route(true), Ok(ProbeRoute::Desktop));
     }
 
@@ -2973,11 +3075,11 @@ mod tests {
         draft.only_selected = true;
         assert_eq!(
             draft.submission_definition().unwrap_err(),
-            "最大输出 Token 不能超过上下文窗口。"
+            FormError::Definition(DefinitionError::OutputLimit)
         );
         assert_eq!(draft.value, before);
         assert!(draft.only_selected);
-        assert_eq!(draft.discovery_matches(""), ["first", "new"]);
+        assert_eq!(draft.discovery("").matches, ["first", "new"]);
 
         draft.toggle_discovered("first");
         let submitted = draft.submission_definition().unwrap();
@@ -2992,11 +3094,11 @@ mod tests {
             discovered_id("first".into()),
             discovered_id("new".into()),
         ]);
-        assert_eq!(draft.discovery_matches(""), ["new"]);
+        assert_eq!(draft.discovery("").matches, ["new"]);
         draft.hide_configured = false;
-        assert_eq!(draft.discovery_matches(""), ["first", "new"]);
+        assert_eq!(draft.discovery("").matches, ["first", "new"]);
         draft.discovery_status(vec![discovered_id("first".into())]);
-        assert_eq!(draft.discovery_matches(""), ["first"]);
+        assert_eq!(draft.discovery("").matches, ["first"]);
     }
 
     #[test]
@@ -3202,7 +3304,7 @@ mod tests {
         );
         draft.toggle_discovered("selected");
         draft.only_selected = true;
-        assert_eq!(draft.discovery_matches(""), vec!["selected"]);
+        assert_eq!(draft.discovery("").matches, vec!["selected"]);
 
         draft
             .set(Field::Endpoint, "https://new.example.invalid/v1".into())
@@ -3211,6 +3313,38 @@ mod tests {
         assert!(draft.discovered.is_empty());
         assert!(!draft.only_selected);
         assert!(draft.has_model("manually-entered"));
+    }
+
+    #[test]
+    fn discovery_plans_only_changes_that_fit_but_still_refreshes_existing_models() {
+        let mut definition = definition_with_models();
+        definition.models = (0..MAX_MODELS - 1)
+            .map(|i| new_model(format!("saved-{i}")))
+            .collect();
+        let mut draft = Draft::new(Some(definition));
+        let mut items = (0..10000)
+            .map(|i| discovered_id(format!("entry-{i:05}")))
+            .collect::<Vec<_>>();
+        items.push(DiscoveredProviderModel {
+            id: "saved-0".into(),
+            max_tokens: Some(1024),
+            ..Default::default()
+        });
+        draft.replace_discovered(items);
+        let plan = draft.discovery("");
+        assert_eq!(plan.matches.len(), 10001);
+        assert_eq!(plan.select, ["entry-00000", "saved-0"]);
+        draft.toggle_matching_models("");
+        assert_eq!(draft.model_count(), MAX_MODELS);
+        let plan = draft.discovery("");
+        assert!(plan.clears_selection());
+        assert_eq!(plan.deselect, ["entry-00000", "saved-0"]);
+        draft.only_selected = true;
+        draft.toggle_matching_models("entry");
+        assert_eq!(draft.discovery("").matches, ["saved-0"]);
+        draft.toggle_matching_models("");
+        assert!(draft.selected.is_empty());
+        assert!(!draft.only_selected);
     }
 
     #[test]
@@ -3254,14 +3388,14 @@ mod tests {
             draft.toggle_matching_models("");
             assert_eq!(draft.selected.len(), 1);
             draft.only_selected = true;
-            assert_eq!(draft.discovery_matches(""), ["auto/gpt-6.2-sol"]);
+            assert_eq!(draft.discovery("").matches, ["auto/gpt-6.2-sol"]);
             if batch {
                 draft.toggle_matching_models("");
             } else {
                 draft.toggle_discovered("auto/gpt-6.2-sol");
             }
             assert!(!draft.only_selected);
-            assert_eq!(draft.discovery_matches("").len(), 2);
+            assert_eq!(draft.discovery("").matches.len(), 2);
             assert_eq!(draft.value.models.len(), 1);
         }
     }
@@ -3275,13 +3409,13 @@ mod tests {
                 .map(|id| discovered_id(id.into()))
                 .to_vec(),
         );
-        assert_eq!(d.discovery_matches(""), ["fourth", "third"]);
+        assert_eq!(d.discovery("").matches, ["fourth", "third"]);
         d.toggle_discovered("third");
         assert_eq!(d.switch_candidate(), Some("third"));
         d.toggle_discovered("fourth");
         assert_eq!(d.switch_candidate(), None);
         d.hide_configured = false;
-        assert_eq!(d.discovery_matches("").len(), 3);
+        assert_eq!(d.discovery("").matches.len(), 3);
     }
 
     #[test]

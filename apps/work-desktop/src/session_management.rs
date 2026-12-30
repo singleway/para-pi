@@ -1117,11 +1117,7 @@ impl Shell {
             .when(!confirming_delete, |dialog| dialog.overflow_y_scroll())
             .when(confirming_delete, |dialog| dialog.overflow_hidden())
             .p_4()
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.line)
-            .rounded(px(12.0))
-            .shadow_lg()
+            .map(|panel| palette.dialog_surface(panel))
             .when(!panel.editing() && !confirming_delete, |dialog| {
                 dialog.track_focus(&self.composer.inputs.focus)
             })
@@ -1131,7 +1127,10 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .when(confirming_delete, |heading| heading.flex_none())
-                    .child(self.text(title, 16.0, palette.text))
+                    .child(
+                        self.text(title, 16.0, palette.text)
+                            .font_weight(gpui::FontWeight::SEMIBOLD),
+                    )
                     .when(!confirming_delete, |heading| {
                         heading.child(
                             self.icon_button("close-session-management", "x", 24.0)

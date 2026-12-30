@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons_300.dart';
 
 import '../work_controls.dart';
+import '../image_download.dart';
 import '../work_language.dart';
 import '../work_theme.dart';
 import 'draft_attachment.dart';
@@ -37,6 +38,9 @@ class AttachmentTile extends StatelessWidget {
     final name = file.displayName(context: context);
     final preview = InkWell(
       onTap: () => _preview(context),
+      onLongPress: file.mime == null
+          ? null
+          : () => showImageDownload(context, file.bytes),
       child: Container(
         constraints: const BoxConstraints(minHeight: 44),
         padding: const EdgeInsetsDirectional.only(start: 8),

@@ -1,11 +1,14 @@
 //! Provider cards and a model search independent of settings navigation search.
 
+use std::collections::HashMap;
+
 use gpui::{
     ClipboardItem, Context, Div, ElementId, FontWeight, SharedString, Window, div, point,
     prelude::*, px,
 };
 use work_core::api::{
-    CredentialLocation, ProviderApi, ProviderEntry, ProviderModel, StoredCredential,
+    CredentialLocation, ProviderApi, ProviderCatalog, ProviderEntry, ProviderModel,
+    ProviderModelRef, StoredCredential,
 };
 
 use super::{CredentialChange, Panel, Shell, quick_setup};
@@ -33,20 +36,95 @@ fn page_index(requested: usize, total: usize) -> usize {
     requested.min(total.saturating_sub(1) / MODEL_PAGE)
 }
 
-fn matches_provider(provider: &ProviderEntry, query: &str) -> bool {
-    query.is_empty()
-        || provider.id.to_lowercase().contains(query)
-        || provider
-            .definition
-            .as_ref()
-            .and_then(|d| reqwest::Url::parse(&d.base_url).ok())
-            .is_some_and(|url| {
-                url.host_str()
-                    .is_some_and(|host| host.to_lowercase().contains(query))
-            })
-        || quick_setup::entry_name(&provider.id, Some(provider))
-            .to_lowercase()
-            .contains(query)
+// Show the two endpoints and a sliding window around the current page.
+const PAGE_WINDOW: usize = 3;
+
+fn visible_pages(page: usize, pages: usize) -> impl Iterator<Item = usize> {
+    let start = page
+        .saturating_sub(PAGE_WINDOW / 2)
+        .min(pages.saturating_sub(PAGE_WINDOW));
+    let end = (start + PAGE_WINDOW).min(pages);
+    (start > 0)
+        .then_some(0)
+        .into_iter()
+        .chain(start..end)
+        .chain((end < pages).then(|| pages - 1))
+}
+
+fn configured_models(provider: &ProviderEntry) -> Option<&[ProviderModel]> {
+    provider
+        .definition
+        .as_ref()
+        .map(|d| d.models.as_slice())
+        .filter(|models| !models.is_empty())
+}
+
+struct ProviderMatch<'a> {
+    provider: &'a ProviderEntry,
+    name: &'a str,
+    host: Option<String>,
+    model_query: &'a str,
+    total: usize,
+    count: usize,
+}
+
+// Keep catalog order. Only providers without configured models need the flat
+// runtime list. A collapsed card needs counts, never owned model definitions.
+fn matching_providers<'a>(
+    providers: &'a [ProviderEntry],
+    runtime: impl IntoIterator<Item = &'a ProviderModelRef>,
+    query: &'a str,
+) -> Vec<ProviderMatch<'a>> {
+    let mut rows = Vec::with_capacity(providers.len());
+    let mut fallback = HashMap::new();
+    for provider in providers {
+        let name = quick_setup::entry_name(&provider.id, Some(provider));
+        let host = provider.definition.as_ref().and_then(|d| {
+            reqwest::Url::parse(&d.base_url)
+                .ok()?
+                .host_str()
+                .map(str::to_owned)
+        });
+        let header_matches = query.is_empty()
+            || provider.id.to_lowercase().contains(query)
+            || name.to_lowercase().contains(query)
+            || host
+                .as_ref()
+                .is_some_and(|host| host.to_lowercase().contains(query));
+        let model_query = if header_matches { "" } else { query };
+        let (total, count) = if let Some(models) = configured_models(provider) {
+            let count = if header_matches {
+                models.len()
+            } else {
+                models.iter().filter(|m| matches_model(m, query)).count()
+            };
+            (models.len(), count)
+        } else {
+            fallback.insert(provider.id.as_str(), rows.len());
+            (0, 0)
+        };
+        rows.push(ProviderMatch {
+            provider,
+            name,
+            host,
+            model_query,
+            total,
+            count,
+        });
+    }
+    if !fallback.is_empty() {
+        for model in runtime {
+            if let Some(&index) = fallback.get(model.provider.as_str()) {
+                let row = &mut rows[index];
+                row.total += 1;
+                if row.model_query.is_empty() || model.id.to_lowercase().contains(query) {
+                    row.count += 1;
+                }
+            }
+        }
+    }
+    rows.retain(|row| row.model_query.is_empty() || row.count > 0);
+    rows
 }
 
 impl Shell {
@@ -253,7 +331,6 @@ impl Shell {
                 }))
             })
         };
-        let start = page.saturating_sub(1).min(pages.saturating_sub(3));
         let range = self.text(
             format!(
                 "{}–{} / {total}",
@@ -276,8 +353,7 @@ impl Shell {
                 false,
             ));
         let mut prev = None;
-        for i in (0..pages).filter(|&i| i == 0 || i == pages - 1 || (start..start + 3).contains(&i))
-        {
+        for i in visible_pages(page, pages) {
             if prev.is_some_and(|old| i > old + 1) {
                 bar = bar.child(self.text("…", 12., self.palette.muted));
             }
@@ -376,10 +452,8 @@ impl Panel {
         &'a self,
         provider: &'a ProviderEntry,
     ) -> std::borrow::Cow<'a, [ProviderModel]> {
-        if let Some(d) = &provider.definition
-            && !d.models.is_empty()
-        {
-            return std::borrow::Cow::Borrowed(&d.models);
+        if let Some(models) = configured_models(provider) {
+            return std::borrow::Cow::Borrowed(models);
         }
         let models = self
             .catalog
@@ -404,7 +478,9 @@ impl Panel {
 }
 
 fn matches_model(model: &ProviderModel, query: &str) -> bool {
-    model.id.to_lowercase().contains(query) || model.name.to_lowercase().contains(query)
+    query.is_empty()
+        || model.id.to_lowercase().contains(query)
+        || model.name.to_lowercase().contains(query)
 }
 
 fn model_labels(model: &ProviderModel) -> (&str, Option<&str>) {
@@ -668,56 +744,33 @@ impl Shell {
         self.provider_focus_region(("provider-search-region", field as usize), row, cx)
     }
 
-    pub(super) fn provider_cards(
-        &self,
-        providers: &[ProviderEntry],
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn provider_cards(&self, catalog: &ProviderCatalog, cx: &mut Context<Self>) -> Div {
+        let panel = &self.provider_settings;
         // Gateway-only mode has a single provider and no provider search box.
         let query = if PROVIDER_MANAGEMENT_VISIBLE {
-            self.provider_settings.search_query(ProviderSearch::Models)
+            panel.search_query(ProviderSearch::Models)
         } else {
             "".to_owned()
         };
-        let mut matching: Vec<_> = providers
-            .iter()
-            .filter(|provider| {
-                matches_provider(provider, &query)
-                    || self
-                        .provider_settings
-                        .listed_models(provider)
-                        .iter()
-                        .any(|m| matches_model(m, &query))
-            })
-            .collect();
+        let mut matching =
+            matching_providers(&catalog.providers, &catalog.available_models, &query);
         // The gateway card is pinned above user-defined providers.
-        matching.sort_by_key(|provider| provider.id != PROVIDER_ID);
-        let panel = &self.provider_settings;
+        matching.sort_by_key(|row| row.provider.id != PROVIDER_ID);
         let expanded = panel.expanded_provider.as_deref().or_else(|| {
             if query.is_empty() || panel.search_collapsed {
                 return None;
             }
             matching
                 .iter()
-                .find(|p| !matches_provider(p, &query))
-                .map(|p| p.id.as_str())
+                .find(|row| !row.model_query.is_empty())
+                .map(|row| row.provider.id.as_str())
         });
         div()
             .flex()
             .flex_col()
             .gap_3()
             .when(!query.is_empty(), |list| {
-                let count: usize = matching
-                    .iter()
-                    .map(|provider| {
-                        let models = self.provider_settings.listed_models(provider);
-                        if matches_provider(provider, &query) {
-                            models.len()
-                        } else {
-                            models.iter().filter(|m| matches_model(m, &query)).count()
-                        }
-                    })
-                    .sum();
+                let count: usize = matching.iter().map(|row| row.count).sum();
                 list.child(self.text(
                     format!("{} {}", count, self.tr("个匹配模型", "matching models")),
                     12.0,
@@ -734,20 +787,22 @@ impl Shell {
                     self.palette.muted,
                 ))
             })
-            .children(matching.into_iter().map(|provider| {
-                self.provider_card(provider, &query, expanded == Some(&provider.id), cx)
+            .children(matching.into_iter().map(|row| {
+                let is_expanded = expanded == Some(row.provider.id.as_str());
+                self.provider_card(row, is_expanded, cx)
             }))
     }
 
-    fn provider_card(
-        &self,
-        provider: &ProviderEntry,
-        query: &str,
-        expanded: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn provider_card(&self, row: ProviderMatch<'_>, expanded: bool, cx: &mut Context<Self>) -> Div {
         let palette = self.palette;
-        let name = quick_setup::entry_name(&provider.id, Some(provider));
+        let ProviderMatch {
+            provider,
+            name,
+            host,
+            model_query,
+            total,
+            count,
+        } = row;
         let current = self.session.is_some()
             && self
                 .composer
@@ -757,27 +812,11 @@ impl Shell {
                 .is_some_and(|observed| {
                     observed.runtime.provider.as_deref() == Some(provider.id.as_str())
                 });
-        let model_query = if matches_provider(provider, query) {
-            ""
-        } else {
-            query
-        };
-        let models = self.provider_settings.listed_models(provider);
-        let count = models
-            .iter()
-            .filter(|m| matches_model(m, model_query))
-            .count();
-        let count_label = if count == models.len() {
+        let count_label = if count == total {
             format!("{count} {}", self.tr("个模型", "models"))
         } else {
-            format!("{count} / {} {}", models.len(), self.tr("个模型", "models"))
+            format!("{count} / {total} {}", self.tr("个模型", "models"))
         };
-        let host = provider.definition.as_ref().and_then(|d| {
-            reqwest::Url::parse(&d.base_url)
-                .ok()?
-                .host_str()
-                .map(str::to_owned)
-        });
         let status = match provider.stored_credential {
             StoredCredential::OAuth => Some(self.tr("已保存订阅授权", "Subscription saved")),
             StoredCredential::ApiKey => Some(self.tr("已保存 API Key", "API key saved")),
@@ -1358,6 +1397,104 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_collapsed_provider_headers() {
+        let providers = (0..100)
+            .map(|i| ProviderEntry {
+                id: format!("p{i}"),
+                definition: None,
+                configured: false,
+                config_key_present: false,
+                stored_credential: StoredCredential::None,
+                diagnostic: None,
+            })
+            .collect::<Vec<_>>();
+        let available_models = (0..10000)
+            .map(|i| work_core::api::ProviderModelRef {
+                provider: format!("p{}", i % 100),
+                id: format!("model-{i}"),
+            })
+            .collect::<Vec<_>>();
+        let mut visits = 0;
+        let rows = matching_providers(
+            &providers,
+            available_models.iter().inspect(|_| visits += 1),
+            "",
+        );
+        assert_eq!(visits, available_models.len());
+        assert_eq!(rows.len(), providers.len());
+        assert!(
+            rows.iter()
+                .all(|row| row.total == 100 && row.count == row.total)
+        );
+    }
+
+    #[test]
+    fn provider_search_preserves_header_matches_and_prefers_configured_models() {
+        let entry = |id: &str| ProviderEntry {
+            id: id.into(),
+            definition: None,
+            configured: false,
+            config_key_present: false,
+            stored_credential: StoredCredential::None,
+            diagnostic: None,
+        };
+        let mut custom = entry("custom");
+        custom.definition = Some(
+            serde_json::from_value(serde_json::json!({
+                "id":"custom", "name":"办公", "baseUrl":"https://gateway.example.test/v1",
+                "api":"openai-responses", "models":[{"id":"a","name":"快速 Alpha"},{"id":"b"}]
+            }))
+            .unwrap(),
+        );
+        let providers = [entry("builtin"), custom, entry("empty")];
+        let runtime = [
+            ("builtin", "Alpha"),
+            ("builtin", "B"),
+            ("custom", "ignored"),
+        ]
+        .map(|(provider, id)| ProviderModelRef {
+            provider: provider.into(),
+            id: id.into(),
+        });
+        let search = |query| {
+            matching_providers(&providers, &runtime, query)
+                .into_iter()
+                .map(|row| {
+                    (
+                        row.provider.id.as_str(),
+                        row.count,
+                        row.total,
+                        row.model_query.is_empty(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            search("alpha"),
+            [("builtin", 1, 2, false), ("custom", 1, 2, false)]
+        );
+        assert_eq!(search("快速"), [("custom", 1, 2, false)]);
+        for query in ["custom", "gateway", "办公"] {
+            assert_eq!(search(query), [("custom", 2, 2, true)]);
+        }
+        assert_eq!(search("empty"), [("empty", 0, 0, true)]);
+        assert!(search("ignored").is_empty());
+    }
+
+    #[test]
+    fn page_buttons_are_bounded_even_for_large_discovery_lists() {
+        for pages in 0usize..20 {
+            for page in 0..pages.max(1) {
+                let start = page.saturating_sub(1).min(pages.saturating_sub(3));
+                let old = (0..pages)
+                    .filter(|&i| i == 0 || i == pages - 1 || (start..start + 3).contains(&i));
+                assert!(visible_pages(page, pages).eq(old));
+            }
+        }
+        assert!(visible_pages(1000, 2000).eq([0, 999, 1000, 1001, 1999]));
+    }
 
     #[test]
     fn model_pages_are_bounded_and_clamp_after_filtering() {

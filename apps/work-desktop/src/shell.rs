@@ -74,6 +74,8 @@ mod message_actions;
 mod message_attachments;
 #[path = "message_queue.rs"]
 mod message_queue;
+#[path = "motion.rs"]
+mod motion;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "node_actions.rs"]
@@ -241,6 +243,7 @@ pub struct Shell {
     transcript: transcript::State,
     runtime: session_runtime::State,
     composer: composer_view::State,
+    motion: motion::Motion,
     status_clock: gpui::Entity<status_animation::Clock>,
     sidebar_cache: sidebar::list::Cache,
     snapshot: Snapshot,
@@ -343,6 +346,7 @@ impl Shell {
             layout: layout::State::new(cx),
             runtime: session_runtime::State::default(),
             composer: composer_view::State::new(cx),
+            motion: Default::default(),
             status_clock: cx.new(|_| status_animation::Clock::default()),
             sidebar_cache: sidebar::list::Cache::new(cx),
             session: session.filter(|_| fixture),
@@ -557,6 +561,18 @@ impl Shell {
     const FORM_ACTION_HEIGHT: gpui::Pixels = px(32.);
     const COMPACT_ICON_SIZE: gpui::Pixels = px(28.);
 
+    // An inset mark leaves both the keyboard outline and the icon unobstructed.
+    fn selection_mark(&self) -> Div {
+        div()
+            .absolute()
+            .left(px(1.))
+            .top(px(6.))
+            .bottom(px(6.))
+            .w(px(2.))
+            .rounded_full()
+            .bg(self.palette.focus)
+    }
+
     fn button_frame(&self, id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
         div()
             .id(id)
@@ -568,6 +584,23 @@ impl Shell {
             .px(px(8.0))
             .rounded(px(6.0))
             .cursor_pointer()
+    }
+
+    // Persistent selection stays visible while the pointer or keyboard moves.
+    fn selectable_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        selected: bool,
+    ) -> gpui::Stateful<Div> {
+        let palette = self.palette;
+        self.button_frame(id)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(selected, |button| button.bg(palette.selected_bg))
+            .when(!selected, |button| {
+                button.hover(|style| style.bg(palette.hover))
+            })
+            .focus(|style| style.border_color(palette.focus))
     }
 
     fn button(&self, id: impl Into<gpui::ElementId>, label: &str) -> gpui::Stateful<Div> {
@@ -613,7 +646,7 @@ impl Shell {
                     button.bg(palette.subtle).border_color(palette.strong_line)
                 }
             })
-            .focus(|button| button.border_color(palette.muted))
+            .focus(|button| button.border_color(palette.focus))
             .when(!enabled, |button| button.opacity(0.5).cursor_default())
             .text_size(px(12.0))
             .text_color(if primary { palette.bg } else { palette.text })
@@ -710,6 +743,7 @@ impl Shell {
                         match row {
                             Row::User { text, .. } => format!("user {:?}", short(text)),
                             Row::Notice { source, .. } => format!("notice {source}"),
+                            Row::Compaction { .. } => "compaction".to_owned(),
                             Row::TurnBoundary { .. } => "turn boundary".to_owned(),
                             Row::Assistant { source, .. } =>
                                 format!("assistant {:?}", short(source)),

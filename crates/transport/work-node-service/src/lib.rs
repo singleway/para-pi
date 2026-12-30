@@ -9,6 +9,7 @@ mod mobile_tls;
 mod node_discovery;
 mod realtime;
 mod routes;
+mod scope;
 pub use mobile_tls::MobileTlsIdentity;
 pub(crate) use work_http_runtime::access;
 pub use work_http_runtime::pairing::DeviceStatus;
@@ -32,9 +33,19 @@ pub struct ServerConfig {
     /// Host policy supplied by the owner (saved preference or first-run default).
     pub allow_sharing: bool,
 }
+/// Optional browser permissions. Only the owner can grant these when opening
+/// a managed listener. Existing callers retain the original scope.
+#[derive(Clone, Copy, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserOptions {
+    pub project_management: bool,
+    pub resource_catalog: bool,
+}
+
 #[derive(Clone, Copy)]
 enum ProjectFileAccess {
     Disabled,
+    Browser(work_node_api::api::WebWorkspace, bool, BrowserOptions),
     Local,
     Collaboration,
 }
@@ -216,6 +227,50 @@ impl HttpServer {
         capability: String,
     ) -> Result<Self, String> {
         Self::start_loopback_control(workspace, config, capability, ProjectFileAccess::Disabled)
+    }
+
+    /// Bind the private browser backend with an immutable owner-selected grant.
+    ///
+    /// # Errors
+    /// Returns an error for non-loopback binds or listener startup failure.
+    pub fn start_browser_control(
+        workspace: Arc<LocalWorkspace>,
+        config: ServerConfig,
+        capability: String,
+        grant: work_node_api::api::WebWorkspace,
+        prompts: bool,
+    ) -> Result<Self, String> {
+        Self::start_browser_control_with_options(
+            workspace,
+            config,
+            capability,
+            grant,
+            prompts,
+            BrowserOptions::default(),
+        )
+    }
+
+    /// # Errors
+    /// Refuses to start a private control listener on a public address.
+    pub fn start_browser_control_with_options(
+        workspace: Arc<LocalWorkspace>,
+        config: ServerConfig,
+        capability: String,
+        grant: work_node_api::api::WebWorkspace,
+        prompts: bool,
+        options: BrowserOptions,
+    ) -> Result<Self, String> {
+        let options = if grant == work_node_api::api::WebWorkspace::Manage {
+            options
+        } else {
+            BrowserOptions::default()
+        };
+        Self::start_loopback_control(
+            workspace,
+            config,
+            capability,
+            ProjectFileAccess::Browser(grant, prompts, options),
+        )
     }
 
     fn start_loopback_control(
@@ -430,7 +485,7 @@ impl HttpServer {
                     while tasks.join_next().await.is_some() {}
                     let _=drained_tx.send(true);
                 });
-                let app=routes::router(state.access.clone())
+                let app=routes::router(state.access.clone(),state.project_file_access)
                     .layer(CompressionLayer::new().br(true).gzip(true))
                     .layer(axum::middleware::from_fn_with_state(state.access.clone(),security::guard))
                     .layer(axum::middleware::from_fn_with_state((web_entrance,state.access.clone()),web_access))
@@ -535,7 +590,10 @@ impl HttpServer {
         let sharing = self.sharing.clone();
         let shutdown = self.shutdown.subscribe();
         move |request| {
-            let creates_invitation = matches!(request, InvitationRequest::Create { .. });
+            let creates_invitation = matches!(
+                request,
+                InvitationRequest::Create { .. } | InvitationRequest::CreateScoped { .. }
+            );
             let manage = || {
                 pairing
                     .manage_invitations(None, request)

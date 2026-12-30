@@ -140,6 +140,8 @@ pub(super) struct Panel {
     model_window: Option<(String, String, Option<u64>)>,
     runtime: Option<RuntimeState>,
     compaction_details: Option<CompactionDetails>,
+    // Last persisted compaction when a newer snapshot was requested.
+    compaction_anchor: Option<String>,
     compaction_read: Option<(Task<()>, AbortRead)>,
 }
 
@@ -173,6 +175,10 @@ fn reconcile_usage(
 }
 
 impl Panel {
+    pub(super) fn observed_compaction(&self) -> Option<&CompactionDetails> {
+        self.compaction_details.as_ref()
+    }
+
     pub(super) fn new(cx: &Context<Shell>) -> Self {
         Self {
             open: false,
@@ -187,6 +193,7 @@ impl Panel {
             model_window: None,
             runtime: None,
             compaction_details: None,
+            compaction_anchor: None,
             compaction_read: None,
         }
     }
@@ -196,6 +203,7 @@ impl Panel {
         self.clock = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.compaction_details = None;
+        self.compaction_anchor = None;
         self.clear_observation();
     }
 
@@ -308,7 +316,7 @@ impl Shell {
         }
     }
 
-    fn latest_runtime_state(&self) -> Option<&RuntimeState> {
+    pub(super) fn latest_runtime_state(&self) -> Option<&RuntimeState> {
         self.session_context.runtime.as_ref().or_else(|| {
             self.composer
                 .config
@@ -316,6 +324,10 @@ impl Shell {
                 .as_ref()
                 .map(|observed| &observed.runtime)
         })
+    }
+
+    pub(super) fn compaction_progress_label(&self) -> &'static str {
+        self.tr("正在压缩上下文", "Compacting context")
     }
 
     pub(super) fn session_is_compacting(&self) -> bool {
@@ -342,18 +354,47 @@ impl Shell {
             })
     }
 
+    fn history_compaction(&self) -> Option<&serde_json::Value> {
+        (self.session == self.transcript.session)
+            .then(|| CompactionDetails::latest_message(&self.transcript.history))
+            .flatten()
+    }
+
     fn latest_compaction(&self) -> Option<CompactionDetails> {
-        self.session_context.compaction_details.clone().or_else(|| {
-            (self.session == self.transcript.session)
-                .then(|| CompactionDetails::latest(&self.transcript.history))
-                .flatten()
-        })
+        if let Some(details) = self.pending_compaction() {
+            return Some(details);
+        }
+        Some(CompactionDetails::for_display(
+            self.history_compaction()?,
+            self.session_context.observed_compaction(),
+        ))
+    }
+
+    // A main-lane settlement or a confirmed snapshot can precede the history
+    // update. Never infer success from progress ending or repeat a persisted row.
+    pub(super) fn pending_compaction(&self) -> Option<CompactionDetails> {
+        let observed = self.session_context.observed_compaction();
+        let settled = self.runtime.frame.as_ref().is_some_and(|frame| {
+            frame.projection.phase == RunPhase::Settled(work_core::SettlementOutcome::Compacted)
+        });
+        if observed.is_none() && !settled {
+            return None;
+        }
+        let Some(history) = self.history_compaction() else {
+            return observed
+                .cloned()
+                .or_else(|| settled.then(CompactionDetails::default));
+        };
+        let id = canonical_entry_id(history)?;
+        let latest = observed?;
+        (self.session_context.compaction_anchor.as_deref() == Some(id)
+            && latest.entry.as_deref().is_some_and(|entry| entry != id))
+        .then(|| latest.clone())
     }
 
     pub(super) fn has_compaction_details(&self) -> bool {
         self.session_context.compaction_details.is_some()
-            || self.session == self.transcript.session
-                && CompactionDetails::latest_message(&self.transcript.history).is_some()
+            || self.history_compaction().is_some()
             || self.runtime.frame.as_ref().is_some_and(|frame| {
                 frame.projection.phase == RunPhase::Settled(work_core::SettlementOutcome::Compacted)
             })
@@ -366,15 +407,33 @@ impl Shell {
         if frame.projection.connection != ConnectionState::Online {
             return;
         }
-        let previous = self.latest_compaction();
-        let read = node.read_latest_compaction(frame.session_id.clone(), previous);
+        let session = frame.session_id.clone();
+        let anchor = self
+            .history_compaction()
+            .and_then(canonical_entry_id)
+            .map(str::to_owned);
+        let previous = self
+            .latest_compaction()
+            .filter(CompactionDetails::has_details);
+        let read = node.read_latest_compaction(session.clone(), previous);
         let abort = AbortRead(read.abort_handle());
         let task = cx.spawn(async move |this, cx| {
             let result = read.await.ok().flatten();
             let _ = this.update(cx, |shell, cx| {
                 shell.session_context.compaction_read = None;
-                if let Some(details) = result {
-                    shell.session_context.compaction_details = Some(details);
+                if let Some(details) = result
+                    && shell
+                        .runtime
+                        .frame
+                        .as_ref()
+                        .is_some_and(|current| current.session_id == session)
+                {
+                    shell.session_context.compaction_anchor = anchor;
+                    if shell.session_context.observed_compaction() != Some(&details) {
+                        shell.session_context.compaction_details = Some(details);
+                        shell.refresh_transcript_search(super::transcript::RowChange::All);
+                    }
+                    shell.repaint_transcript(cx);
                 }
                 cx.notify();
             });
@@ -810,11 +869,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .p(px(15.0))
-                    .rounded(px(14.0))
-                    .bg(palette.bg)
-                    .border_1()
-                    .border_color(palette.line)
-                    .shadow_lg()
+                    .map(|panel| palette.dialog_surface(panel))
                     .child(
                         div()
                             .flex()
@@ -954,7 +1009,7 @@ impl Shell {
             .filter(CompactionDetails::has_details);
         let missing = details.is_none();
         let status = if active {
-            self.tr("正在压缩消息…", "Compacting messages…")
+            self.compaction_progress_label()
         } else if loading {
             self.tr("正在读取压缩详情…", "Loading compaction details…")
         } else {

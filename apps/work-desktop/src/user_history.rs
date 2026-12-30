@@ -8,8 +8,8 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, FontWeight, Pixels, Point,
-    ScrollHandle, Task, Window, anchored, deferred, div, point, prelude::*, px,
+    AnyElement, Context, Div, FocusHandle, FontWeight, Pixels, Point, ScrollHandle, Task, Window,
+    anchored, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
 use work_client::{
@@ -90,12 +90,17 @@ impl History {
         (index >= 0.0 && (index as usize) < self.row_focus.len()).then_some(index as usize)
     }
 
-    fn animate_ticks(&mut self, target: Option<usize>, window: &Window) -> (f32, f32) {
+    fn animate_ticks(
+        &mut self,
+        target: Option<usize>,
+        duration: Duration,
+        window: &Window,
+    ) -> (f32, f32) {
         let now = Instant::now();
         if self.motion.as_ref().and_then(|motion| motion.target) != target {
             let from = self.motion.as_ref().map_or_else(
                 || (target.unwrap_or_default() as f32, 0.0),
-                |motion| motion.value(now),
+                |motion| motion.value(now, duration),
             );
             self.motion = Some(RailMotion {
                 from,
@@ -104,10 +109,10 @@ impl History {
             });
         }
         self.motion.as_ref().map_or((0.0, 0.0), |motion| {
-            if now.duration_since(motion.start) < RAIL_ANIMATION {
+            if now.duration_since(motion.start) < duration {
                 window.request_animation_frame();
             }
-            motion.value(now)
+            motion.value(now, duration)
         })
     }
 
@@ -128,7 +133,6 @@ enum ListPage {
 }
 
 const TICK_HEIGHT: f32 = 15.0;
-const RAIL_ANIMATION: Duration = Duration::from_millis(140);
 pub(super) const HISTORY_RAIL_WIDTH: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -145,9 +149,17 @@ struct RailMotion {
 }
 
 impl RailMotion {
-    fn value(&self, now: Instant) -> (f32, f32) {
+    fn value(&self, now: Instant, duration: Duration) -> (f32, f32) {
+        // Retain the keyboard target even when transitions are disabled, so a
+        // redraw does not scroll back to the focused tick on every frame.
+        if duration.is_zero() {
+            return (
+                self.target.unwrap_or_default() as f32,
+                f32::from(self.target.is_some()),
+            );
+        }
         let elapsed = now.duration_since(self.start).as_secs_f32();
-        let progress = (elapsed / RAIL_ANIMATION.as_secs_f32()).min(1.0);
+        let progress = (elapsed / duration.as_secs_f32()).min(1.0);
         let eased = 1.0 - (1.0 - progress).powi(3);
         let (center, strength) = self.from;
         let next = self.target.map_or(center, |index| index as f32);
@@ -819,7 +831,7 @@ impl Shell {
         } else {
             None
         };
-        let (center, strength) = history.animate_ticks(selected, window);
+        let (center, strength) = history.animate_ticks(selected, self.motion.fast, window);
         let preview =
             selected.and_then(|index| self.history_tick_preview(index, &ticks[index], window, cx));
         let palette = self.palette;
@@ -1024,11 +1036,7 @@ impl Shell {
             .when_some(reply, |card, reply| {
                 card.child(self.text(reply, 12.0, palette.muted).line_clamp(3))
             })
-            .with_animation(
-                "history-preview",
-                Animation::new(RAIL_ANIMATION),
-                |card, progress| card.opacity(1.0 - (1.0 - progress).powi(3)),
-            );
+            .map(|card| self.motion.appear("history-preview", card));
         // Include the gap so moving from a tick onto the preview never hits the
         // transcript underneath. The deferred card receives hover before the rail.
         let card = div()
@@ -1220,6 +1228,27 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::{Locale, preview};
+
+    #[test]
+    fn history_selection_respects_theme_timing_and_zero_duration() {
+        use super::{Duration, Instant, RailMotion};
+        let start = Instant::now();
+        let motion = RailMotion {
+            from: (0., 0.),
+            target: Some(4),
+            start,
+        };
+        assert_eq!(motion.value(start, Duration::ZERO), (4., 1.));
+        let duration = Duration::from_millis(300);
+        let midway = start + duration / 2;
+        assert_eq!(motion.value(midway, duration), (3.5, 0.875));
+        assert_eq!(motion.value(midway, duration / 2), (4., 1.));
+        let hidden = RailMotion {
+            target: None,
+            ..motion
+        };
+        assert_eq!(hidden.value(start, Duration::ZERO), (0., 0.));
+    }
 
     #[test]
     fn previews_bound_multiline_and_attachment_messages() {

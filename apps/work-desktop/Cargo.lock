@@ -10317,7 +10317,7 @@ dependencies = [
 
 [[package]]
 name = "work-desktop"
-version = "0.1.87"
+version = "0.1.93"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -10410,6 +10410,7 @@ dependencies = [
  "rpi-node",
  "rpi-node-core 0.1.0",
  "rquickjs",
+ "rusqlite",
  "semver",
  "serde",
  "serde_json",
@@ -10434,6 +10435,7 @@ dependencies = [
  "serde",
  "serde_json",
  "work-component-api",
+ "work-node-api",
 ]
 
 [[package]]
@@ -10455,6 +10457,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "work-node-api",
 ]
 
 [[package]]

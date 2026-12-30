@@ -217,11 +217,7 @@ impl Shell {
                     .w_full()
                     .max_w(px(440.0))
                     .p_4()
-                    .bg(palette.bg)
-                    .border_1()
-                    .border_color(palette.line)
-                    .rounded(px(12.0))
-                    .shadow_lg()
+                    .map(|panel| palette.dialog_surface(panel))
                     .child(
                         div()
                             .flex()

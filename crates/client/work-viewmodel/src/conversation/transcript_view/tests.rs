@@ -3,6 +3,32 @@ use crate::transcript::TranscriptOrder;
 use serde_json::json;
 
 #[test]
+fn compaction_references_split_activity_and_keep_private_fields_out_of_the_view() {
+    let history = [
+        json!({"role":"assistant","entryId":"before","content":[{"type":"thinking","thinking":"first"}]}),
+        json!({"role":"compaction","entryId":"c","retainedTail":[{"content":"private"}]}),
+        json!({"role":"assistant","entryId":"after","content":[{"type":"thinking","thinking":"second"}]}),
+        json!({"role":"compactionSummary","data":{"summary":"public"}}),
+    ];
+    let rows = TranscriptOrder::default().update("scope", &history, &[]);
+    let native = present_with_history_refs(
+        &rows,
+        &history,
+        &[],
+        None,
+        None,
+        PendingRequests::default(),
+        |_, _| false,
+    );
+    assert!(
+        matches!(native.parts.as_slice(), [Part::Activity {..}, Part::Compaction {key, message:1, durable:true}, Part::Activity {..}, Part::Compaction {message:3, durable:false, ..}] if key == "compaction/c")
+    );
+    assert!(!serde_json::to_string(&native).unwrap().contains("private"));
+    let other = present(&rows, &history, &[], None, None, PendingRequests::default());
+    assert!(matches!(other.parts.as_slice(), [Part::Activity { .. }]));
+}
+
+#[test]
 fn goal_notices_and_automatic_turns_have_their_own_rows() {
     let generated = "Continue the active goal until it is complete. This is automatic continuation #3; the full objective persists across turns.\n\nSource notice\n\n<goal_objective>\nBuild A &amp; B\n</goal_objective>\n\n<goal_id>\ninternal-guard\n</goal_id>\nGuard text\n\nGoal-mode rules:\nInternal instructions";
     let history = [

@@ -11,6 +11,7 @@ use crate::shell::Row;
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum StateField {
     Session,
+    SessionContext,
     Workspace,
     Chat,
     Tools,
@@ -35,6 +36,7 @@ impl StateField {
     pub(super) fn from_capability(name: &str) -> Option<Self> {
         [
             Self::Session,
+            Self::SessionContext,
             Self::Workspace,
             Self::Chat,
             Self::Tools,
@@ -50,6 +52,7 @@ impl StateField {
     fn capability(self) -> &'static str {
         match self {
             Self::Session => "desktop.observeSession",
+            Self::SessionContext => "desktop.observeContext",
             Self::Workspace => "desktop.observeWorkspace",
             Self::Chat => "desktop.observeChat",
             Self::Tools => "desktop.observeTools",
@@ -63,6 +66,7 @@ impl StateField {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Session => "session",
+            Self::SessionContext => "context",
             Self::Workspace => "workspace",
             Self::Chat => "chat",
             Self::Tools => "tools",
@@ -110,6 +114,20 @@ impl StateField {
                     "activity": session.activity, "archived": session.archived,
                     "runStats": run_stats,
                 })
+            }
+            Self::SessionContext => {
+                let Some(session) = shell
+                    .session
+                    .and_then(|i| shell.snapshot.sessions.get(i))
+                    .filter(|session| !session.deleted && !session.project_removed)
+                else {
+                    return Value::Null;
+                };
+                let (usage, _, _) = shell.composer_usage();
+                json!({"sessionId": session.id,
+                    "local": shell.node.as_ref().is_some_and(crate::data::Node::is_local),
+                    "tokens": usage.tokens, "window": usage.window, "percent": usage.percent,
+                    "threshold": usage.threshold, "estimated": usage.estimated})
             }
             Self::Workspace => {
                 let project = shell.project.and_then(|index| shell.snapshot.projects.get(index))

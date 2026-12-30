@@ -188,7 +188,11 @@ impl Shell {
             .min_w_0()
             .w_full()
             .child(messages)
-            .child(self.transcript.indicators.overlay(&self.status_clock))
+            .child(
+                self.transcript
+                    .indicators
+                    .overlay(&self.status_clock, self.motion.enabled()),
+            )
             .into_any_element()
     }
 
@@ -255,7 +259,7 @@ impl Shell {
         let edit_messages = self.can_edit_sent_message();
         let keyboard = self.navigation_keyboard_enabled() && self.layout.overlay.is_none();
         let compacting = !browsing && self.session_is_compacting();
-        let compaction_label = self.tr("正在压缩消息…", "Compacting messages…");
+        let compaction_label = self.compaction_progress_label();
         let progress_label = if show_live
             && !browsing
             && !rows.is_empty()
@@ -555,6 +559,7 @@ impl Shell {
                     compact,
                     code_numbers: self.preferences.code_numbers,
                     wrap_code: self.preferences.wrap_code,
+                    merge_activity: self.preferences.merge_activity(),
                     avatars: [
                         self.conversation_avatar_visible(settings::AvatarRole::User),
                         self.conversation_avatar_visible(settings::AvatarRole::Assistant),
@@ -701,7 +706,10 @@ impl Shell {
         let context = self.transcript.user_history.context.as_deref();
         let keyboard = messages.keyboard;
         let palette = self.palette;
-        let compaction_label = self.tr("正在压缩消息…", "Compacting messages…");
+        let compaction_label = self.compaction_progress_label();
+        let pending_record = (messages.page.show_live && !compacting)
+            .then(|| self.pending_compaction())
+            .flatten();
         let empty_text = if browsing {
             self.tr("本页暂无可显示的消息", "No messages to show on this page")
         } else {
@@ -718,6 +726,7 @@ impl Shell {
         column
             .when(
                 messages.page.show_live
+                    && !compacting
                     && self.minimal_run_active()
                     && !messages
                         .folds
@@ -750,21 +759,40 @@ impl Shell {
                 column.child(
                     div()
                         .id("conversation-loading")
-                        .h(px(28.0))
+                        .debug_selector(|| "compaction-progress".into())
+                        .when(has_messages, |row| row.mt_2())
+                        .min_h(px(28.0))
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .px(px(4.0))
-                        .child(self.reply_wait_indicator(compaction_label, false))
-                        .child(self.text(
-                            compaction_label,
-                            self.preferences.activity_size(),
-                            palette.muted,
-                        )),
+                        .child(self.activity_progress_dot(compaction_label))
+                        .child(
+                            self.text(
+                                compaction_label,
+                                self.preferences.activity_label_size(),
+                                palette.muted,
+                            )
+                            .min_w_0()
+                            .truncate(),
+                        ),
+                )
+            })
+            .when_some(pending_record.as_ref(), |column, details| {
+                let key = details.entry.as_ref().map_or_else(
+                    || "compaction/pending".to_owned(),
+                    |id| format!("compaction/{id}"),
+                );
+                column.child(
+                    div()
+                        .id("pending-compaction")
+                        .mt_2()
+                        .child(self.compaction_row(&key, details, false, cx)),
                 )
             })
             .when(
-                (context.is_some() || !browsing && self.runtime.load_error.is_none())
+                pending_record.is_none()
+                    && (context.is_some() || !browsing && self.runtime.load_error.is_none())
                     && !has_messages
                     && progress_label.is_none(),
                 |column| column.child(self.text(empty_text, 14.0, palette.muted)),

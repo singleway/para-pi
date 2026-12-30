@@ -2,8 +2,14 @@
 pub const PROJECT_FIELD: &str = "__workProject";
 pub const COMPONENT_ID: &str = "rpi-jobs";
 
+/// Separate local grant for project-bound panels. Takes `{cursor?: number}` and returns
+/// `{projects: [{name, path, current}], nextCursor: number | null}`. Never switches projects.
+/// Older nodes reject this capability independently of their existing job operations.
+pub const LIST_PROJECTS: &str = "node.projects.list";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
+    ListProjects,
     List,
     Get,
     Save,
@@ -15,6 +21,7 @@ pub enum Operation {
 }
 
 pub const OPERATIONS: &[(&str, Operation)] = &[
+    (LIST_PROJECTS, Operation::ListProjects),
     ("node.jobs.list", Operation::List),
     ("node.jobs.get", Operation::Get),
     ("node.jobs.create", Operation::Save),

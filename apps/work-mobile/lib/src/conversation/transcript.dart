@@ -1564,67 +1564,24 @@ class ChatMessageTile extends StatelessWidget {
       ],
     );
     final showMetadata = fullWidth || avatar != null || stamp != null;
-    Widget compactActions([bool playing = false, VoidCallback? toggle]) {
-      final menu = WorkContentActions(actions.title, [
-        ...actions.items,
-        if (toggle != null)
-          WorkMenuItem(
-            label: playing
-                ? context.tr('停止朗读', 'Stop reading')
-                : context.tr('朗读', 'Read aloud'),
-            value: toggle,
-            icon: playing ? LucideIcons300.square : LucideIcons300.volume2,
-          ),
-      ]);
-      return Wrap(
-        children: [
-          if (playing)
-            IconButton(
-              tooltip: context.tr('停止朗读', 'Stop reading'),
-              onPressed: toggle,
-              icon: const Icon(LucideIcons300.square, size: 16),
-            ),
+    final shortcuts = Wrap(
+      alignment: user ? WrapAlignment.end : WrapAlignment.start,
+      children: [
+        for (final item in primaryActions)
           IconButton(
-            tooltip: menu.title,
-            onPressed: () => menu.show(context),
-            icon: const Icon(LucideIcons300.ellipsis, size: 18),
+            tooltip: item.label,
+            onPressed: item.enabled ? item.value : null,
+            icon: Icon(item.icon, size: 16),
           ),
-        ],
-      );
-    }
-
-    final shortcuts = collapseActivity && message._complete
-        ? (!user && synthesizeReply != null
-              ? ReplyReadAloud(
-                  text: text,
-                  synthesize: synthesizeReply!,
-                  sessionId: message.replyId == null
-                      ? null
-                      : message._sessionId,
-                  replyId: message.replyId,
-                  controls: compactActions,
-                )
-              : compactActions())
-        : Wrap(
-            alignment: user ? WrapAlignment.end : WrapAlignment.start,
-            children: [
-              for (final item in primaryActions)
-                IconButton(
-                  tooltip: item.label,
-                  onPressed: item.enabled ? item.value : null,
-                  icon: Icon(item.icon, size: 16),
-                ),
-              if (!user && message._complete && synthesizeReply != null)
-                ReplyReadAloud(
-                  text: text,
-                  synthesize: synthesizeReply!,
-                  sessionId: message.replyId == null
-                      ? null
-                      : message._sessionId,
-                  replyId: message.replyId,
-                ),
-            ],
-          );
+        if (!user && message._complete && synthesizeReply != null)
+          ReplyReadAloud(
+            text: text,
+            synthesize: synthesizeReply!,
+            sessionId: message.replyId == null ? null : message._sessionId,
+            replyId: message.replyId,
+          ),
+      ],
+    );
     Widget prompt() {
       final images = message._incompleteDraft
           ? const <_HistoryImage>[]

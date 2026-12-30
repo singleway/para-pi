@@ -9,6 +9,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../project_browser.dart';
+import '../image_download.dart';
 import '../work_language.dart';
 import '../work_content_actions.dart';
 import '../work_controls.dart' show workReadOnlyMenu;
@@ -537,6 +538,7 @@ class _RasterPreviewState extends State<_RasterPreview> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => MessageImage.showPreview(context, bytes, inline: true),
+          onLongPress: () => showImageDownload(context, bytes),
           child: preview,
         ),
       );

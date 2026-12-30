@@ -271,11 +271,7 @@ impl Shell {
             .map(|popup| super::super::project_management::trap_dialog_focus(popup, &menu.scope))
             .w(px(230.0))
             .p_1()
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.line)
-            .rounded(px(10.0))
-            .shadow_lg()
+            .map(|panel| palette.menu_surface(panel))
             .occlude()
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                 if shell.dismiss_navigation_icon_menu(window) {
@@ -283,12 +279,11 @@ impl Shell {
                 }
             }))
             .child(
-                self.button("automatic-navigation-icon", "")
+                self.selectable_button("automatic-navigation-icon", selected.is_none())
                     .w_full()
                     .gap_2()
                     .justify_start()
                     .track_focus(&menu.first)
-                    .focus(|button| button.bg(palette.hover))
                     .child(icon(shape(automatic), 16.0, palette.muted))
                     .child(
                         self.text(
@@ -313,13 +308,14 @@ impl Shell {
                     .children(choices.iter().enumerate().map(
                         |(column, &(value, glyph, zh, en))| {
                             let button = self
-                                .button(("navigation-icon-choice", row * 6 + column), "")
+                                .selectable_button(
+                                    ("navigation-icon-choice", row * 6 + column),
+                                    selected == Some(value),
+                                )
                                 .w(px(32.0))
                                 .px_0()
                                 .child(icon(glyph, 16.0, palette.muted))
                                 .tab_stop(true)
-                                .focus(|button| button.border_color(palette.muted))
-                                .when(selected == Some(value), |button| button.bg(palette.hover))
                                 .on_click(cx.listener(move |shell, _, window, cx| {
                                     shell.save_navigation_icon(Some(value), window, cx)
                                 }));
@@ -338,18 +334,17 @@ impl Shell {
                             .filter_map(|plugin| {
                                 let value = menu.target.icon(plugin.navigation_icons?)?;
                                 Some(
-                                    self.button(
+                                    self.selectable_button(
                                         gpui::SharedString::from(format!(
                                             "plugin-navigation-icon-{}",
                                             plugin.id
                                         )),
-                                        "",
+                                        selected == Some(value),
                                     )
                                     .w_full()
                                     .gap_2()
                                     .justify_start()
                                     .tab_stop(true)
-                                    .focus(|button| button.bg(palette.hover))
                                     .child(icon(shape(value), 16.0, palette.muted))
                                     .child(
                                         self.text(plugin.name.clone(), 13.0, palette.text)
@@ -369,7 +364,7 @@ impl Shell {
                 .position(menu.anchor)
                 .offset(point(px(2.0), px(2.0)))
                 .snap_to_window_with_margin(px(8.0))
-                .child(popup),
+                .child(self.motion.appear("icons-menu-enter", popup)),
         )
     }
 }

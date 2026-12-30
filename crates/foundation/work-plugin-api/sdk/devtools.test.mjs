@@ -50,3 +50,14 @@ test('mock denies missing and remote grants, cancels outstanding callbacks and s
     host.close();
   }
 });
+
+test('navigation before dispatch rejects queued work without running the old handler', async () => {
+  let writes = 0;
+  const host = mockHost(actions,{'desktop.state.set':()=>++writes},{grants});
+  const stale = host.panel.call('save');
+  host.navigate();
+  await assert.rejects(stale,/Navigation changed/);
+  assert.equal(writes,0);
+  assert.equal(await host.panel.call('save'),1);
+  host.close();
+});

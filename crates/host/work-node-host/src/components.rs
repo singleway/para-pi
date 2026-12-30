@@ -31,6 +31,7 @@ impl work_http_component::RemoteAccessOwner for RemoteAccess {
             web_public_url: s.web_public_url,
             web_trusted_hosts: s.web_trusted_hosts,
             web_allow_prompts: s.web_allow_prompts,
+            web_workspace: s.web_workspace,
         }
     }
     fn set_enabled(&self, enabled: bool) -> Result<(), String> {

@@ -412,7 +412,7 @@ impl Shell {
                         Ok((_snapshot, node)) => {
                             recovery.state = RecoveryState::Online;
                             let owner = recovery.owner.clone();
-                            shell.replace_column_connection(node, cx);
+                            shell.replace_column_connection(node, None, cx);
                             shell.listen_desktop_tools(&owner, window, cx);
                             shell.rebind_session(cx);
                             if shell.collaboration_settings_open() {
@@ -1036,11 +1036,7 @@ impl Shell {
             .flex_col()
             .gap_3()
             .p(px(22.0))
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.strong_line)
-            .rounded(px(13.0))
-            .shadow_lg()
+            .map(|panel| palette.dialog_surface(panel))
             .capture_key_down(
                 cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();

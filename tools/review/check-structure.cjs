@@ -61,6 +61,8 @@ for (const name of usage) {
 }
 console.log(`PASS language switches: ${localized.size / 2} English and Chinese document pairs`);
 const documents = new Set([...guides, path.join(root, 'README.en.md')]);
+// AGENTS.md is local-only in this fork (.gitignore); validate its links when present.
+if (fs.existsSync(path.join(root, 'AGENTS.md'))) documents.add(path.join(root, 'AGENTS.md'));
 for (const name of localized) documents.add(path.join(root, name));
 for (const file of documents) {
   const text = fs.readFileSync(file, 'utf8');

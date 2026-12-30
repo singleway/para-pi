@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'conversation/chat_previews.dart' show chatPreviewBuilders;
+import 'image_download.dart';
 import 'work_preferences.dart';
 
 import 'node/work_node.dart';
@@ -1284,41 +1285,58 @@ class _ImagePreviewState extends State<_ImagePreview> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(12),
-    child: InteractiveViewer(
-      transformationController: _transform,
-      maxScale: 4,
-      onInteractionStart: (details) {
-        _travel = Offset.zero;
-        _start =
-            details.pointerCount == 1 &&
-                _transform.value.getMaxScaleOnAxis() <= 1.001
-            ? details.focalPoint
-            : null;
-      },
-      onInteractionUpdate: (details) {
-        if (details.pointerCount != 1 || details.scale != 1) _start = null;
-        if (_start case final start?) _travel = details.focalPoint - start;
-      },
-      onInteractionEnd: (_) {
-        if (_start != null) widget.swipe(_travel);
-        _start = null;
-      },
-      child: Image(
-        image: ResizeImage(
-          MemoryImage(widget.bytes),
-          width: 1600,
-          height: 1600,
-          policy: ResizeImagePolicy.fit,
-        ),
-        fit: BoxFit.contain,
-        semanticLabel: widget.path,
-        errorBuilder: (context, _, _) => _BrowserNotice(
-          context.tr('无法显示此图片。', 'Could not display this image.'),
-          retry: widget.retry,
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      GestureDetector(
+        onLongPress: () => showImageDownload(context, widget.bytes),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: InteractiveViewer(
+            transformationController: _transform,
+            maxScale: 4,
+            onInteractionStart: (details) {
+              _travel = Offset.zero;
+              _start =
+                  details.pointerCount == 1 &&
+                      _transform.value.getMaxScaleOnAxis() <= 1.001
+                  ? details.focalPoint
+                  : null;
+            },
+            onInteractionUpdate: (details) {
+              if (details.pointerCount != 1 || details.scale != 1) {
+                _start = null;
+              }
+              if (_start case final start?) {
+                _travel = details.focalPoint - start;
+              }
+            },
+            onInteractionEnd: (_) {
+              if (_start != null) widget.swipe(_travel);
+              _start = null;
+            },
+            child: Image(
+              image: ResizeImage(
+                MemoryImage(widget.bytes),
+                width: 1600,
+                height: 1600,
+                policy: ResizeImagePolicy.fit,
+              ),
+              fit: BoxFit.contain,
+              semanticLabel: widget.path,
+              errorBuilder: (context, _, _) => _BrowserNotice(
+                context.tr('无法显示此图片。', 'Could not display this image.'),
+                retry: widget.retry,
+              ),
+            ),
+          ),
         ),
       ),
-    ),
+      PositionedDirectional(
+        top: 8,
+        end: 8,
+        child: ImageDownloadButton(bytes: widget.bytes),
+      ),
+    ],
   );
 }

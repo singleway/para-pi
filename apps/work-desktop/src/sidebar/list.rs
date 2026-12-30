@@ -92,12 +92,11 @@ impl Shell {
         let mut style = div().size_full();
         let list =
             AnyView::from(self.sidebar_cache.view.clone()).cached(std::mem::take(style.style()));
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(list)
-            .child(self.sidebar_cache.indicators.overlay(&self.status_clock))
+        div().relative().flex_1().min_h_0().child(list).child(
+            self.sidebar_cache
+                .indicators
+                .overlay(&self.status_clock, self.motion.enabled()),
+        )
     }
 }
 

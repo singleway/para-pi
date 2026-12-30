@@ -32,6 +32,7 @@ pub(crate) struct SessionEntry {
 }
 
 struct DeviceSession {
+    scope: Option<work_node_api::api::InvitationScope>,
     id: String,
     invited: bool,
     expires_at: Option<Instant>,
@@ -50,7 +51,13 @@ impl SessionEntry {
             device: OnceLock::new(),
         }
     }
-    pub(crate) fn bind_device(&self, id: String, invited: bool, expires_at: Option<u64>) {
+    pub(crate) fn bind_device(
+        &self,
+        id: String,
+        invited: bool,
+        expires_at: Option<u64>,
+        scope: Option<work_node_api::api::InvitationScope>,
+    ) {
         let monotonic_now = Instant::now();
         let expires_at = expires_at.map(|seconds| {
             let remaining = SystemTime::now()
@@ -61,6 +68,7 @@ impl SessionEntry {
             monotonic_now + remaining.min(Duration::from_secs(SESSION_SECONDS))
         });
         let _ = self.device.set(DeviceSession {
+            scope,
             id,
             invited,
             expires_at,
@@ -90,6 +98,11 @@ pub struct AuthLease {
     entry: Arc<SessionEntry>,
 }
 impl AuthLease {
+    /// Bound at redemption/renewal. A scope change retires this entire lease.
+    pub fn invitation_scope(&self) -> Option<&work_node_api::api::InvitationScope> {
+        self.entry.device.get()?.scope.as_ref()
+    }
+
     pub fn principal(&self) -> &str {
         &self.entry.principal
     }

@@ -24,6 +24,7 @@ struct SessionEntry<'a> {
     project_name: Option<&'a str>,
     target: &'a Shell,
     location: Option<gpui::SharedString>,
+    selected: bool,
 }
 
 fn attention_label(title: Div, location: Div) -> Div {
@@ -166,7 +167,7 @@ impl Shell {
             )
             .when(self.node.is_none() && self.startup.is_none(), |sidebar| {
                 sidebar.child(
-                    self.text(self.snapshot.mode.clone(), 11.0, palette.muted)
+                    self.text(self.snapshot.mode.clone(), 12.0, palette.muted)
                         .px(px(10.0))
                         .py(px(12.0)),
                 )
@@ -236,10 +237,10 @@ impl Shell {
                             self.tr("收起侧栏", "Hide Sidebar"),
                         ),
                     )
-                    .children(
-                        self.session_filter_controls(cx)
-                            .map(|menu| gpui::deferred(menu).with_priority(1)),
-                    ),
+                    .children(self.session_filter_controls(cx).map(|menu| {
+                        gpui::deferred(self.motion.appear("session-filter-enter", menu))
+                            .with_priority(1)
+                    })),
             )
     }
 
@@ -343,6 +344,7 @@ impl Shell {
         row: navigation::SessionRow<'a>,
         depth: usize,
         nested: bool,
+        selected: bool,
         cx: &'a Context<Self>,
     ) -> (SessionEntry<'a>, String) {
         let navigation::SessionRow {
@@ -407,6 +409,7 @@ impl Shell {
                 project_name,
                 target,
                 location: location.map(Into::into),
+                selected,
             },
             tooltip,
         )
@@ -418,8 +421,16 @@ impl Shell {
         let unread = entry.unread;
         let palette = self.palette;
         let title = self
-            .text(title.to_owned(), 13.0, palette.text)
-            .font_weight(if unread {
+            .text(
+                title.to_owned(),
+                13.0,
+                if entry.selected {
+                    palette.selected_text
+                } else {
+                    palette.text
+                },
+            )
+            .font_weight(if unread || entry.selected {
                 FontWeight::MEDIUM
             } else {
                 FontWeight::NORMAL
@@ -460,7 +471,6 @@ impl Shell {
             self.button_frame((if nested { "project-session" } else { "session" }, index)),
             true,
         )
-        .focus(|button| button.border_color(palette.muted))
         .flex_1()
         .min_w_0()
         .h_full()
@@ -468,7 +478,18 @@ impl Shell {
         .pr(px(4.0))
         .gap_1()
         .justify_start()
-        .child(icon(target.session_icon(session), 13.0, palette.muted))
+        .child(icon(
+            target.session_icon(session),
+            13.0,
+            if entry.selected {
+                palette.selected_text
+            } else if inactive.is_none() && self.session == Some(index) {
+                // The other copy of this session in Projects or Recent gets just an icon.
+                palette.focus
+            } else {
+                palette.muted
+            },
+        ))
         .child(self.session_label(entry))
         .when_some(
             project_name.filter(|_| {
@@ -534,7 +555,7 @@ impl Shell {
         selected: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let (entry, tooltip) = self.session_entry(row, depth, nested, cx);
+        let (entry, tooltip) = self.session_entry(row, depth, nested, selected, cx);
         let SessionEntry {
             icon_inset, unread, ..
         } = entry;
@@ -588,13 +609,25 @@ impl Shell {
                         .left((icon_inset - px(8.0)).max(px(0.0)))
                         .rounded(px(6.0))
                         .bg(if selected {
-                            palette.hover
+                            palette.selected_bg
                         } else {
                             palette.subtle
+                        })
+                        .when(selected, |background| {
+                            background.child(self.selection_mark())
+                        })
+                        .map(|bg| {
+                            self.motion.appear(
+                                if selected {
+                                    "session-selected"
+                                } else {
+                                    "session-hover"
+                                },
+                                bg,
+                            )
                         }),
                 )
             })
-            .when(selected, |row| row.font_weight(FontWeight::MEDIUM))
             .when(inactive.is_none(), |row| {
                 self.session_row_events(row, index, nested, cx)
             })

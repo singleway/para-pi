@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn conditional_saves_preserve_bytes_and_refuse_conflicts_and_hidden_paths() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::workspace::test_tempdir();
         let path = root.path().join("main.rs");
         fs::write(&path, "// 旧\r\n").unwrap();
         save(root.path(), &request("main.rs", "// 旧\r\n", "// 新\r\n")).unwrap();
@@ -265,8 +265,8 @@ mod tests {
     fn rejects_symlinks_and_preserves_executable_mode() {
         use std::os::unix::fs::{PermissionsExt, symlink};
 
-        let project = tempfile::tempdir().unwrap();
-        let other = tempfile::tempdir().unwrap();
+        let project = crate::workspace::test_tempdir();
+        let other = crate::workspace::test_tempdir();
         let outside = other.path().join("script.sh");
         fs::write(&outside, "outside").unwrap();
         let script = project.path().join("script.sh");

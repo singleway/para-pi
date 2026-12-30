@@ -8,7 +8,7 @@ use super::{
     tool_progress, tool_result, tool_timing,
 };
 use crate::icons::icon;
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, relative};
 use serde_json::Value;
 use work_plugin_api::UiSlot;
 use work_viewmodel::conversation::tool_display;
@@ -165,7 +165,12 @@ impl Shell {
             .bg(palette.bg)
             .debug_selector(|| format!("tool-card-{key}"))
             .child(self.tool_summary(summary, name, title, &result, cx))
-            .children(detail.map(|panel| panel.debug_selector(|| format!("tool-detail-{key}"))))
+            .children(detail.map(|panel| {
+                self.fade_activity(
+                    panel.debug_selector(|| format!("tool-detail-{key}")),
+                    self.activity_transitioning(key),
+                )
+            }))
             .when(
                 (!self.preferences.minimal_activity || open)
                     && matches!(*status, "completed" | "failed"),
@@ -256,7 +261,6 @@ impl Shell {
         } = links;
         let compact_file = tool_display::is_read(name) || tool_display::is_edit(name);
         let palette = &self.palette;
-        let size = self.preferences.activity_size();
         let has_preview_button = preview_button.is_some();
         let has_file_button = has_preview_button || project_file_button.is_some();
         let tool_key = name.strip_prefix("functions.").unwrap_or(name);
@@ -280,7 +284,8 @@ impl Shell {
             tool_key.to_owned()
         };
         let label = self.navigation_tooltip(
-            self.text(title, size, palette.text)
+            self.text(title, self.preferences.activity_label_size(), palette.text)
+                .font_weight(FontWeight::MEDIUM)
                 .id("tool-name")
                 .font(self.preferences.code_font())
                 .line_clamp(1)
@@ -363,11 +368,7 @@ impl Shell {
             )
             .when(!expandable, |button| button.cursor_default())
             .when(open && expandable, |button| {
-                button
-                    .rounded_b(px(0.0))
-                    .bg(palette.subtle)
-                    .border_b_1()
-                    .border_color(palette.line)
+                button.rounded_b(px(0.0)).bg(palette.tool_surface)
             })
             .focus({
                 let hover = palette.hover;
@@ -402,6 +403,8 @@ impl Shell {
                     move |shell, _, _, cx| {
                         if shell.preferences.minimal_activity {
                             shell.preserve_activity_position();
+                        }
+                        if shell.motion.enabled() {
                             shell.transcript.reading.start_transition(&key);
                         }
                         shell

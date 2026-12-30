@@ -34,10 +34,10 @@ impl Shell {
     ) -> AnyElement {
         // The stacked layout needs intrinsic height. Keep scroll-to-file,
         // loading animations and interactive forms in the normal layout pass.
+        // Keep an open context menu under the same view as its originating row.
         let tree = &self.files.tree;
         let Some(width) = width.filter(|_| {
             tree.reveal.is_none()
-                && tree.context_menu.is_none()
                 && !tree.operations.active()
                 && !tree.directories.values().any(|dir| dir.pending.is_some())
         }) else {
@@ -216,4 +216,30 @@ fn streamed_text_reuses_tree_until_control_event(cx: &mut gpui::TestAppContext) 
     cx.run_until_parked();
     cx.update(|_, cx| assert!(shell.read(cx).files.tree.reveal.is_none()));
     assert!(scroll.offset().y > px(-80.));
+
+    // A menu crossing the native document must own the whole popup area until dismissed.
+    let point = scroll.bounds().origin + gpui::point(px(80.), px(14.));
+    cx.simulate_mouse_move(point, None, Default::default());
+    cx.simulate_mouse_down(point, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(point, gpui::MouseButton::Right, Default::default());
+    cx.run_until_parked();
+    use crate::shell::document_preview::document_bounds;
+    let preview = scroll.bounds();
+    cx.update(|window, cx| {
+        assert!(shell.read(cx).files.tree.context_menu.is_some());
+        assert_eq!(
+            document_bounds(window, preview),
+            Default::default(),
+            "{:?}",
+            window.context_stack()
+        );
+    });
+    let outside = gpui::point(px(200.), px(200.));
+    cx.simulate_mouse_move(outside, None, Default::default());
+    cx.simulate_click(outside, Default::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(shell.read(cx).files.tree.context_menu.is_none());
+        assert_eq!(document_bounds(window, preview), preview);
+    });
 }

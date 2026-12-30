@@ -50,9 +50,7 @@ void main() {
         .setMockMethodCallHandler(_channel, null);
   });
 
-  testWidgets('minimal playback starts from the menu and keeps stop visible', (
-    t,
-  ) async {
+  testWidgets('minimal playback starts and stops in one tap', (t) async {
     final tr = Transcript.fromSnapshot(
       const SessionSnapshot(
         sessionId: 'chat',
@@ -74,10 +72,8 @@ void main() {
         ),
       ),
     );
-    expect(find.byTooltip('朗读'), findsNothing);
-    await t.tap(find.byTooltip('回复操作'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('朗读'));
+    expect(find.byTooltip('回复操作'), findsNothing);
+    await t.tap(find.byTooltip('朗读'));
     await t.pumpAndSettle();
     expect(utterances, hasLength(1));
     await t.tap(find.byTooltip('停止朗读'));
@@ -86,7 +82,7 @@ void main() {
     utterances.single.complete(false);
     await t.pumpAndSettle();
     expect(find.byTooltip('停止朗读'), findsNothing);
-    expect(find.byTooltip('回复操作'), findsOneWidget);
+    expect(find.byTooltip('朗读').hitTestable(), findsOneWidget);
   });
 
   testWidgets('reads rendered prose in bounded Chinese and English chunks', (

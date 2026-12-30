@@ -2,7 +2,7 @@
 
 [English](ui-style-review.md) · **简体中文**
 
-桌面布局以 [消息布局参考](../../design/reui-message-layout/) 为设计输入。使用 `task desktop -- --sample` 可打开原生示例。主题和文件操作见 [桌面端说明](../../apps/work-desktop/README.zh-CN.md)。
+桌面端按[桌面设计规范](desktop-design.zh-CN.md)检查布局、颜色、控件状态和动效。[早期消息布局](../../design/reui-message-layout/)可用于追溯设计。使用 `task desktop -- --sample` 可打开原生示例。主题和文件操作见 [桌面端说明](../../apps/work-desktop/README.zh-CN.md)。
 
 移动端以 Flutter 渲染。布局、主题、连接和输入区的自动化测试位于 [Flutter 测试目录](../../apps/work-mobile/test/)。软键盘、安全区、相机权限和安装图标建议在对应平台设备验证。
 

@@ -70,13 +70,22 @@ impl SharingControl {
     }
 
     pub fn scope(&self) -> CollaborationScope {
-        self.2
-            .read()
-            .map_or_else(|_| CollaborationScope::default(), |scope| scope.clone())
+        self.2.read().map_or_else(
+            |_| CollaborationScope {
+                projects: Some(Vec::new()),
+                sessions: Some(Vec::new()),
+                read_only: true,
+            },
+            |scope| scope.clone(),
+        )
     }
     pub fn set_scope(&self, scope: CollaborationScope) -> Result<(), String> {
         scope.validate()?;
-        *self.2.write().map_err(|_| "协同范围不可用。")? = scope;
+        let mut stored = self.2.write().map_err(|_| "协同范围不可用。")?;
+        if *stored != scope {
+            *stored = scope;
+            self.revoke_access();
+        }
         Ok(())
     }
 

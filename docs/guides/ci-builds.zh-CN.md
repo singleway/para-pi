@@ -25,12 +25,14 @@ Android 客户端可在配对页右上角或「工作台设置 → 应用更新�
 
 ## 发布桌面版和 Android APK
 
-**Daily release** 每天北京时间 09:17 检查 `main`。如果当天还没有正式发布，且 `main` 相比最新正式版本有文件变化，工作流会更新版本与发布说明，推送版本提交和标签，再启动下方的完整发布验证。版本号按补丁版本递增。构建失败时，下次定时检查会重试待发布标签。如果 `main` 已有新改动，就递增版本并构建新的提交。手动运行 **Daily release** 可以预览。如需立即重试当前待发布标签，可在 **GPUI desktop and Rust checks** 中选择该标签。 [每日发布工作流](../../.github/workflows/daily-release.yml)
+**Daily release** 每天北京时间 09:17 检查 `main`。如果当天还没有正式发布，且 `main` 相比最新正式版本有文件变化，工作流会更新版本与发布说明，在版本提交上运行完整预检，通过后才推送版本提交和标签，再启动各平台的发布验证。版本号按补丁版本递增。构建失败时，下次定时检查会重试待发布标签。如果 `main` 已有新改动，就递增版本并构建新的提交。手动运行 **Daily release** 可以预览。如需立即重试当前待发布标签，可在 **GPUI desktop and Rust checks** 中选择该标签。 [每日发布工作流](../../.github/workflows/daily-release.yml)
 
-也可以手动准备新版本。
+手动和定时发布共用[发布前检查](../../scripts/ci/release-check.sh)。在仓库根目录用 `python3 scripts/ci/daily-release.py --check` 可对干净的本地 `main` 只做检查。准备 Python 3.11+、Node.js、稳定版 Rust（含 rustfmt 和 Clippy）、当前平台的[桌面构建依赖](../../apps/work-desktop/README.zh-CN.md)和 Flutter 3.50.1。检查包括仓库结构、根工作区和独立桌面工程的格式、`cargo check`、严格 Clippy、测试、桌面 UI 回归，以及移动 SDK 校验、Flutter 分析和测试。
 
-1. 更新 `apps/work-desktop/Cargo.toml`、同目录的 `Cargo.lock` 和发布说明。 [发布说明](../../apps/work-desktop/RELEASE.md)
-2. 在提交上创建并推送匹配的 `v<版本>` 标签。Android 构建从标签读取版本名，并按 `major × 1000000 + minor × 10000 + patch × 100 + 1` 生成递增的基础版本号，其中次版本和修订版本各支持两位数字。Flutter 为 ARM64 APK 追加固定的 `2000` 偏移。
+任何一步失败、工具缺失、提交变化或出现未提交改动都必须停止发布。修复后对最终提交重跑，不能用旧结果补齐。手动发布按以下步骤操作。
+
+1. 核对远端 `main` 和已有标签。在本地 `main` 更新 `apps/work-desktop/Cargo.toml`、同目录的 `Cargo.lock`、`apps/work-mobile/pubspec.yaml` 和[发布说明](../../apps/work-desktop/RELEASE.md)，创建版本提交。已有标签保持不变。
+2. 执行 `python3 scripts/ci/daily-release.py --publish`。脚本核对版本，执行预检并在通过后为同一个提交创建 `v<版本>` 标签，原子推送 `main` 和标签。推送后在 Actions 核对标签与提交。Android 构建从标签读取版本名，并按 `major × 1000000 + minor × 10000 + patch × 100 + 1` 生成递增的基础版本号，其中次版本和修订版本各支持两位数字。Flutter 为 ARM64 APK 追加固定的 `2000` 偏移。
 3. 六个桌面平台、Flutter Android 和共享 Rust 检查通过后，发布任务复验 SHA-256，再上传 6 个桌面包、6 个 CLI 包和 1 个 Android APK，各附一个校验文件，再加上 `workrpi-update.json` 和 `workrpi-update.json.sig`，共 28 个附件。附件核对通过后公开发布。APK 可在 Release 的 **Assets** 下直接下载。 [GitHub Releases](https://github.com/singleway/para-pi/releases/latest)
 
 ## RustFS CDN 镜像

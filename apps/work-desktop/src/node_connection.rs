@@ -1169,11 +1169,7 @@ impl Shell {
         node: Node,
         cx: &mut Context<Self>,
     ) {
-        self.replace_column_connection(node, cx);
-        if self.snapshot.node_id.is_some() && self.snapshot.node_id == snapshot.node_id {
-            self.snapshot.node = snapshot.node;
-            self.snapshot.device_name = snapshot.device_name;
-        }
+        self.replace_column_connection(node, Some(snapshot), cx);
         self.restart_remote_session(cx);
     }
 

@@ -8,6 +8,8 @@ mod access;
 mod configuration;
 mod error;
 pub mod events;
+mod invitation;
+pub use invitation::{InvitationScope, InvitationTarget};
 mod langfuse;
 pub use langfuse::{LangfuseCursor, LangfusePage, LangfusePreview, LangfuseQuery, LangfuseRow};
 mod navigation;

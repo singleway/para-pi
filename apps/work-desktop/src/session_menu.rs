@@ -23,6 +23,7 @@ pub(super) enum Action {
     Fork,
     CopyId,
     CopyLink,
+    Share,
     Manage,
     Usage,
     Stop,
@@ -44,7 +45,7 @@ impl Locale {
 }
 
 impl Action {
-    const ITEMS: [Self; 12] = [
+    const ITEMS: [Self; 13] = [
         Self::OpenInTab,
         Self::OpenInColumn,
         Self::PreviewBeside,
@@ -54,6 +55,7 @@ impl Action {
         Self::Unread,
         Self::Fork,
         Self::Resources,
+        Self::Share,
         Self::Manage,
         Self::Archive,
         Self::Delete,
@@ -113,6 +115,11 @@ impl Action {
             Self::Fork => (
                 "git-branch",
                 locale.text("创建会话分支", "Fork Conversation"),
+                "",
+            ),
+            Self::Share => (
+                "arrow-up-right",
+                locale.text("分享会话…", "Share Conversation…"),
                 "",
             ),
             Self::CopyId => (
@@ -235,6 +242,7 @@ impl Shell {
             .get(index)
             .and_then(|session| self.live_session_activity(index).or(session.activity));
         match action {
+            Action::Share => self.is_local_workbench() && !self.local_node_unavailable(),
             Action::CloseAgent => {
                 self.node.as_ref().is_some_and(|n| n.is_local())
                     && self
@@ -254,6 +262,7 @@ impl Shell {
 
     fn session_menu_enabled(&self, index: usize, action: Action) -> bool {
         match action {
+            Action::Share => self.session_action_visible(index, action),
             Action::CloseAgent => self.can_close_agent(index),
             Action::Rename => self.can_rename_from_menu(index),
             Action::Pin => self.quick_session_edit_available(index, false),
@@ -390,6 +399,11 @@ impl Shell {
                 }
             }
             Action::CloseAgent => self.close_agent(index, session_id, cx),
+            Action::Share => self.share_selection(
+                work_core::api::InvitationTarget::Sessions([session_id.to_owned()].into()),
+                window,
+                cx,
+            ),
             Action::CopyLink => self.copy_sidebar_session_link(session_id, cx),
             Action::CopyId => {
                 cx.write_to_clipboard(ClipboardItem::new_string(session_id.to_owned()))
@@ -551,7 +565,11 @@ impl Shell {
                     let label = action.appearance(session.pinned, unread, locale).1;
                     (action, label, target.session_menu_enabled(index, action))
                 };
-                let primary = Action::ITEMS.map(describe);
+                let primary = Action::ITEMS
+                    .into_iter()
+                    .filter(|action| target.session_action_visible(index, *action))
+                    .map(describe)
+                    .collect::<Vec<_>>();
                 let management: Vec<_> = Action::MANAGEMENT
                     .into_iter()
                     .filter(|action| target.session_action_visible(index, *action))
@@ -770,11 +788,7 @@ impl Shell {
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .p_1()
-                .bg(palette.bg)
-                .border_1()
-                .border_color(palette.line)
-                .rounded(px(10.))
-                .shadow_lg()
+                .map(|panel| palette.menu_surface(panel))
                 .occlude()
         };
         let row = |(action, focus): &(Action, FocusHandle)| {
@@ -915,7 +929,7 @@ impl Shell {
                 .position(menu.anchor)
                 .offset(point(px(2.), px(2.)))
                 .snap_to_window_with_margin(margin)
-                .child(popup),
+                .child(self.motion.appear("session-menu-enter", popup)),
         )
     }
 }

@@ -12,7 +12,7 @@ export function debugPanel(panel, {capacity=128, clock=()=>performance.now()}={}
   const off = panel.onEvent(event => {
     record({id:++sequence, type:'event', name:event.type === 'theme' ? 'theme' : event.field});
   });
-  async function call(action, args={}, timeout=240000) {
+  async function call(action, args={}, timeout) {
     if (closed) throw new Error('Debugger detached');
     const id = ++sequence;
     if (stops.has(action)) {
@@ -74,6 +74,7 @@ export function mockHost(actions, handlers, {local=true, grants=[]}={}) {
   const routes = new Map(Object.entries(handlers));
   const authorized = new Set(grants), live = new Map();
   let closed = false;
+  let navigation = 0;
   const reply = data => { if (!closed) port.onmessage({data:structuredClone(data)}); };
   function abort(predicate, message) {
     for (const [id,job] of live) {
@@ -83,8 +84,12 @@ export function mockHost(actions, handlers, {local=true, grants=[]}={}) {
       reply({type:'result',id,error:message});
     }
   }
-  async function handle({id,action,arguments:args}) {
+  async function handle({id,action,arguments:args}, origin) {
     if (closed) return;
+    if (origin !== navigation) {
+      reply({type:'result',id,error:'Navigation changed'});
+      return;
+    }
     const spec = declared.get(action);
     if (!spec || !authorized.has(spec.capability) || spec.localOnly && !local) {
       reply({type:'result',id,error:'Action denied'});
@@ -105,7 +110,8 @@ export function mockHost(actions, handlers, {local=true, grants=[]}={}) {
     onmessage:null,
     postMessage(message) {
       const data = structuredClone(message);
-      queueMicrotask(()=>handle(data));
+      const origin = navigation;
+      queueMicrotask(()=>handle(data, origin));
     },
     close() { closed = true; abort(()=>true,'Closed'); }
   };
@@ -117,7 +123,10 @@ export function mockHost(actions, handlers, {local=true, grants=[]}={}) {
       authorized.delete(capability);
       abort(job=>job.capability===capability,'Grant revoked');
     },
-    navigate() { abort(()=>true,'Navigation changed'); },
+    navigate() {
+      navigation++;
+      abort(()=>true,'Navigation changed');
+    },
     close: () => panel.close()
   });
 }

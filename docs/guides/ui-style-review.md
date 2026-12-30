@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ui-style-review.zh-CN.md)
 
-Open the desktop sample with `task desktop -- --sample` and compare the [layout reference](../../design/reui-message-layout/). See [desktop themes and files](../../apps/work-desktop/README.md).
+Open the desktop sample with `task desktop -- --sample` and check the [desktop design guide](desktop-design.md). The [earlier layout](../../design/reui-message-layout/) records the original design. See [desktop themes and files](../../apps/work-desktop/README.md).
 
 [Flutter tests](../../apps/work-mobile/test/) cover layout, theme, connection and composer. Check keyboards, safe areas, camera permissions and installed icons on target devices.
 

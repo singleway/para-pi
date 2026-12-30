@@ -20,6 +20,21 @@ Desktop tasks launch the same window. The installed rpi-web extension serves bun
 
 Under **Settings → Collaboration → Browser Access**, save a shared password, turn on **Allow Messages from the Browser**, and enable Web access. The switch defaults to off. Changing it restarts a running Web entrance. Sign in through compatible rpi-web and open sleeping sessions on desktop first. After a reply finishes, send up to 16 KiB of text from the browser and follow the same event stream.
 
+### Grant browser access to the workspace
+
+Save the shared password in **Settings → Collaboration → Browser Access**. Both grants default to off and apply to every browser signed in through that Web entrance. Changes restart Web access and require another sign-in. Desktop sessions continue running.
+
+- **Allow Project Previews** permits browsing and downloading files from registered projects, viewing images in messages and tables, and inspecting Git status and diffs. Viewing sessions leaves dormant native hosts asleep. This grant covers registered projects, including files beyond the screenshots referenced in chat.
+- **Allow Workspace Management** becomes available after enabling previews. It permits opening, creating, renaming, archiving, branching and permanently deleting sessions, uploading attachments, sending messages, running tools, stopping tasks and changing models. Tools may modify local files. Grant this only to trusted users.
+- Disabling management restores the previous text-only prompt preference. Turning previews off revokes management too. Existing prompt permission never grants either new scope.
+
+Managed sessions support native tags, bounded saved previews and Code Mode child events. Compatible endpoints use WebSocket for session inventory and queue changes. A failed socket resumes SSE with the last delivered sequence and host epoch. Reconnection never resubmits a message. Older nodes and extensions keep their observer, live text prompt or SSE and polling behavior.
+
+Two additional grants default to off. Each requires authenticated workspace management. Set the variable in the desktop node's startup environment and restart the node. Remove it and restart to revoke. Each applies to every signed-in browser on the entrance.
+
+- `PARA_PI_WEB_PROJECT_MANAGEMENT=1` permits creation under the default projects directory, renaming and archiving. Archiving changes the Web sidebar grouping only. The desktop keeps the registration and sessions. A browser cannot register an arbitrary local folder.
+- `PARA_PI_WEB_RESOURCE_CATALOG=1` permits reading the installed project and global resource catalogs, which may include local paths. Installation, removal and credential configuration stay restricted.
+
 ## Configuration
 
 | Environment variable | Purpose |
@@ -37,7 +52,7 @@ Under **Settings → Collaboration → Browser Access**, save a shared password,
 
 Binaries inherit process variables. Task also loads `.env.local`. Saved collaboration settings can override listener defaults. Match public URLs to actual access. Host, Origin and password checks apply.
 
-Under **Settings → Collaboration**, Remote Access includes a collaboration scope. Leave project and session IDs empty to share everything, or enter comma-separated IDs to share only those allowlists. **Read-only collaboration** still permits approved history, events and metadata, while rejecting prompts, file writes, tool calls and session changes. The node enforces this policy at request admission. Local desktop and local plugins are unaffected.
+Create a [share invitation](node-connection.md#desktop-invitations-across-networks) under **Settings → Collaboration → Share This Computer**. Each device grant is independent and subject to the node’s existing collaboration limits. Changing a grant invalidates the device’s login and live subscriptions. Local desktop and plugin access are unaffected.
 
 Configure **Web Trusted Domains** and the shared password in Browser Access. Enter comma-separated browser hostnames with optional ports for an existing HTTPS reverse proxy. Domains affect only Web. Desktop opens the local listener. A shared password is required for external Web access.
 

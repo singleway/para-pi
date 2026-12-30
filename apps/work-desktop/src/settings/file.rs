@@ -196,6 +196,8 @@ pub(super) fn validate(value: &Value) -> io::Result<()> {
         "compact",
         "minimalActivity",
         "expandToolActivity",
+        "animations",
+        "mergeCommandsAndReasoning",
         "codeNumbers",
         "wrapCode",
         "showContext",
@@ -1098,6 +1100,54 @@ mod tests {
             saved.gateway.login_url.as_deref(),
             Some("https://gw.test/v1/login")
         );
+    }
+
+    #[test]
+    fn animations_default_on_and_sync_between_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        fs::write(&path, br#"{"other":7}"#).unwrap();
+        let (mut file, mut prefs) = SettingsFile::load(Some(path.clone()));
+        let (mut other, mut copy) = SettingsFile::load(Some(path.clone()));
+        assert!(prefs.animations);
+        prefs.animations = false;
+        file.save(&mut prefs).unwrap();
+        assert!(other.reload(SettingsFile::read(&path), &mut copy));
+        assert!(!copy.animations);
+        let saved = parse(Some(&fs::read(path).unwrap())).unwrap();
+        assert_eq!(saved["other"], 7);
+        assert_eq!(saved["animations"], false);
+        for invalid in [
+            r#"{"animations":"false"}"#,
+            r#"{"animations":null}"#,
+            r#"{"animations":0}"#,
+        ] {
+            assert!(parse(Some(invalid.as_bytes())).is_err());
+        }
+    }
+
+    #[test]
+    fn merge_commands_is_opt_in_and_only_affects_grouped_display() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        fs::write(
+            &path,
+            br#"{"minimalActivity":false,"expandToolActivity":false}"#,
+        )
+        .unwrap();
+        let (mut file, mut prefs) = SettingsFile::load(Some(path.clone()));
+        assert!(!prefs.merge_activity());
+        prefs.merge_commands_and_reasoning = true;
+        file.save(&mut prefs).unwrap();
+        let (_, mut saved) = SettingsFile::load(Some(path));
+        assert!(saved.merge_activity());
+        saved.minimal_activity = true;
+        assert!(!saved.merge_activity());
+        saved.minimal_activity = false;
+        saved.expand_tool_activity = true;
+        assert!(!saved.merge_activity());
+        assert_eq!(saved.value()["mergeCommandsAndReasoning"], true);
+        assert!(parse(Some(br#"{"mergeCommandsAndReasoning":"true"}"#)).is_err());
     }
 
     #[test]

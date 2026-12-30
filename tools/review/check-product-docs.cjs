@@ -178,7 +178,7 @@ function checkProductDocs(read = file => fs.readFileSync(path.join(root, file), 
   if (providerManagement) {
     limit(rust('provider_cards'), 'MODEL_PAGE', providers,
       [/每页最多(?:显示)?\s*(\d+)\s*个模型/g, /up to (\d+) models per page/gi]);
-    limit(rust('provider_definition'), 'MAX_MODELS', [desktop, models],
+    limit('crates/foundation/work-node-api/src/api/providers.rs', 'MAX_MODELS', [desktop, models],
       [/最多配置\s*(\d+)\s*个自定义模型/g, /up to (\d+) custom models/gi]);
   }
   const messages = [/每个会话最多(?:保存|暂存)?\s*(\d+)\s*条/g, /up to (\d+) local follow-ups per session/gi];

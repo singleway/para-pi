@@ -197,8 +197,10 @@ pub(super) struct Preferences {
     message_width: MessageWidth,
     large_text: bool,
     pub(super) compact: bool,
+    pub(super) animations: bool,
     pub(super) minimal_activity: bool,
     pub(super) expand_tool_activity: bool,
+    pub(super) merge_commands_and_reasoning: bool,
     pub(super) code_numbers: bool,
     pub(super) wrap_code: bool,
     pub(super) paste_text_attachment_kib: usize,
@@ -241,8 +243,10 @@ impl Default for Preferences {
             message_width: MessageWidth::default(),
             large_text: false,
             compact: false,
+            animations: true,
             minimal_activity: false,
             expand_tool_activity: false,
+            merge_commands_and_reasoning: false,
             code_numbers: true,
             wrap_code: true,
             paste_text_attachment_kib: 24,
@@ -275,6 +279,10 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub(super) fn merge_activity(&self) -> bool {
+        self.merge_commands_and_reasoning && !self.minimal_activity && !self.expand_tool_activity
+    }
+
     fn path() -> Option<PathBuf> {
         work_host::desktop_settings_path()
     }
@@ -328,8 +336,12 @@ impl Preferences {
                 .unwrap_or_default(),
             large_text: value["largeText"].as_bool().unwrap_or(default.large_text),
             compact: value["compact"].as_bool().unwrap_or(default.compact),
+            animations: value["animations"].as_bool().unwrap_or(default.animations),
             minimal_activity: value["minimalActivity"].as_bool().unwrap_or_default(),
             expand_tool_activity: value["expandToolActivity"].as_bool().unwrap_or_default(),
+            merge_commands_and_reasoning: value["mergeCommandsAndReasoning"]
+                .as_bool()
+                .unwrap_or(default.merge_commands_and_reasoning),
             code_numbers: value["codeNumbers"]
                 .as_bool()
                 .unwrap_or(default.code_numbers),
@@ -416,8 +428,10 @@ impl Preferences {
             "messageWidth": self.message_width.id(),
             "largeText": self.large_text,
             "compact": self.compact,
+            "animations": self.animations,
             "minimalActivity": self.minimal_activity,
             "expandToolActivity": self.expand_tool_activity,
+            "mergeCommandsAndReasoning": self.merge_commands_and_reasoning,
             "codeNumbers": self.code_numbers,
             "wrapCode": self.wrap_code,
             "pasteTextAttachmentKiB": self.paste_text_attachment_kib,
@@ -478,6 +492,11 @@ impl Preferences {
 
     pub(super) fn activity_size(&self) -> f32 {
         self.font_size()
+    }
+
+    /// Scale secondary labels with the message size, keeping tool output at full size.
+    pub(super) fn activity_label_size(&self) -> f32 {
+        (self.activity_size() - 3.).max(13.)
     }
 
     pub(super) fn line_height(&self) -> f32 {
@@ -852,6 +871,16 @@ settings_fields! {
         terms: "跟随系统 浅色 深色 暗色 黑暗 夜间 dark light system",
         control: "settings-system",
     },
+    Animations {
+        section: Appearance,
+        labels: ("界面动画", "Interface animations"),
+        description: (
+            "控制本机所有会话的界面过渡和运行指示动画。系统开启减少动态效果时，动画会自动停用。",
+            "Animate transitions and status indicators across all conversations on this device. System settings for reduced motion take priority.",
+        ),
+        terms: "动画 动效 减少动态效果 过渡 animations motion transitions",
+        control: "settings-animations",
+    },
     Theme {
         section: Appearance,
         labels: ("主题方案", "Theme"),
@@ -1050,6 +1079,16 @@ settings_fields! {
         ),
         terms: "思考 工具活动展示 工具调用 极简 分组摘要 全部展开 tool activity minimal grouped expanded",
         control: ("settings-tool-activity", 0usize),
+    },
+    MergeCommandsAndReasoning {
+        section: Appearance,
+        labels: ("合并连续命令和思考", "Group commands and reasoning together"),
+        description: (
+            "在「分组摘要」中，将相邻的命令和思考收成一行。点击可按原顺序展开。",
+            "In Grouped mode, show consecutive commands and reasoning on one line. Click to expand them in order.",
+        ),
+        terms: "合并命令 合并思考 单行 分组展示 merge commands reasoning single line",
+        control: "settings-merge-commands-reasoning",
     },
     GitTreeView {
         section: Appearance,
@@ -1516,6 +1555,7 @@ impl Shell {
         let dirty = std::mem::take(&mut self.settings.appearance_dirty);
         if force || dirty || self.dark != dark {
             self.dark = dark;
+            self.motion = super::motion::Motion::current(&self.preferences);
             self.palette = Palette::from_theme(
                 self.preferences.theme_definition(),
                 dark,
@@ -2017,8 +2057,10 @@ impl Shell {
             "classic",
             "largeText",
             "compact",
+            "animations",
             "minimalActivity",
             "expandToolActivity",
+            "mergeCommandsAndReasoning",
             "codeNumbers",
             "wrapCode",
             "showContext",
@@ -2373,38 +2415,25 @@ impl Shell {
                         if !tab.visible() {
                             return div().into_any_element();
                         }
-                        self.setting_navigation_button(entry.id)
-                            .track_focus(focus)
-                            .when(
-                                self.plugin_ui.settings.is_none() && section == tab,
-                                |button| button.bg(palette.hover),
-                            )
-                            .child(icon(
-                                entry.glyph,
-                                16.0,
-                                if section == tab {
-                                    palette.text
-                                } else {
-                                    palette.muted
+                        let active = self.plugin_ui.settings.is_none() && section == tab;
+                        self.setting_navigation_item(
+                            entry.id,
+                            Some(entry.glyph),
+                            tab.label(self.preferences.locale),
+                            active,
+                        )
+                        .track_focus(focus)
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.select_settings_destination(
+                                Destination {
+                                    section: tab,
+                                    field: None,
                                 },
-                            ))
-                            .child(
-                                self.text(tab.label(self.preferences.locale), 13.0, palette.text)
-                                    .when(section == tab, |label| {
-                                        label.font_weight(FontWeight::SEMIBOLD)
-                                    }),
-                            )
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.select_settings_destination(
-                                    Destination {
-                                        section: tab,
-                                        field: None,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .into_any_element()
+                                window,
+                                cx,
+                            );
+                        }))
+                        .into_any_element()
                     },
                 ));
             }
@@ -2439,7 +2468,7 @@ impl Shell {
                                 field.label(locale)
                             });
                         let path = destination.field.map(|_| destination.section.label(locale));
-                        self.setting_navigation_button(("settings-match", index))
+                        self.setting_navigation_button(("settings-match", index), false)
                             .min_h(px(if path.is_some() { 48.0 } else { 36.0 }))
                             .track_focus(focus)
                             .child(
@@ -2516,18 +2545,56 @@ impl Shell {
             .child(list.children(plugin_links))
     }
 
-    fn setting_navigation_button(&self, id: impl Into<ElementId>) -> gpui::Stateful<Div> {
+    pub(super) fn setting_navigation_item(
+        &self,
+        id: impl Into<ElementId>,
+        glyph: Option<&'static str>,
+        title: &str,
+        active: bool,
+    ) -> gpui::Stateful<Div> {
         let palette = self.palette;
-        self.button_frame(id)
-            .hover(move |style| style.bg(palette.subtle))
+        self.setting_navigation_button(id, active)
+            .when(active, |button| {
+                button.relative().child(self.selection_mark())
+            })
+            .when_some(glyph, |button, glyph| {
+                button.child(icon(
+                    glyph,
+                    16.,
+                    if active {
+                        palette.selected_text
+                    } else {
+                        palette.muted
+                    },
+                ))
+            })
+            .child(
+                self.text(
+                    title.to_owned(),
+                    13.,
+                    if active {
+                        palette.selected_text
+                    } else {
+                        palette.text
+                    },
+                )
+                .min_w_0()
+                .truncate()
+                .when(active, |label| label.font_weight(FontWeight::SEMIBOLD)),
+            )
+    }
+
+    fn setting_navigation_button(
+        &self,
+        id: impl Into<ElementId>,
+        active: bool,
+    ) -> gpui::Stateful<Div> {
+        self.selectable_button(id, active)
             .w_full()
             .h(px(if self.settings.compact { 44.0 } else { 32.0 }))
             .gap_2()
             .justify_start()
             .tab_index(0)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus(|button| button.border_color(palette.strong_line))
     }
 
     fn active_settings_modal_focus(&self) -> Option<&FocusHandle> {
@@ -3324,11 +3391,7 @@ impl Shell {
                     .flex_col()
                     .min_h_0()
                     .overflow_hidden()
-                    .rounded(px(16.0))
-                    .border_1()
-                    .border_color(palette.line)
-                    .bg(palette.bg)
-                    .shadow_lg()
+                    .map(|panel| palette.dialog_surface(panel))
                     .child(
                         div()
                             .flex()
@@ -3463,24 +3526,27 @@ impl Shell {
     fn language_setting(&self, cx: &mut Context<Self>) -> SettingsRow {
         self.settings_row(
             Field::Language,
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
+            self.choice_segments(Field::Language, &Locale::OPTIONS, self.preferences.locale)
                 .children(
                     Locale::OPTIONS
                         .into_iter()
                         .enumerate()
                         .map(|(index, locale)| {
                             let selected = self.preferences.locale == locale;
-                            self.setting_choice(("settings-locale", index), locale.name(), selected)
-                                .on_click(cx.listener(move |shell, _, _, cx| {
+                            self.setting_segment(
+                                ("settings-locale", index),
+                                locale.name(),
+                                selected,
+                            )
+                            .on_click(cx.listener(
+                                move |shell, _, _, cx| {
                                     if shell.preferences.locale != locale {
                                         shell.preferences.locale = locale;
                                         shell.save_device_preferences();
                                         cx.notify();
                                     }
-                                }))
+                                },
+                            ))
                         }),
                 ),
         )
@@ -3652,21 +3718,22 @@ impl Shell {
             ),
             self.settings_row(
                 Field::ProjectGrouping,
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(super::navigation::Layout::ALL.map(|layout| {
-                        self.setting_option(
-                            layout.settings_id(),
-                            layout.label(self.preferences.locale),
-                            self.preferences.navigation.layout == layout,
-                            82.0,
-                        )
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.set_sidebar_layout(layout, cx);
-                        }))
-                    })),
+                self.choice_segments(
+                    Field::ProjectGrouping,
+                    &super::navigation::Layout::ALL,
+                    self.preferences.navigation.layout,
+                )
+                .children(super::navigation::Layout::ALL.map(|layout| {
+                    self.setting_option(
+                        layout.settings_id(),
+                        layout.label(self.preferences.locale),
+                        self.preferences.navigation.layout == layout,
+                        82.0,
+                    )
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.set_sidebar_layout(layout, cx);
+                    }))
+                })),
             ),
             self.settings_row(
                 Field::CloseToTray,
@@ -3700,10 +3767,7 @@ impl Shell {
         if let Err(index) = choices.binary_search(&current) {
             choices.insert(index, current);
         }
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
+        self.choice_segments(Field::TextAttachmentThreshold, &choices, current)
             .children(choices.into_iter().map(|value| {
                 self.setting_option(
                     ("settings-text-attachment-threshold", value),
@@ -4419,11 +4483,8 @@ impl Shell {
             self.tr("分组摘要", "Grouped"),
             self.tr("全部展开", "Expanded"),
         ];
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .children(labels.into_iter().enumerate().map(|(i, label)| {
+        self.setting_segments(Field::ToolActivity, active).children(
+            labels.into_iter().enumerate().map(|(i, label)| {
                 self.setting_option(("settings-tool-activity", i), label, active == i, 84.)
                     .debug_selector(move || format!("activity-display-{i}"))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -4433,7 +4494,8 @@ impl Shell {
                         shell.repaint_transcript(cx);
                         cx.notify();
                     }))
-            }))
+            }),
+        )
     }
 
     fn appearance_settings(&self, cx: &mut Context<Self>) -> Vec<SettingsRow> {
@@ -4451,7 +4513,12 @@ impl Shell {
             self.settings_heading(self.tr("主题", "Theme"), false),
             self.settings_row(
                 Field::Color,
-                div().flex().flex_wrap().gap_1().children(
+                self.choice_segments(
+                    Field::Color,
+                    &[ColorMode::System, ColorMode::Light, ColorMode::Dark],
+                    self.preferences.color,
+                )
+                .children(
                     [
                         (
                             "settings-system",
@@ -4469,6 +4536,16 @@ impl Shell {
                             }))
                     }),
                 ),
+            ),
+            self.settings_row(
+                Field::Animations,
+                self.setting_switch("settings-animations", self.preferences.animations)
+                    .debug_selector(|| "settings-animations".into())
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.preferences.animations = !shell.preferences.animations;
+                        shell.save_preferences(window, cx);
+                        shell.repaint_transcript(cx);
+                    })),
             ),
             self.settings_row(
                 Field::Theme,
@@ -4564,7 +4641,7 @@ impl Shell {
             .map(|(id, title, first, second, width, active, apply)| {
                 self.settings_row(
                     title,
-                    div().flex().flex_wrap().gap_1().children(
+                    self.setting_segments(title, usize::from(active)).children(
                         [(first, false), (second, true)].map(|(label, value)| {
                             self.setting_option(
                                 (id, usize::from(value)),
@@ -4586,13 +4663,35 @@ impl Shell {
         rows.push(self.settings_row(Field::ToolActivity, self.activity_display_options(cx)));
         rows.push(
             self.settings_row(
+                Field::MergeCommandsAndReasoning,
+                self.setting_switch(
+                    "settings-merge-commands-reasoning",
+                    self.preferences.merge_commands_and_reasoning,
+                )
+                .debug_selector(|| "merge-commands-reasoning".into())
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.preferences.merge_commands_and_reasoning =
+                        !shell.preferences.merge_commands_and_reasoning;
+                    shell.save_device_preferences();
+                    shell.repaint_transcript(cx);
+                    cx.notify();
+                })),
+            ),
+        );
+        rows.push(
+            self.settings_row(
                 Field::MessageWidth,
-                div().flex().flex_wrap().gap_1().children(
+                self.choice_segments(
+                    Field::MessageWidth,
+                    &MessageWidth::OPTIONS,
+                    self.preferences.message_width,
+                )
+                .children(
                     MessageWidth::OPTIONS
                         .into_iter()
                         .enumerate()
                         .map(|(index, width)| {
-                            self.setting_choice(
+                            self.setting_segment(
                                 ("settings-message-width", index),
                                 width.label(self.preferences.locale),
                                 self.preferences.message_width == width,
@@ -4913,6 +5012,8 @@ impl Shell {
             && field != Field::Context
             && field != Field::CodeNumbers
             && field != Field::WrapCode
+            && field != Field::Animations
+            && field != Field::MergeCommandsAndReasoning
             && field != Field::GitTreeView
             && field != Field::GitShowDirectory
             && field != Field::GoalShortcut
@@ -4928,7 +5029,7 @@ impl Shell {
                 .min_h(px(64.0))
                 .py_3()
                 .border_t_1()
-                .border_color(self.palette.line)
+                .border_color(self.palette.divider)
                 .when(stacked, |row| row.flex_col().items_start())
                 .when(!stacked, |row| row.items_center().justify_between())
                 .child(
@@ -4980,23 +5081,61 @@ impl Shell {
                 12.0,
                 palette.muted,
             ))
+            .child(super::motion::SwitchTrack {
+                enabled,
+                palette,
+                duration: self.motion.press,
+            })
+    }
+
+    // A shared track distinguishes mutually exclusive choices from actions.
+    fn choice_segments<T: PartialEq>(&self, field: Field, choices: &[T], current: T) -> Div {
+        let active = choices
+            .iter()
+            .position(|choice| *choice == current)
+            .unwrap_or_default();
+        self.setting_segments(field, active)
+    }
+
+    fn setting_segments(&self, field: Field, active: usize) -> Div {
+        super::motion::segment_track(
+            field.first_control(),
+            active,
+            self.motion.fast,
+            self.palette.bg,
+        )
+        .flex()
+        .flex_wrap()
+        .min_w_0()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded(px(9.))
+        .bg(self.palette.subtle)
+    }
+
+    fn setting_segment(
+        &self,
+        id: impl Into<ElementId>,
+        label: &str,
+        selected: bool,
+    ) -> gpui::Stateful<Div> {
+        let palette = self.palette;
+        self.setting_choice_frame(id)
+            .border_color(gpui::transparent_black())
+            .when(!selected, |button| {
+                button.hover(|style| style.bg(palette.hover))
+            })
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .w(px(34.0))
-                    .h(px(20.0))
-                    .px(px(2.0))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(if enabled {
-                        palette.text
+                self.text(
+                    label.to_owned(),
+                    13.,
+                    if selected {
+                        palette.focus
                     } else {
-                        palette.strong_line
-                    })
-                    .bg(if enabled { palette.text } else { palette.hover })
-                    .when(enabled, |track| track.justify_end())
-                    .child(div().size(px(14.0)).rounded_full().bg(palette.bg)),
+                        palette.muted
+                    },
+                )
+                .when(selected, |text| text.font_weight(FontWeight::SEMIBOLD)),
             )
     }
 
@@ -5007,8 +5146,8 @@ impl Shell {
         selected: bool,
         width: f32,
     ) -> gpui::Stateful<Div> {
-        self.setting_choice(id, label, selected)
-            .when(!self.settings.compact, |button| button.w(px(width)))
+        self.setting_segment(id, label, selected)
+            .when(!self.settings.compact, |button| button.min_w(px(width)))
     }
 
     fn settings_action_height(&self) -> gpui::Pixels {
@@ -5027,22 +5166,14 @@ impl Shell {
         }
     }
 
-    pub(super) fn setting_choice(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        label: &str,
-        selected: bool,
-    ) -> gpui::Stateful<Div> {
+    fn setting_choice_frame(&self, id: impl Into<ElementId>) -> gpui::Stateful<Div> {
         let palette = self.palette;
         let id = id.into();
         let target = self
             .settings
             .target
             .is_some_and(|field| field.first_control() == id);
-        self.button(id, "")
-            .when(!label.is_empty(), |button| {
-                button.child(self.text(label.to_owned(), 13.0, palette.text))
-            })
+        self.button_frame(id)
             .when(target, |button| {
                 button.track_focus(&self.settings.target_focus)
             })
@@ -5050,14 +5181,29 @@ impl Shell {
             .gap_1()
             .tab_index(0)
             .border_1()
+            .focus(|button| button.border_color(palette.focus))
+    }
+
+    pub(super) fn setting_choice(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        selected: bool,
+    ) -> gpui::Stateful<Div> {
+        let palette = self.palette;
+        self.setting_choice_frame(id)
+            .when(!selected, |button| {
+                button.hover(|style| style.bg(palette.hover))
+            })
+            .when(!label.is_empty(), |button| {
+                button.child(self.text(label.to_owned(), 13.0, palette.text))
+            })
             .border_color(palette.line)
             .when(selected, |button| {
                 button
-                    .bg(palette.hover)
+                    .bg(palette.selected_bg)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .border_color(palette.muted)
             })
-            .focus(|button| button.border_color(palette.text))
     }
 }
 
@@ -5326,6 +5472,53 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn settings_links_share_the_same_selection_and_reserve_keyboard_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+            let view = cx.new(|cx| {
+                Shell::new(
+                    crate::data::Snapshot::fixture(),
+                    None,
+                    gpui::WindowAppearance::Light,
+                    cx,
+                )
+            });
+            let shell = view.read(cx);
+            for glyph in [Some("settings"), None] {
+                let mut selected = shell.setting_navigation_item("active", glyph, "A", true);
+                let mut idle = shell.setting_navigation_item("idle", glyph, "B", false);
+                assert_eq!(
+                    selected.style().background,
+                    Some(shell.palette.selected_bg.into())
+                );
+                assert!(idle.style().background.is_none());
+                for row in [&mut selected, &mut idle] {
+                    assert_eq!(row.style().border_widths.left, Some(px(1.).into()));
+                    assert_eq!(row.style().size.height, Some(px(32.).into()));
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn activity_labels_scale_without_changing_output_text() {
+        let mut preferences = Preferences::default();
+        let regular = preferences.activity_label_size();
+        assert_eq!(regular, 13.);
+        preferences.large_text = true;
+        assert!(preferences.activity_label_size() > regular);
+        assert!(preferences.activity_label_size() < preferences.activity_size());
+        assert_eq!(preferences.activity_size(), preferences.font_size());
+        preferences.large_text = false;
+        preferences.compact = true;
+        assert_eq!(preferences.activity_label_size(), regular);
+    }
+
     #[test]
     fn code_wrapping_defaults_on_and_preserves_an_explicit_off_setting() {
         let directory = tempfile::tempdir().unwrap();
@@ -5392,6 +5585,76 @@ mod tests {
                 (saved.minimal_activity, saved.expand_tool_activity),
                 (minimal, expanded)
             );
+        }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn appearance_switches_save_without_changing_activity_mode(cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut shell = Shell::new(
+                    crate::data::Snapshot::fixture(),
+                    None,
+                    window.appearance(),
+                    cx,
+                );
+                (shell.settings.file, shell.preferences) = SettingsFile::load(Some(path.clone()));
+                shell
+            });
+            crate::prepare_node_view(&view, window, cx, false);
+            crate::Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(940.)));
+        let view = cx.update(|window, cx| {
+            let view = crate::Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.settings.section = Section::Appearance;
+                shell.open_settings(window, cx);
+            });
+            view
+        });
+        cx.run_until_parked();
+        for enabled in [false, true] {
+            let switch = cx.debug_bounds("settings-animations").unwrap();
+            cx.simulate_click(switch.center(), Default::default());
+            cx.run_until_parked();
+            assert_eq!(SettingsFile::load(Some(path.clone())).1.animations, enabled);
+            cx.update(|_, cx| {
+                let shell = view.read(cx);
+                assert_eq!(
+                    shell.motion.enabled(),
+                    enabled && !crate::background::reduce_motion()
+                );
+                assert!(!shell.preferences.merge_activity());
+            });
+        }
+        // Scroll the appearance pane after it has a measured viewport.
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                shell.settings.content_scroll.scroll_to_bottom();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        for enabled in [true, false] {
+            let switch = cx.debug_bounds("merge-commands-reasoning").unwrap();
+            let pane = cx.update(|_, cx| view.read(cx).settings.content_scroll.bounds());
+            assert!(pane.contains(&switch.center()), "{pane:?} {switch:?}");
+            cx.simulate_click(switch.center(), Default::default());
+            cx.run_until_parked();
+            let (_, saved) = SettingsFile::load(Some(path.clone()));
+            assert_eq!(saved.merge_activity(), enabled);
+            assert!(!saved.minimal_activity && !saved.expand_tool_activity);
         }
     }
 
@@ -5633,6 +5896,16 @@ mod tests {
             ("代码行号", Section::Appearance, Some(Field::CodeNumbers)),
             ("代码块自动换行", Section::Appearance, Some(Field::WrapCode)),
             ("全部展开", Section::Appearance, Some(Field::ToolActivity)),
+            (
+                "合并连续命令和思考",
+                Section::Appearance,
+                Some(Field::MergeCommandsAndReasoning),
+            ),
+            (
+                "merge commands",
+                Section::Appearance,
+                Some(Field::MergeCommandsAndReasoning),
+            ),
             ("高级编辑", Section::General, Some(Field::SettingsFile)),
             ("高级设置", Section::General, Some(Field::SettingsFile)),
             ("SETTINGS JSON", Section::General, Some(Field::SettingsFile)),

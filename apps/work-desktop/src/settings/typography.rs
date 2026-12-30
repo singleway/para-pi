@@ -219,6 +219,10 @@ impl Editor {
 }
 
 impl Shell {
+    pub(in crate::shell) fn font_editor_open(&self) -> bool {
+        self.settings.typography.is_some()
+    }
+
     fn edit_fonts(
         &mut self,
         draft: Overrides,
@@ -397,7 +401,9 @@ impl Shell {
         ];
         let mut body = div().flex().flex_col().gap_3();
         const LABEL_WIDTH: f32 = 100.;
-        for ((label, placeholder), field) in labels.into_iter().zip(&editor.fields) {
+        for (index, ((label, placeholder), field)) in
+            labels.into_iter().zip(&editor.fields).enumerate()
+        {
             let control = match field {
                 Field::Family(picker) => Select::new(picker)
                     .cleanable(true)
@@ -421,6 +427,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .h(self.settings_choice_height())
+                            .debug_selector(|| format!("font-field-{index}"))
                             .child(control),
                     ),
             );
@@ -630,8 +637,56 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("typography-save").is_some());
+        // Exercise actual popup prepaint. Building a closed Select does not draw its menu.
+        for selector in [
+            "font-field-0",
+            "font-field-1",
+            "font-field-2",
+            "font-field-3",
+        ] {
+            let point = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(point, Default::default());
+            cx.run_until_parked();
+            assert!(
+                cx.update(|window, _| window
+                    .context_stack()
+                    .iter()
+                    .any(|ctx| ctx.contains("List"))),
+                "{selector} did not open"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                assert!(view.read(cx).settings.typography.is_some());
+                assert!(!w.context_stack().iter().any(|ctx| ctx.contains("List")));
+            });
+        }
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert!(s.settings.typography.is_none());
+                s.edit_fonts(Overrides::default(), false, w, cx);
+                // Keep the keyboard selection deterministic on headless test hosts.
+                let Field::Family(body) = &s.settings.typography.as_ref().unwrap().fields[0] else {
+                    panic!("expected the installed font selector");
+                };
+                body.update(cx, |picker, cx| {
+                    picker.set_items(SearchableVec::new(vec![SharedString::from("Menlo")]), w, cx);
+                });
+            })
+        });
+        cx.run_until_parked();
+        let field = cx.debug_bounds("font-field-0").unwrap().center();
+        cx.simulate_click(field, Default::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        let save = cx.debug_bounds("typography-save").unwrap().center();
+        cx.simulate_click(save, Default::default());
+        cx.run_until_parked();
+        let (_, saved) = SettingsFile::load(Some(path.clone()));
+        assert_eq!(saved.font_preferences.body, "Menlo");
         cx.update(|w, cx| {
             view.update(cx, |s, cx| {
                 assert!(s.settings.typography.is_none());

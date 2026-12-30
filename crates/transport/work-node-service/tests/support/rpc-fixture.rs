@@ -221,6 +221,17 @@ fn main() {
                 emit(&mut stdout, json!({"type":"fixture_waiting"}));
             }
             "stop" if hanging => {}
+            "prompt" if request["message"] == "job-cwd-fixture" => {
+                let cwd = std::env::current_dir().unwrap();
+                emit(
+                    &mut stdout,
+                    json!({"type":"response","id":id,"command":"prompt","success":true,"data":{"accepted":true}}),
+                );
+                emit(
+                    &mut stdout,
+                    json!({"type":"agent_settled","lane":"main","outcome":"completed","finalText":cwd}),
+                );
+            }
             "prompt" if request["message"] == "job-settlement-fixture" => {
                 for event in [
                     json!({"type":"response","id":id,"command":"prompt","success":true,"data":{"accepted":true}}),

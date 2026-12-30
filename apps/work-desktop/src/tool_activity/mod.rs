@@ -66,8 +66,8 @@ fn same_operation(left: &ActivityItem, right: &ActivityItem) -> bool {
     ToolCategory::of(&a.name).is_some_and(|kind| ToolCategory::of(&b.name) == Some(kind))
 }
 
-const DISCLOSURE_TRANSITION: Duration = Duration::from_millis(160);
 const BRANCH_INSET: f32 = 8.;
+const COMBINED_PREFIX: &str = "combined/";
 
 fn distinct_paths(tools: &[&ToolView], history: &[serde_json::Value]) -> Option<usize> {
     use super::tool_files::FileLocation;
@@ -129,23 +129,23 @@ impl Shell {
     }
 
     pub(super) fn activity_transitioning(&self, key: &str) -> bool {
-        self.preferences.minimal_activity
+        self.motion.enabled()
             && self
                 .transcript
                 .reading
-                .transitioning(key, DISCLOSURE_TRANSITION)
+                .transitioning(key, self.motion.normal)
     }
 
     // Fade only the newly revealed content. The header, answer and scroll
     // bounds stay at their final positions throughout the transition.
     pub(super) fn fade_activity(&self, content: Div, fade: bool) -> AnyElement {
-        if !fade {
+        if !fade || !self.motion.enabled() {
             return content.into_any_element();
         }
         content
             .with_animation(
                 "activity-fade",
-                Animation::new(DISCLOSURE_TRANSITION),
+                Animation::new(self.motion.normal),
                 |row, t| row.opacity(1. - (1. - t).powi(3)),
             )
             .into_any_element()
@@ -167,7 +167,7 @@ impl Shell {
         icon("chevron-right", size, self.palette.muted)
             .with_animation(
                 ("turn-arrow", usize::from(open)),
-                Animation::new(DISCLOSURE_TRANSITION),
+                Animation::new(self.motion.normal),
                 move |svg, t| {
                     let f = (1. - t).powi(3);
                     svg.with_transformation(Transformation::rotate(radians(
@@ -327,11 +327,12 @@ impl Shell {
             .focus(|button| button.bg(palette.hover))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 if shell.preferences.minimal_activity
+                    || key.starts_with(COMBINED_PREFIX)
                     || matches!(id, "turn-changes" | "todo-summary" | "todo-calls")
                 {
                     shell.preserve_activity_position();
                 }
-                if shell.preferences.minimal_activity {
+                if shell.motion.enabled() {
                     shell.transcript.reading.start_transition(&key);
                 }
                 shell
@@ -363,8 +364,9 @@ impl Shell {
             .gap_2();
         let now = Instant::now();
         let live = self.transcript.user_history.context.is_none();
-        let mut sections = activity_sections(items).peekable();
-        while let Some(section) = sections.next() {
+        let mut sections =
+            display_sections(items, self.preferences.merge_activity(), history).peekable();
+        while let Some((section, combined)) = sections.next() {
             let last = sections.peek().is_none() && !expanded;
             let running = section.iter().any(|item| {
                 matches!(item, ActivityItem::Tool { block, .. } if block.status == "running")
@@ -431,6 +433,24 @@ impl Shell {
                 group = group.child(card);
                 continue;
             }
+            if combined {
+                let (ActivityItem::Note { key, .. } | ActivityItem::Tool { key, .. }) = &section[0];
+                let thinking = live
+                    && section.iter().any(|item| match item {
+                        ActivityItem::Note { key, .. } => {
+                            self.runtime.tool_timings.is_thinking(key)
+                        }
+                        ActivityItem::Tool { .. } => false,
+                    });
+                group = group.child(self.tool_activity_group(
+                    &format!("{COMBINED_PREFIX}{key}"),
+                    section,
+                    progress.filter(|_| running || thinking),
+                    elapsed,
+                    cx,
+                ));
+                continue;
+            }
             group = match &section[0] {
                 ActivityItem::Note { key, .. } => {
                     let key = if expanded {
@@ -480,7 +500,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let palette = self.palette;
-        let size = self.preferences.activity_size();
+        let size = self.preferences.activity_label_size();
         let open = self.transcript.reading.is_open(
             self.session,
             key,
@@ -488,6 +508,7 @@ impl Shell {
         );
         div()
             .id(SharedString::from(key.to_owned()))
+            .debug_selector(|| format!("thinking-{key}"))
             .w_full()
             .flex()
             .flex_col()
@@ -523,7 +544,10 @@ impl Shell {
                                 Some(self.render_reasoning(key, text))
                             }
                             _ => None,
-                        })),
+                        }))
+                        .map(|content| {
+                            self.fade_activity(content, self.activity_transitioning(key))
+                        }),
                 )
             })
     }
@@ -558,13 +582,6 @@ impl Shell {
         duration: Option<tool_timing::ToolTiming>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let tools: Vec<_> = items
-            .iter()
-            .filter_map(|item| match item {
-                ActivityItem::Tool { block, .. } => Some(block),
-                ActivityItem::Note { .. } => None,
-            })
-            .collect();
         let history = self
             .transcript
             .user_history
@@ -572,8 +589,12 @@ impl Shell {
             .as_deref()
             .map_or(&self.transcript.history, |page| &page.messages);
         let default_open = !self.preferences.minimal_activity
-            && tools.iter().any(|tool| {
-                tool_result::show_read_preview(tool) || tool_result::has_tool_images(tool, history)
+            && items.iter().any(|item| match item {
+                ActivityItem::Tool { block, .. } => {
+                    tool_result::show_read_preview(block)
+                        || tool_result::has_tool_images(block, history)
+                }
+                ActivityItem::Note { .. } => false,
             });
         let open = self
             .transcript
@@ -587,7 +608,7 @@ impl Shell {
             .min_w_0()
             .items_start()
             .gap_1()
-            .child(self.tool_group_header(key, &tools, open, progress, duration, cx))
+            .child(self.tool_group_header(key, items, open, progress, duration, cx))
             .when(open, |group| {
                 group.child(
                     self.fade_activity(
@@ -598,7 +619,7 @@ impl Shell {
                             .flex_col()
                             .gap(px(5.0))
                             .pl_4()
-                            .children(items.iter().filter_map(|item| match item {
+                            .children(items.iter().map(|item| match item {
                                 ActivityItem::Tool {
                                     key: tool_key,
                                     block,
@@ -610,9 +631,25 @@ impl Shell {
                                     } else {
                                         tool_key
                                     };
-                                    Some(self.tool_card(Some(key), child_key, block, cx))
+                                    self.tool_card(Some(key), child_key, block, cx)
                                 }
-                                _ => None,
+                                ActivityItem::Note { key: note, .. } => {
+                                    let note_items = std::slice::from_ref(item);
+                                    let timing = self.runtime.tool_timings.group_timing(
+                                        note_items,
+                                        history,
+                                        self.transcript.user_history.context.is_none(),
+                                        Instant::now(),
+                                    );
+                                    self.reasoning_section(
+                                        &format!("activity/{note}"),
+                                        note_items,
+                                        None,
+                                        timing,
+                                        cx,
+                                    )
+                                    .into_any_element()
+                                }
                             })),
                         self.activity_transitioning(key),
                     ),
@@ -623,18 +660,31 @@ impl Shell {
     fn tool_group_header(
         &self,
         key: &str,
-        tools: &[&ToolView],
+        items: &[ActivityItem],
         open: bool,
         progress: Option<&'static str>,
         duration: Option<tool_timing::ToolTiming>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let (label, status) = self.tool_group_label(tools, open);
+        let tools: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                ActivityItem::Tool { block, .. } => Some(block),
+                ActivityItem::Note { .. } => None,
+            })
+            .collect();
+        let thoughts = items.len() - tools.len();
+        let (mut label, status) = self.tool_group_label(&tools, open);
+        if thoughts > 0 {
+            label.push_str(" · ");
+            label.push_str(&self.activity_count(self.tr("思考", "Reasoning"), thoughts));
+        }
+        let label = SharedString::from(label);
         let palette = self.palette;
         let group_meter = if open {
             None
         } else {
-            sole_running_tool(tools).and_then(|tool| {
+            sole_running_tool(&tools).and_then(|tool| {
                 let progress = self.delegate_progress(tool)?;
                 Some((
                     tool,
@@ -651,11 +701,16 @@ impl Shell {
             .px_2()
             .child(icon("layers", 14.0, palette.muted).flex_none())
             .child(
-                self.text(label, self.preferences.activity_size(), palette.muted)
-                    .flex_1()
-                    .min_w_0()
-                    .line_clamp(1)
-                    .truncate(),
+                self.text(
+                    label.clone(),
+                    self.preferences.activity_label_size(),
+                    palette.muted,
+                )
+                .debug_selector(|| format!("activity-label-{label}"))
+                .flex_1()
+                .min_w_0()
+                .line_clamp(1)
+                .truncate(),
             )
             .when_some(status, |button, status| {
                 button.child(self.tool_state_icon(status, false))
@@ -697,6 +752,15 @@ impl Shell {
             .child(self.activity_arrow(key, open, 11.0))
     }
 
+    fn activity_count(&self, label: &str, count: usize) -> String {
+        let times = self.tr("次", "");
+        if times.is_empty() {
+            format!("{label} ×{count}")
+        } else {
+            format!("{label} {count} {times}")
+        }
+    }
+
     fn tool_group_label(&self, tools: &[&ToolView], open: bool) -> (String, Option<&'static str>) {
         if self.preferences.minimal_activity
             && let Some(label) = self.completed_group_label(tools)
@@ -731,7 +795,6 @@ impl Shell {
             .map(|(kind, count)| (self.activity_name(kind), count))
             .collect();
         ranked.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-        let times = self.tr("次", "");
         let label = if ranked.is_empty() {
             match tools.len() {
                 1 => self.tr("1 次工具调用", "1 tool call").to_owned(),
@@ -741,13 +804,7 @@ impl Shell {
             let shown = ranked.iter().take(2);
             let remaining = tools.len() - shown.clone().map(|(_, count)| count).sum::<usize>();
             let mut summary = shown
-                .map(|(label, count)| {
-                    if times.is_empty() {
-                        format!("{label} ×{count}")
-                    } else {
-                        format!("{label} {count} {times}")
-                    }
-                })
+                .map(|(label, count)| self.activity_count(label, *count))
                 .collect::<Vec<_>>()
                 .join(" · ");
             if remaining != 0 {
@@ -774,6 +831,46 @@ pub(super) fn is_todo_tool(name: &str) -> bool {
 
 fn is_todo(item: &ActivityItem) -> bool {
     matches!(item, ActivityItem::Tool { block, .. } if is_todo_tool(&block.name))
+}
+
+// Keep the old grouping for any stretch without a mixed run. Tool previews,
+// questions and todo cards never become children of a combined disclosure.
+fn display_sections<'a>(
+    items: &'a [ActivityItem],
+    merge: bool,
+    history: &[serde_json::Value],
+) -> impl Iterator<Item = (&'a [ActivityItem], bool)> + use<'a> {
+    let mut sections = Vec::new();
+    let mut ordinary = 0;
+    if merge {
+        let mut index = 0;
+        while index < items.len() {
+            let start = index;
+            let mut notes = 0;
+            while let Some(item) = items.get(index) {
+                match item {
+                    ActivityItem::Note { .. } => notes += 1,
+                    ActivityItem::Tool { block, .. }
+                        if tool_display::is_shell(&block.name)
+                            && block.skill_name.is_none()
+                            && !tool_result::has_tool_images(block, history) => {}
+                    _ => break,
+                }
+                index += 1;
+            }
+            if notes > 0 && index - start > notes {
+                sections
+                    .extend(activity_sections(&items[ordinary..start]).map(|part| (part, false)));
+                sections.push((&items[start..index], true));
+                ordinary = index;
+            }
+            // Skip the boundary for scanning but leave it in the ordinary slice.
+            index += 1;
+        }
+    }
+    sections
+        .into_iter()
+        .chain(activity_sections(&items[ordinary..]).map(|part| (part, false)))
 }
 
 pub(super) fn activity_sections(items: &[ActivityItem]) -> impl Iterator<Item = &[ActivityItem]> {
@@ -803,4 +900,61 @@ pub(super) fn tool_glyph(name: &str) -> &'static str {
         "plan" => "list-checks",
         _ => "settings",
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_runs_stop_at_previews_other_tools_and_prose() {
+    use super::{Row, present_rows};
+    use serde_json::json;
+    let history = [
+        json!({"role":"assistant","entryId":"start","content":[
+            {"type":"thinking","thinking":"start"},
+            {"type":"toolCall","id":"a","name":"bash","arguments":{}},
+            {"type":"toolCall","id":"b","name":"read","arguments":{}},
+            {"type":"toolCall","id":"c","name":"ls","arguments":{}},
+            {"type":"toolCall","id":"d","name":"functions.bash","arguments":{}},
+            {"type":"thinking","thinking":"next"},
+            {"type":"toolCall","id":"image","name":"bash","arguments":{}},
+            {"type":"thinking","thinking":"last"},
+            {"type":"text","text":"Visible reply"},
+            {"type":"toolCall","id":"other","name":"bash","arguments":{}}
+        ]}),
+        json!({"role":"toolResult","toolCallId":"image","toolName":"bash","content":[
+            {"type":"image","mimeType":"image/png","data":"AAAA"}
+        ]}),
+    ];
+    let rows = present_rows(
+        &mut Default::default(),
+        "fixture",
+        &history,
+        &[],
+        None,
+        Default::default(),
+        &[],
+    );
+    let [
+        Row::Activity { items, .. },
+        Row::Assistant { .. },
+        Row::Activity { items: after, .. },
+    ] = rows.as_slice()
+    else {
+        panic!("missing activity boundary")
+    };
+    let lengths = |items: &[ActivityItem], merge| {
+        display_sections(items, merge, &history)
+            .map(|(section, combined)| (section.len(), combined))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lengths(items, true),
+        [(2, true), (2, false), (2, true), (1, false), (1, false)]
+    );
+    assert_eq!(lengths(after, true), [(1, false)]);
+    assert_eq!(
+        lengths(items, false),
+        activity_sections(items)
+            .map(|s| (s.len(), false))
+            .collect::<Vec<_>>()
+    );
 }

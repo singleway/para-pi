@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>文本统计</title>
+<style>body{color-scheme:light dark;font:14px/1.6 system-ui;margin:18px}output{font-size:18px}</style>
+<h2>文本统计</h2>
+<p>在输入框键入 <code>/stats count 你好</code> 后发送，查看字符数。</p>
+<output aria-live="polite"></output>
+<script>
+function connect(event) {
+  if (event.source !== parent || event.data?.type !== 'rpi-component-init' ||
+      event.data.protocol !== 1 || event.ports.length !== 1) return;
+  window.removeEventListener('message', connect);
+  const port = event.ports[0];
+  const output = document.querySelector('output');
+  port.onmessage = ({data}) => {
+    if (data?.type !== 'result' || data.id !== '1') return;
+    if (data.error) output.textContent = data.error;
+    else if (data.value?.command === '/stats count') {
+      output.textContent = `共 ${Array.from(data.value.args).length} 个字符`;
+    }
+  };
+  port.postMessage({type:'call', id:'1', action:'take', arguments:{}});
+}
+window.addEventListener('message', connect);
+parent.postMessage({type:'rpi-component-ready',protocol:1}, '*');
+</script>

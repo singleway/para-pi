@@ -8,7 +8,11 @@ use reqwest::{
     redirect, retry,
 };
 use serde_json::{Value, json};
-use work_node_api::api::{DiscoveredProviderModel, ProviderApi};
+use work_node_api::api::{DiscoveredProviderModel, ProviderApi, ProviderDefinition, ProviderModel};
+
+mod validation;
+pub use validation::{DefinitionError, validate_definition};
+pub(crate) use validation::{id_ok, text_ok, valid_list, validate_fields};
 pub use work_node_api::api::{ProviderProbeAction as Request, ProviderProbeOutput as Output};
 
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -151,15 +155,11 @@ fn check_response(response: &Response, request: &Request, sent_key: bool) -> Res
     Ok(())
 }
 
-pub(crate) fn endpoint(
-    api: ProviderApi,
-    base_url: &str,
-    suffix: &str,
-) -> Result<Url, &'static str> {
+fn parse_base_url(base_url: &str) -> Result<Url, &'static str> {
     let (scheme, rest) = base_url.split_once("://").ok_or(INVALID_ENDPOINT)?;
     let authority = rest.split('/').next().unwrap_or_default();
     if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-        || base_url.len() > 2048
+        || base_url.len() > ProviderDefinition::MAX_ENDPOINT_BYTES
         || authority.is_empty()
         || authority.contains('@')
         || base_url.contains(['\\', '?', '#'])
@@ -169,7 +169,15 @@ pub(crate) fn endpoint(
     {
         return Err(INVALID_ENDPOINT);
     }
-    let mut url = Url::parse(base_url).map_err(|_| INVALID_ENDPOINT)?;
+    Url::parse(base_url).map_err(|_| INVALID_ENDPOINT)
+}
+
+pub(crate) fn endpoint(
+    api: ProviderApi,
+    base_url: &str,
+    suffix: &str,
+) -> Result<Url, &'static str> {
+    let mut url = parse_base_url(base_url)?;
     let path = url.path().trim_end_matches('/');
     let path = if path.is_empty() && api == ProviderApi::AnthropicMessages {
         "/v1"
@@ -275,7 +283,7 @@ pub(super) fn collect_header_secrets<'a>(value: &'a str, secrets: &mut Vec<&'a s
 
 fn valid_model_id(id: &str, secrets: &[&str]) -> bool {
     !id.is_empty()
-        && id.len() <= 200
+        && id.len() <= ProviderModel::MAX_TEXT_BYTES
         && id.trim() == id
         && !id.chars().any(|ch| {
             ch.is_control()
@@ -304,12 +312,10 @@ fn model_list(value: &Value, secrets: &[&str], request: &Request) -> Result<Outp
     }
 }
 
-pub(crate) const MAX_TOKEN_LIMIT: u64 = 100_000_000;
 /// Upper bound for a per-million-token model cost rate (USD), matching
 /// `workspace/providers/probe/generation.rs`'s budget rate validation and
 /// llm-gateway's `cost_*_per_million` validation.
 pub(crate) const MAX_MODEL_COST_PER_MILLION: f64 = 1_000_000.0;
-
 #[derive(Clone, Copy)]
 pub(super) enum CapabilityList {
     Thinking,
@@ -356,7 +362,11 @@ fn declared_list(
 }
 
 fn discovered_model(id: &str, entry: &Value, secrets: &[&str]) -> DiscoveredProviderModel {
-    let token_limit = |value: &Value| value.as_u64().filter(|n| (1..=MAX_TOKEN_LIMIT).contains(n));
+    let token_limit = |value: &Value| {
+        value
+            .as_u64()
+            .filter(|n| (1..=ProviderModel::MAX_TOKEN_LIMIT).contains(n))
+    };
     let context_window =
         token_limit(&entry["context_window"]).or_else(|| token_limit(&entry["context_length"]));
     let max_tokens = [

@@ -16,6 +16,8 @@ pub(super) struct Saved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_allow_prompts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_workspace: Option<work_http_component::WebWorkspace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_secret: Option<[u8; 20]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
@@ -125,6 +127,7 @@ pub(super) fn save_scope(path: &Path, scope: CollaborationScope) -> Result<Saved
         web_public_url: None,
         web_trusted_hosts: None,
         web_allow_prompts: None,
+        web_workspace: None,
         totp_secret: None,
         device_name: None,
         collaboration_scope: None,
@@ -177,6 +180,7 @@ pub(super) fn save_with_totp(
         && request.web_public_url.is_none()
         && request.web_trusted_hosts.is_none()
         && request.web_allow_prompts.is_none()
+        && request.web_workspace.is_none()
         && request.login_code_required.is_none()
         && request.device_name.is_none()
     {
@@ -236,6 +240,9 @@ pub(super) fn save_with_totp(
         web_public_url,
         web_trusted_hosts,
         web_allow_prompts,
+        web_workspace: request
+            .web_workspace
+            .or_else(|| previous.as_ref().and_then(|s| s.web_workspace)),
         totp_secret,
         device_name,
     };
@@ -299,6 +306,7 @@ mod tests {
                 web_public_url: None,
                 web_trusted_hosts: None,
                 web_allow_prompts: None,
+                web_workspace: None,
                 login_code_required: None,
                 enrollment_code: None,
                 device_name: None,
@@ -319,6 +327,7 @@ mod tests {
                     web_public_url: None,
                     web_trusted_hosts: None,
                     web_allow_prompts: None,
+                    web_workspace: None,
                     login_code_required: None,
                     enrollment_code: None,
                     device_name: None,
@@ -335,6 +344,7 @@ mod tests {
                 web_public_url: None,
                 web_trusted_hosts: None,
                 web_allow_prompts: None,
+                web_workspace: None,
                 login_code_required: None,
                 enrollment_code: None,
                 device_name: None,
@@ -430,6 +440,7 @@ mod tests {
                         web_public_url: None,
                         web_trusted_hosts: None,
                         web_allow_prompts: None,
+                        web_workspace: None,
                         login_code_required: None,
                         enrollment_code: None,
                         device_name: None,

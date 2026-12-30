@@ -24,11 +24,28 @@ pub(super) struct Panel {
     clock: Entity<Clock>,
     read: Option<(Task<()>, AbortRead)>,
     again: bool,
+    feedback: Option<CommandFeedback>,
+    pub(super) notice: Option<(gpui::SharedString, Task<()>)>,
     scheduled: Option<Task<()>>,
     write: Option<Task<()>>,
     stale: bool,
     error: Option<&'static str>,
 }
+
+// The extension returns both successful changes and warnings as messages.
+// Only a fresh checkpoint can tell us whether the goal strip covers the reply.
+struct CommandFeedback {
+    previous: Option<Goal>,
+    text: String,
+}
+
+impl CommandFeedback {
+    fn remaining(self, current: Option<&Goal>, stale: bool) -> Option<String> {
+        (stale || dialog::unchanged(self.previous.as_ref(), current)).then_some(self.text)
+    }
+}
+
+const GOAL_FEEDBACK_DURATION: Duration = Duration::from_secs(6);
 
 impl Panel {
     pub(super) fn new(cx: &mut Context<Shell>) -> Self {
@@ -40,6 +57,8 @@ impl Panel {
             current: None,
             read: None,
             again: false,
+            feedback: None,
+            notice: None,
             scheduled: None,
             write: None,
             stale: false,
@@ -53,6 +72,8 @@ impl Panel {
         self.current = None;
         self.read = None;
         self.again = false;
+        self.feedback = None;
+        self.notice = None;
         self.scheduled = None;
         self.write = None;
         self.error = None;
@@ -132,6 +153,37 @@ impl Shell {
             })
     }
 
+    fn show_goal_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(GOAL_FEEDBACK_DURATION);
+        let expiry = cx.spawn(async move |shell, cx| {
+            timer.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.composer.goal.notice = None;
+                cx.notify();
+            });
+        });
+        self.composer.goal.notice = Some((text.into(), expiry));
+        cx.notify();
+    }
+
+    pub(super) fn refresh_goal_after_command(
+        &mut self,
+        previous: Option<Goal>,
+        feedback: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer.goal.notice = None;
+        self.composer.goal.feedback = None;
+        if let Some(text) = feedback {
+            if !self.goal_available() || self.composer.goal.write.is_some() {
+                self.show_goal_notice(text, cx);
+                return;
+            }
+            self.composer.goal.feedback = Some(CommandFeedback { previous, text });
+        }
+        self.refresh_goal(cx);
+    }
+
     pub(super) fn refresh_goal(&mut self, cx: &mut Context<Self>) {
         if !self.goal_available() {
             return;
@@ -172,7 +224,13 @@ impl Shell {
                 }
                 if std::mem::take(&mut panel.again) {
                     shell.refresh_goal(cx);
-                } else if panel.current.is_some() {
+                    return;
+                }
+                let feedback = panel
+                    .feedback
+                    .take()
+                    .and_then(|reply| reply.remaining(panel.current.as_ref(), stale));
+                if panel.current.is_some() {
                     // Pick up a pause, clear or revision on another device even
                     // when the session is quiet. Never poll empty sessions.
                     let timer = cx.background_executor().timer(Duration::from_secs(10));
@@ -180,6 +238,9 @@ impl Shell {
                         timer.await;
                         let _ = this.update(cx, |shell, cx| shell.refresh_goal(cx));
                     }));
+                }
+                if let Some(text) = feedback {
+                    shell.show_goal_notice(text, cx);
                 }
             });
         });
@@ -464,9 +525,83 @@ fn start_arguments(title: &str, notes: &str, budget: Option<u64>) -> Option<Stri
     Some(draft)
 }
 
+#[cfg(all(test, feature = "ui-tests"))]
+impl Shell {
+    pub(super) fn set_test_goal_frame(&mut self, phase: work_core::RunPhase) {
+        use crate::data::SessionFrame;
+        use work_core::{
+            AgentDescriptor, CapabilitySet, ConnectionState, RunProjection, TransportIdentity,
+        };
+        self.node = Some(crate::data::Node::column_test_node());
+        let id = self.snapshot.sessions[self.session.unwrap()].id.clone();
+        let mut projection = RunProjection::new(&id);
+        projection.connection = ConnectionState::Online;
+        projection.phase = phase;
+        self.runtime.frame = Some(SessionFrame {
+            session_id: id,
+            history: Default::default(),
+            message_page: Default::default(),
+            projection,
+            settlement: None,
+            access: Some(work_client::SessionAccess {
+                descriptor: AgentDescriptor {
+                    identity: TransportIdentity::new("rpi", None, "rpc"),
+                    capabilities: CapabilitySet::http_default(),
+                },
+                supported_commands: vec![
+                    "prompt".into(),
+                    "get_session_branch".into(),
+                    "execute_command".into(),
+                ],
+                snapshot_limit: true,
+                dialog_reply: false,
+                prompt_content: None,
+            }),
+            dialogs: vec![],
+            pending_resume: false,
+            event: String::new(),
+            tool_call_id: None,
+            thinking_boundary: None,
+            compaction_active: None,
+            output_tokens: None,
+            observed_at: std::time::Instant::now(),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn goal_strip_replaces_success_feedback_but_not_queries_or_warnings() {
+        let active: Goal = serde_json::from_value(serde_json::json!({
+            "id":"goal-1", "title":"check", "status":"active"
+        }))
+        .unwrap();
+        let feedback = |previous| CommandFeedback {
+            previous,
+            text: "message".into(),
+        };
+        assert!(feedback(None).remaining(Some(&active), false).is_none());
+        let mut changed = active.clone();
+        changed.status = Status::Paused;
+        assert!(
+            feedback(Some(active.clone()))
+                .remaining(Some(&changed), false)
+                .is_none()
+        );
+        changed = active.clone();
+        changed.active_ms = Some(1000);
+        assert_eq!(
+            feedback(Some(active.clone()))
+                .remaining(Some(&changed), false)
+                .as_deref(),
+            Some("message")
+        );
+        assert!(feedback(None).remaining(None, false).is_some());
+        assert!(feedback(None).remaining(Some(&active), true).is_some());
+    }
+
     #[test]
     fn goal_timer_and_edit_use_only_the_objective_and_user_options() {
         assert_eq!(duration(7), "7s");

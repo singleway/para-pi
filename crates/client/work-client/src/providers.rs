@@ -2,8 +2,9 @@
 use crate::{ClientError, WorkClient, WorkspaceClient};
 use serde_json::json;
 use work_core::api::{
-    NativeKind, NativeReleaseReport, NativeScope, ProviderCatalog, ProviderExtensionInstall,
-    ProviderExtensionStatus, ProviderMutation, ProviderProbeAction, ProviderProbeOutput,
+    NativeKind, NativeReleaseReport, NativeScope, PROVIDER_AUTH_QUERY, ProviderCatalog,
+    ProviderDirectory, ProviderExtensionInstall, ProviderExtensionStatus, ProviderLogin,
+    ProviderLoginStep, ProviderMutation, ProviderProbeAction, ProviderProbeOutput,
     ProviderProbeRequest, ProviderReceipt, SubscriptionCancel, SubscriptionChallenge,
     SubscriptionExchange, SubscriptionStart,
 };
@@ -23,6 +24,35 @@ fn provider_error(error: ClientError) -> ClientError {
 }
 
 impl WorkClient {
+    pub async fn provider_directory(&self) -> Result<ProviderDirectory, ClientError> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Response {
+            Directory(ProviderDirectory),
+            Legacy(Vec<String>),
+        }
+        let (key, version) = PROVIDER_AUTH_QUERY;
+        let response = self
+            .get(&format!("api/v1/providers/available?{key}={version}"))
+            .await?;
+        Ok(match response {
+            Response::Directory(directory) => directory,
+            Response::Legacy(providers) => ProviderDirectory {
+                providers,
+                oauth: None,
+            },
+        })
+    }
+
+    pub async fn provider_login(
+        &self,
+        request: ProviderLogin,
+    ) -> Result<ProviderLoginStep, ClientError> {
+        self.post("api/v1/providers/subscription/oauth", json!(request))
+            .await
+            .map_err(provider_error)
+    }
+
     pub async fn provider_available(&self) -> Result<Vec<String>, ClientError> {
         self.get("api/v1/providers/available").await
     }
@@ -146,6 +176,33 @@ impl WorkClient {
 }
 
 impl WorkspaceClient {
+    pub async fn provider_directory(&self) -> Result<ProviderDirectory, ClientError> {
+        match self {
+            Self::Remote(client) => client.provider_directory().await,
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            Self::Local(client) => client
+                .node_owner()
+                .provider_directory()
+                .await
+                .map_err(Into::into),
+        }
+    }
+
+    pub async fn provider_login(
+        &self,
+        request: ProviderLogin,
+    ) -> Result<ProviderLoginStep, ClientError> {
+        match self {
+            Self::Remote(client) => client.provider_login(request).await,
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            Self::Local(client) => client
+                .node_owner()
+                .provider_login(request)
+                .await
+                .map_err(Into::into),
+        }
+    }
+
     pub async fn provider_available(&self) -> Result<Vec<String>, ClientError> {
         match self {
             Self::Remote(client) => client.provider_available().await,

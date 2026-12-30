@@ -37,6 +37,7 @@ const SKIP_FILE = (name) =>
 const ALLOW = [
   'com.pirust.rpiwork.transcript-cache.v1',
   'com.pirust.rpiwork.node-resume',
+  'x-rpi-workspace-version',
   'pirust.workrpi.plugin-bearer.v1',
   'WorkrPi-rpi-agent-flow.app',
   'RPI-Work-Android-Updater',
@@ -94,6 +95,8 @@ const FILE_ALLOW = {
   'scripts/ci/daily-release.py': [/workrpi/i, /rpi\s+work/i],
   // test fixtures instantiate the historical archive prefix rpi-work-{version}-{target}.
   'crates/update/work-update/src/native.rs': [/rpi-work-\d/i],
+  // Portal catalog tags use the official wire value "workrpi"; the UI labels it ParaPi.
+  'apps/work-desktop/src/resource_portal.rs': [/["']workrpi["']/i],
 };
 
 // Inert design prototypes are developer artifacts; brand wording and their

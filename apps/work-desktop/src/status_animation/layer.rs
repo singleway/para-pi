@@ -34,13 +34,15 @@ struct Slot {
 }
 
 impl Slot {
-    fn paint(&self, now: Instant, window: &mut Window, cx: &App) {
+    fn paint(&self, now: Option<Instant>, window: &mut Window, cx: &App) {
         let millis = match self.mark {
             Mark::SessionSpinner => 900,
             Mark::ToolSpinner => 800,
             Mark::ProgressDot => 1500,
         };
-        let phase = animation_phase(now - self.start, Duration::from_millis(millis));
+        let phase = now.map_or(0.5, |now| {
+            animation_phase(now - self.start, Duration::from_millis(millis))
+        });
         window.with_content_mask(Some(self.clip.clone()), |window| {
             if matches!(self.mark, Mark::ProgressDot) {
                 window.paint_quad(
@@ -101,7 +103,11 @@ impl Layer {
         .flex_none()
     }
 
-    pub(in crate::shell) fn overlay(&self, clock: &Entity<Clock>) -> impl IntoElement + use<> {
+    pub(in crate::shell) fn overlay(
+        &self,
+        clock: &Entity<Clock>,
+        animate: bool,
+    ) -> impl IntoElement + use<> {
         let layer = self.clone();
         let clock = clock.clone();
         canvas(
@@ -113,11 +119,13 @@ impl Layer {
                 }
                 #[cfg(all(test, feature = "ui-tests"))]
                 layer.paints.set(layer.paints.get() + 1);
-                let now = cx.background_executor().now();
+                let now = animate.then(|| cx.background_executor().now());
                 for slot in slots.iter() {
                     slot.paint(now, window, cx);
                 }
-                clock.update(cx, |clock, cx| clock.request(None, window, cx));
+                if animate {
+                    clock.update(cx, |clock, cx| clock.request(None, window, cx));
+                }
             },
         )
         .absolute()

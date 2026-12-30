@@ -253,6 +253,25 @@ impl Archive {
     }
 
     fn validate_contents(&self) -> Result<(), String> {
+        for item in &self.manifest.contributions {
+            if let crate::Contribution::Ui {
+                action: Some(crate::UiAction::RunCommand { target }),
+                ..
+            } = item
+                && !self.inspector.as_ref().is_some_and(|bundle| {
+                    bundle.html(target).is_some()
+                        && bundle
+                            .actions()
+                            .values()
+                            .any(|action| action.capability == crate::TAKE_SLASH_COMMAND)
+                })
+            {
+                return Err(format!(
+                    "Command target {target} requires an interactive panel with {}",
+                    crate::TAKE_SLASH_COMMAND
+                ));
+            }
+        }
         let mut claimed = BTreeSet::new();
         for resource in &self.manifest.resources {
             match &resource.source {

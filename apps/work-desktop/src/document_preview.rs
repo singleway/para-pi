@@ -111,6 +111,13 @@ pub(super) struct Document {
     limited: bool,
 }
 
+impl Document {
+    /// Only the project reader may add styles, before the page is shared with a view.
+    pub(super) fn html_mut(&mut self) -> Option<&mut String> {
+        Some(&mut Arc::get_mut(self.web.as_mut()?)?.html)
+    }
+}
+
 #[cfg(all(test, feature = "ui-tests"))]
 impl Document {
     // GPUI test windows have no native handle for a sandboxed WebView.
@@ -335,6 +342,24 @@ impl Mount {
     }
 }
 
+// GPUI's PopupMenu takes focus in the deferred drawing pass. Check the final
+// dispatch tree when mounting, including for cached rows and tab menus. Empty
+// bounds hide the native child without reloading the document on dismissal.
+pub(in crate::shell) fn document_bounds(
+    window: &Window,
+    bounds: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Bounds<gpui::Pixels> {
+    if window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("PopupMenu"))
+    {
+        Default::default()
+    } else {
+        bounds
+    }
+}
+
 impl RenderOnce for WebDocument {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
@@ -422,7 +447,7 @@ impl RenderOnce for WebDocument {
                             if let Some(mount) = mount.upgrade()
                                 && let Some(view) = &mount.read(cx).view
                             {
-                                view.mount(window, bounds);
+                                view.mount(window, document_bounds(window, bounds));
                             }
                         });
                     },

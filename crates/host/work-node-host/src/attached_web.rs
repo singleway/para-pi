@@ -7,7 +7,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use work_http_component::WebAccess;
+use work_http_component::{WebAccess, WebWorkspace};
 use work_node_service::{HttpServer, ServerConfig};
 
 const POLL: Duration = Duration::from_millis(50);
@@ -21,9 +21,22 @@ pub(crate) struct Settings {
     pub password_digest: Option<[u8; 32]>,
     pub trusted_hosts: Vec<String>,
     pub allow_prompts: bool,
+    pub workspace: WebWorkspace,
 }
 
 impl Settings {
+    pub fn authenticated(&self) -> bool {
+        self.password_digest.is_some()
+    }
+
+    fn grant(&self) -> WebWorkspace {
+        if self.authenticated() {
+            self.workspace
+        } else {
+            WebWorkspace::Off
+        }
+    }
+
     pub fn prompts_enabled(&self) -> bool {
         self.allow_prompts && self.password_digest.is_some()
     }
@@ -129,6 +142,7 @@ fn supervise(
     // Keep the control executor through child restarts. LocalGuard drains it
     // before workspace shutdown, including operations accepted by a prior child.
     let mut control = None;
+    let mut grant = (WebWorkspace::Off, false);
     let mut process: Option<Process> = None;
     let mut revision = 0;
     loop {
@@ -155,12 +169,24 @@ fn supervise(
                     }
                 }
                 revision = next_revision;
+                // Retire the credential with its grant. A downgraded child must never
+                // inherit a listener that still admits the previous workspace scope.
+                let next = desired
+                    .as_ref()
+                    .and_then(|settings| settings.as_ref().ok())
+                    .map_or((WebWorkspace::Off, false), |s| {
+                        (s.grant(), s.prompts_enabled())
+                    });
+                if grant != next {
+                    drop(control.take());
+                    grant = next;
+                }
                 if let Some(settings) = desired {
                     match settings.and_then(|settings| {
                         let listener = settings.listener()?;
                         let (server, token) = match &mut control {
                             Some(control) => control,
-                            slot @ None => slot.insert(start_control(workspace, node_id)?),
+                            slot @ None => slot.insert(start_control(workspace, node_id, grant)?),
                         };
                         Process::spawn(workspace, server, token, &settings, listener)
                     }) {
@@ -190,6 +216,7 @@ fn supervise(
 fn start_control(
     workspace: &crate::NodeConnection,
     node_id: &str,
+    grant: (WebWorkspace, bool),
 ) -> Result<(HttpServer, String), String> {
     let failure = "无法启动 rpi-web 的本机控制入口，请重试。";
     let token = work_node_service::random_secret().map_err(|_| failure)?;
@@ -202,8 +229,21 @@ fn start_control(
         web_proxy: false,
         allow_sharing: false,
     };
-    let server = HttpServer::start_observer_control(workspace.clone(), config, token.clone())
-        .map_err(|_| failure)?;
+    // Explicit, local opt-ins only. A saved management grant alone cannot
+    // expand into project administration or access to global package metadata.
+    let options = work_node_service::BrowserOptions {
+        project_management: std::env::var("PARA_PI_WEB_PROJECT_MANAGEMENT").as_deref() == Ok("1"),
+        resource_catalog: std::env::var("PARA_PI_WEB_RESOURCE_CATALOG").as_deref() == Ok("1"),
+    };
+    let server = HttpServer::start_browser_control_with_options(
+        workspace.clone(),
+        config,
+        token.clone(),
+        grant.0,
+        grant.1,
+        options,
+    )
+    .map_err(|_| failure)?;
     Ok((server, token))
 }
 
@@ -333,12 +373,16 @@ impl Process {
             .env("RPI_WEB_DESKTOP_TOKEN", token)
             .env_remove("RPI_WEB_DESKTOP_PASSWORD_DIGEST")
             .env_remove("RPI_WEB_DESKTOP_ALLOW_PROMPTS")
+            .env_remove("RPI_WEB_DESKTOP_WORKSPACE")
             .env("RPI_WEB_ALLOWED_HOSTS", settings.trusted_hosts.join(","))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         if let Some(digest) = &settings.password_digest {
             command.env("RPI_WEB_DESKTOP_PASSWORD_DIGEST", hex_digest(digest));
+            if settings.grant() != WebWorkspace::Off {
+                command.env("RPI_WEB_DESKTOP_WORKSPACE", "1");
+            }
             if settings.prompts_enabled() {
                 command.env("RPI_WEB_DESKTOP_ALLOW_PROMPTS", "1");
             }

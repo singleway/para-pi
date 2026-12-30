@@ -18,6 +18,8 @@ use crate::data::NodeAuthorization;
 
 #[path = "node_share/invitations.rs"]
 mod invitations;
+#[path = "node_share/scope.rs"]
+mod scope;
 use invitations::Invitations;
 
 const LOGIN_QR_SIDE: u32 = 288;
@@ -501,10 +503,12 @@ impl Shell {
     }
 
     pub(super) fn open_share_invitations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.relay_available() {
+        if !self.is_local_workbench() {
             return;
         }
-        self.show_node_share(window, cx);
+        // Opening a scoped share must never mint a separate full-access QR.
+        self.reset_node_share();
+        self.node_share.open = true;
         self.select_share_invitations(true, window, cx);
     }
 
@@ -665,7 +669,8 @@ impl Shell {
         let ready = share.ready.is_some();
         let background = share.is_background();
         let configurable = !background && self.is_local_workbench();
-        let invitations_available = configurable && self.relay_available();
+        let invitations_available =
+            configurable && (self.relay_available() || share.invitations.is_some());
         let invitations = share
             .invitations
             .as_ref()
@@ -712,21 +717,60 @@ impl Shell {
         } else {
             self.tr("扫码连接本机", "Connect to This Computer")
         };
+        // The scroll container measures its contents before laying out the text.
+        // Reserve the available width for the message beside the fixed-size icon.
+        let success = share.redeemed.is_some();
+        let summary = div()
+            .flex()
+            .w_full()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .when(success, |row| {
+                row.child(crate::icons::icon("check", 16., palette.success))
+            })
+            .child(
+                self.text(
+                    summary,
+                    13.,
+                    if success {
+                        palette.success
+                    } else {
+                        palette.muted
+                    },
+                )
+                .flex_1()
+                .min_w_0()
+                .when(success, |text| text.font_weight(FontWeight::MEDIUM))
+                .debug_selector(|| "node-share-summary".into()),
+            );
         let contents = div()
             .flex()
             .flex_none()
             .flex_col()
+            .w_full()
             .min_w_0()
             .gap_3()
-            .child(div().flex().items_center().gap_2()
-                .when(share.redeemed.is_some(), |row| row.child(crate::icons::icon("check", 16., palette.success)))
-                .child(self.text(summary, 13.0, if share.redeemed.is_some() { palette.success } else { palette.muted }).min_w_0()))
+            .child(summary)
             .when_some(share.redeemed.as_ref(), |dialog, receipt| {
                 if let Some(id) = &receipt.binding_id {
-                    dialog.child(self.text(format!("{} · {}",self.tr("已签发设备凭据","Device credential issued"), id.get(..8).unwrap_or(id)),15.,palette.text))
-                        .child(self.text(self.tr("请在手机确认保存结果。若保存失败，请撤销对应 ID 后重新绑定。","Check the phone for the save result. If saving failed, revoke this ID and pair again."),13.,palette.muted))
+                    let issued = self.tr("已签发设备凭据", "Device credential issued");
+                    let hint = self.tr(
+                        "请在手机确认保存结果。若保存失败，请撤销对应 ID 后重新绑定。",
+                        "Check the phone for the save result. If saving failed, revoke this ID and pair again.",
+                    );
+                    dialog
+                        .child(self.text(format!("{issued} · {}", id.get(..8).unwrap_or(id)), 15., palette.text)
+                            .flex_none().debug_selector(|| "node-share-credential".into()))
+                        .child(self.text(hint, 13., palette.muted)
+                            .flex_none().debug_selector(|| "node-share-save-hint".into()))
                 } else {
-                    dialog.child(self.text(if share.allow_relay {self.tr("已登录，未签发外网凭据。请检查手机与漫游状态。","Signed in without a roaming credential. Check the phone and roaming settings.")}else{self.tr("已登录。","Signed in.")},14.,palette.text))
+                    let message = if share.allow_relay {
+                        self.tr("已登录，未签发外网凭据。请检查手机与漫游状态。", "Signed in without a roaming credential. Check the phone and roaming settings.")
+                    } else {
+                        self.tr("已登录。", "Signed in.")
+                    };
+                    dialog.child(self.text(message, 14., palette.text).flex_none())
                 }
             })
             .when_some(share.ready.as_ref().filter(|_|share.redeemed.is_none()), |dialog, (address, code,expiry)| {
@@ -800,6 +844,7 @@ impl Shell {
                             false,
                         )
                         .tab_index(0)
+                        .debug_selector(|| "dismiss-node-pairing".into())
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.close_node_share(window, cx)),
                         ),
@@ -910,11 +955,7 @@ impl Shell {
             .flex_col()
             .gap_3()
             .p(px(20.0))
-            .rounded(px(16.0))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.bg)
-            .shadow_lg()
+            .map(|panel| palette.dialog_surface(panel))
             .child(
                 self.text(title, 17.0, palette.text)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -956,10 +997,12 @@ impl Shell {
                     } else {
                         "node-share-content"
                     })
+                    .w_full()
                     .flex_auto()
                     .min_h_0()
                     .min_w_0()
                     .overflow_y_scroll()
+                    .when_some(invitations, |body, inv| body.track_scroll(&inv.scroll))
                     .child(contents),
             )
             .children(actions);
@@ -1127,6 +1170,70 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::{MobileAuthorization, NodeCode, Qr, authorization_payload, parse_node_code};
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn qr_success_keeps_status_above_device_details(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            Workbench,
+            data::Snapshot,
+            shell::{Shell, settings::Locale},
+        };
+        use gpui::{prelude::*, px, size};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            Workbench::root(view, window, cx)
+        });
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.open_settings(window, cx);
+                shell.node_share.open = true;
+                shell.node_share.allow_relay = true;
+                shell.node_share.redeemed = Some(super::Redeemed {
+                    binding_id: Some("12345678abcdef".into()),
+                });
+                shell.node_share.scope.focus(window);
+                cx.notify();
+            });
+            view
+        });
+        for (width, locale) in [
+            (1092., Locale::ZhCn),
+            (360., Locale::ZhCn),
+            (360., Locale::EnUs),
+        ] {
+            cx.simulate_resize(size(px(width), px(720.)));
+            cx.update(|_, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.preferences.locale = locale;
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            let status = cx.debug_bounds("node-share-summary").unwrap();
+            let credential = cx.debug_bounds("node-share-credential").unwrap();
+            let hint = cx.debug_bounds("node-share-save-hint").unwrap();
+            let close = cx.debug_bounds("dismiss-node-pairing").unwrap();
+            assert!(
+                status.size.width >= px(120.) && status.size.height <= px(32.),
+                "{status:?}"
+            );
+            assert!(status.bottom() <= credential.top() && credential.bottom() <= hint.top());
+            assert!(hint.bottom() <= close.top() && close.right() <= px(width));
+        }
+        let close = cx.debug_bounds("dismiss-node-pairing").unwrap().center();
+        cx.simulate_click(close, Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(!view.read(cx).node_share.open));
+    }
 
     #[test]
     fn authenticator_qr_scans_at_common_display_scales() {

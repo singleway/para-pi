@@ -5,6 +5,8 @@ use super::resources::{conflict, digest, immutable, invalid, plain_directory};
 use super::{LocalError, LocalWorkspace, Path, PathBuf, WorkspaceError};
 use futures_util::StreamExt;
 mod accelerator;
+mod plugin_dependencies;
+pub(super) use plugin_dependencies::PreparedDependency;
 mod download;
 #[cfg(test)]
 mod tls_tests;
@@ -34,7 +36,7 @@ use work_node_api::api::{PortalDownloadProgress as Progress, portal_failure as f
 const PROVIDER: &str = "rpi-provider";
 const LEGACY_PROVIDERS: &str = "rpi-providers";
 const PROVIDER_PACKAGES: &[&str] = &[PROVIDER, LEGACY_PROVIDERS];
-const PROVIDERS_REPO: &str = "https://github.com/pi-rust/rpi-extension";
+const EXTENSIONS_REPO: &str = "https://github.com/pi-rust/rpi-extension";
 
 const MAX_JSON: usize = 1024 * 1024;
 const MAX_LIBRARY: u64 = 128 * 1024 * 1024;
@@ -335,7 +337,7 @@ fn extension_cdn(
     network: Option<&NetworkSettings>,
 ) -> Result<Option<Url>, WorkspaceError> {
     let url = |key| network.map_or_else(|| optional_url(key), |network| network.url(key));
-    if PROVIDER_PACKAGES.contains(&request.name.as_str()) && request.repository == PROVIDERS_REPO {
+    if PROVIDER_PACKAGES.contains(&request.name.as_str()) && request.repository == EXTENSIONS_REPO {
         if let Some(provider) =
             network.and_then(|settings| settings.url_override("PARA_PI_PROVIDER_CDN_URL"))
         {
@@ -1226,7 +1228,7 @@ impl LocalWorkspace {
         let package: PortalPackage =
             fetch_portal("extension", Some(PROVIDER), &[], network.as_ref()).await?;
         if package.name != PROVIDER
-            || package.repository != PROVIDERS_REPO
+            || package.repository != EXTENSIONS_REPO
             || package.kind != "extension"
             || package.build_mode != "prebuilt"
         {
@@ -1237,7 +1239,7 @@ impl LocalWorkspace {
         let request = PortalInstall {
             name: PROVIDER.into(),
             version: package.version,
-            repository: PROVIDERS_REPO.into(),
+            repository: EXTENSIONS_REPO.into(),
             scope: NativeScope::Global,
             kind: Some(NativeKind::Extension),
             trusted: true,

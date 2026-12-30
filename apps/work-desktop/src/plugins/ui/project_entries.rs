@@ -139,7 +139,7 @@ impl Shell {
                 ));
                 let palette = self.palette;
                 self.navigation_control(
-                    self.button_frame(element.clone()),
+                    self.selectable_button(element.clone(), selected),
                     self.plugin_keyboard_enabled(UiSlot::SidebarEntries),
                 )
                 .debug_selector(|| element.to_string())
@@ -147,8 +147,6 @@ impl Shell {
                 .justify_start()
                 .pl(px(22.))
                 .gap_2()
-                .hover(move |s| s.bg(palette.hover))
-                .when(selected, |s| s.bg(palette.hover))
                 .child(crate::icons::icon("message-circle", 13., palette.muted))
                 .child(self.text(item.title.clone(), 12., palette.text).truncate())
                 .on_click(cx.listener(move |shell, _, window, cx| {

@@ -133,7 +133,11 @@ Declare up to 16 top-level `dependencies` with exact kind and name, Cargo SemVer
 }
 ```
 
-Matching archive resources can satisfy version ranges. A digest-pinned dependency also in resources must use a global reference with that hash. External dependencies come from the local global catalog. Managed records need matching content. Legacy installs need readable versions and pinned digests. Desktop and CLI report missing, incompatible and mismatched external items before installing bundled resources. Resolve them through the native manager. Select resources separately for each project or session.
+Matching archive resources can satisfy version ranges. A digest-pinned dependency also in resources must use a global reference with that hash. External dependencies come from the local global catalog. Managed records need matching content. Legacy installs need readable versions and pinned digests. The desktop review and installed list display the plugin version, `engines.work` and current ParaPi version.
+
+Desktop and CLI check the host range and panel capabilities before installation. After approval, they reuse verified global resources and fetch missing compatible prebuilt releases from the official catalog. Extensions come from `pi-rust/rpi-extension` and packages from `pi-rust/rpi-package`. Bundle a skill with the plugin or specify a collection such as `"bundle": "rpi-skills-rpi"` on a `skill` dependency. ParaPi selects just `skills/<name>` from the matching `pi-rust/rpi-skills` release. Standalone external skills without a collection must already be installed. Set `engines.work` to require a host that understands any new fields.
+
+Conflicting global resources, digest mismatches and incompatible current catalog versions block installation. ParaPi stages downloads before making changes and checks installed resources again before registering the plugin. After a partial native write, retry the same archive to reuse successful installations. Select resources separately for each project or session.
 
 ## Project and session icons
 
@@ -168,6 +172,7 @@ Install with `para-pi install ./review-workbench-ui.tar` or import in the deskto
 | `browser.menu` | Browser menu | `openPanel` targeting an owned panel |
 | `inspector.menu` | Right pane menu with pinning |
 | `composer.actions`, `composer.controls`, `composer.footer.items` | Toolbar actions, panel or draft controls and footer. Metrics require session scope. |
+| `composer.commands` | Use `title` for the slash command and `text` for its description. Supports `icon`, `scope`, `order`, `when` and the actions `openPanel`, `openSettings` and `runCommand`. |
 | `composer.completions` | Set `title` to the token and `text` to an optional description. Supports `scope`, `order` and `when`. |
 | `settings.menu.items`, `settings.sections` | Navigation and searchable toggle/choice settings |
 | `session.row.menu`, `session.title.view` | Selected session row or View menu with optional session |
@@ -204,7 +209,7 @@ Add this entry to `contributions` in `plugin.json`. Clicking the column chart op
 }
 ```
 
-`sidebar.rail.actions` requires `icon`. On `composer.actions`, `icon` is optional. For example, `"icon": "workflow"` displays a branch diagram in a 28 px button with `title` on hover. Omit `text` and `metric` for icon buttons. The desktop sets the size and theme color. The installer and desktop must support the chosen slot and icon. Omit the composer icon on older hosts.
+`sidebar.rail.actions` requires `icon`. Actions in `composer.actions` and `composer.footer.items` can optionally include an icon. For example, `"icon": "workflow"` displays a branch diagram in a 28 px toolbar button or a 24 px footer button with `title` on hover. Icon buttons require `action` and must omit `text` and `metric`. The desktop sets the size and theme color. The installer and desktop must support the chosen slot and icon. Omit the composer icon on older hosts.
 
 ### Nested slots
 
@@ -239,12 +244,31 @@ Map action IDs to capabilities under `actions` for all tabs in the bundle. Devic
 - `desktop.insertDraft` appends up to 4096 bytes from `{"text":"…"}` and returns `{"inserted":true}` for the user to edit and send.
 - `desktop.usageNodes` takes `{}` and lists available IDs and names. `desktop.queryUsage` takes `nodeId`, inclusive `startMs` and exclusive `endMs` in Unix milliseconds. Check `sessions`, `incompleteSessions`, `skippedRecords` and `truncated`. Rows include session, project, requests and available provider, model, input/output, cache, tokens and recorded cost fields. Missing measures are omitted. [Dashboard](../../examples/work-plugin-token-usage/README.md)
 - `desktop.queryUsageEntries` takes `nodeId`, `startMs`, `endMs`, optional `cursor` and optional `limit` (1–128, default 128).
+- `desktop.readToolDefinitionUsage` requires `localOnly: true` and `{}`. It returns `{sessionId,count,estimatedTokens}` for the selected local session. The estimate covers active names, descriptions and parameter schemas. Missing, partial, mixed-generation or oversized catalogs (over 128 entries) yield a null estimate. No raw schemas or tool execution rights are returned.
+- `desktop.readExtensionHistory` reads local cross-session records. Pass `{extension, watch?, startMs?, endMs?, after?, sinceMs?, cursor?}`. Omit times for settings and revision. The half-open interval spans up to 366 days. `watch` requests invalidation via the `extensionHistory` host state field on changes to `revision`.
+- `desktop.setExtensionCollection` takes `{extension,history,context}` with two boolean settings. A separate grant permits atomic replacement of `collection.json` in the extension export directory.
+- `desktop.readExtensionSnapshot` requires `localOnly: true`. Pass `{ "extension": "name" }` for an extension listed in `dependencies`. The host selects the current local session and returns `{sessionId, value}`. A missing snapshot has a null value.
 - `desktop.storage.get` takes `{key}` and returns `{found, value}`. A missing key has `found: false` and `value: null`. `desktop.storage.set` atomically replaces a JSON value with `{key, value}` and returns `{stored: true}`. `desktop.storage.delete` takes `{key}` and returns `{deleted}` indicating whether the key existed.
 - Session-only `desktop.readSessionTrace` takes `{}` for the latest page or a same-panel cursor for older messages. Check native-order `messages`, nullable `nextCursor`, `olderUnavailable` and truncated previews.
 - Session-only `desktop.readLangfuseTrace` takes `type` of `traces`, `observations` with `traceId`, or `detail` with trace and observation IDs. Continue the same query with its cursor. The node reads `langfuse-read.json`, verifies ownership and queries Langfuse v2 read-only.
 - Node actions like `node.sharing.read` require an enabled, authorized component with digest-aware invocation. Existing node auth and local restrictions apply.
 
 The [desktop plugin SDK and host API guide](../../crates/foundation/work-plugin-api/sdk/README.md) documents the individual grants, arguments and limits for files, Git, background tests, HTTPS, model requests, tool state and notices.
+
+#### Executable slash commands
+
+Declare commands in `plugin.json` under `contributions`. Use up to 24 bytes of lowercase ASCII letters, digits and hyphens, starting with a letter. Separate subcommands by single spaces using the completion token syntax. One plugin may declare several subcommands under a root. Built-ins, native session commands and prompt templates take priority. Two plugins cannot register the same root.
+
+```json
+[
+  {"type":"ui","slot":"composer.commands","scope":"project","id":"open","title":"/stats","action":{"type":"openPanel","target":"tools"}},
+  {"type":"ui","slot":"composer.commands","scope":"project","id":"count","title":"/stats count","action":{"type":"runCommand","target":"tools"}}
+]
+```
+
+`openPanel` and `openSettings` navigate to an in-scope target owned by the same plugin. `runCommand` opens a fresh interactive `inspector.tabs` panel. Declare `"take":{"capability":"desktop.takeSlashCommand"}` in the `actions` of `panels/component.json`. This requires a separate user grant at installation. Existing grants do not include it. After the panel is ready, `await work.call('take', {})` returns `{command:"/stats count",args:"hello"}` once, or `null` if no command is pending. Arguments are limited to one line of up to 4096 UTF-8 bytes. A session switch, unmount, revocation or registration change invalidates a pending command.
+
+Show results in the panel. Notifications, files, networking and session operations retain their separate grant requirements. Commands do not send input to a model automatically. Dynamic suggestions from `desktop.setComposerCompletions` cannot grant execution rights. See the [text statistics example](../../examples/work-plugin-commands/plugin.json). Older hosts do not recognize this slot. Set `engines.work` to require a host release with this feature when publishing.
 
 #### Composer completions
 
@@ -333,10 +357,17 @@ Declare and grant each storage operation separately. The host derives the namesp
 
 #### Live host state
 
+`desktop.storage.get/set/delete` accept optional `scope: "panel"` for memory local to one panel document. Up to 32 keys use the same key and value limits as device storage. This state survives webview suspension on blur and expires on document close or replacement. Permissions are rechecked and subscriptions, handles and in-flight calls do not survive suspension.
+
+Both actions require `localOnly` and a declared extension dependency. The extension owns the exported `stats.db` with `user_version=1`, `panel_events(seq,at_ms,session_id,body)` and `panel_events_time(at_ms,seq)`. Return up to 128 records and about 48 KiB per page. Continue the same window with `nextCursor`, which fixes the upper revision. Pass the previous `revision` as `after` and previous end time as `sinceMs` for sliding reads. Publish only JSON summaries intended for sharing. Panels cannot pass paths or SQL.
+
+Extensions can atomically publish a JSON object of up to 32 KiB at `$RPI_CODING_AGENT_DIR/extension-snapshots-v1/<extension digest>/<session digest>.json` (default agent root `~/.rpi/agent`). Both digests are lowercase SHA-256 hex of the UTF-8 identifier. Every authorized panel declaring the dependency can read the selected session’s export. Omit credentials, headers and raw messages. Panel arguments cannot select a path or another session.
+
 Declare and authorize each subscription. Send `{"subscribe":true}` for `{field,value,subscribed}` and receive `{type:"hostState",field,value}` changes. False reads and unsubscribes. Subscriptions end on closure or revocation.
 
 | Capability | Window projection |
 | --- | --- |
+| `desktop.observeContext` | `context` with `sessionId`, `local`, `tokens`, `window`, `percent`, `threshold` and `estimated`. Missing numbers are null. No selection returns null. |
 | `desktop.observeSession` | `session` identity, project, title, activity and archive state or null |
 | `desktop.observeWorkspace` | `workspace` connection, `local` flag (optional on older hosts), node and project |
 | `desktop.observeChat` | `chat` with up to 12 loaded user/assistant messages, ID, role and 768 bytes of text each |

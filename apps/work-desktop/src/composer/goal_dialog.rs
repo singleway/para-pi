@@ -46,7 +46,7 @@ fn token_limit(text: &str) -> Result<Option<u64>, ()> {
         .ok_or(())
 }
 
-fn unchanged(expected: Option<&Goal>, current: Option<&Goal>) -> bool {
+pub(super) fn unchanged(expected: Option<&Goal>, current: Option<&Goal>) -> bool {
     match (expected, current) {
         (None, None) => true,
         (Some(a), Some(b)) => a.matches(b),
@@ -718,14 +718,8 @@ mod tests {
     #[cfg(feature = "ui-tests")]
     #[gpui::test]
     fn only_a_synced_idle_goal_session_can_start_or_replace(cx: &mut gpui::TestAppContext) {
-        use crate::{
-            data::{Node, SessionFrame, Snapshot},
-            shell::composer_commands::SessionCatalog,
-        };
-        use work_core::{
-            AgentDescriptor, CapabilitySet, ConnectionState, RunPhase, RunProjection,
-            TransportIdentity,
-        };
+        use crate::{data::Snapshot, shell::composer_commands::SessionCatalog};
+        use work_core::RunPhase;
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::updates::Updates::initialize(vec![], cx);
@@ -746,40 +740,7 @@ mod tests {
             shell.update(cx, |s, cx| {
                 s.open_goal_dialog(w, cx);
                 assert!(!s.ready_to_start_goal());
-                let id = s.snapshot.sessions[s.session.unwrap()].id.clone();
-                s.node = Some(Node::column_test_node());
-                let mut projection = RunProjection::new(&id);
-                projection.connection = ConnectionState::Online;
-                projection.phase = RunPhase::Ready;
-                s.runtime.frame = Some(SessionFrame {
-                    session_id: id,
-                    history: Default::default(),
-                    message_page: Default::default(),
-                    projection,
-                    settlement: None,
-                    access: Some(work_client::SessionAccess {
-                        descriptor: AgentDescriptor {
-                            identity: TransportIdentity::new("rpi", None, "rpc"),
-                            capabilities: CapabilitySet::http_default(),
-                        },
-                        supported_commands: vec![
-                            "prompt".into(),
-                            "get_session_branch".into(),
-                            "execute_command".into(),
-                        ],
-                        snapshot_limit: true,
-                        dialog_reply: false,
-                        prompt_content: None,
-                    }),
-                    dialogs: vec![],
-                    pending_resume: false,
-                    event: String::new(),
-                    tool_call_id: None,
-                    thinking_boundary: None,
-                    compaction_active: None,
-                    output_tokens: None,
-                    observed_at: std::time::Instant::now(),
-                });
+                s.set_test_goal_frame(RunPhase::Ready);
                 assert!(!s.ready_to_start_goal());
                 s.composer.slash_catalog = SessionCatalog::with_goal();
                 assert!(s.ready_to_start_goal());

@@ -199,6 +199,33 @@ fn desktop_inspector_bundle_is_bound_to_the_archive_and_only_claims_its_entries(
         builder.into_inner().unwrap()
     };
     let host = "0.1.37";
+    let mut metrics: serde_json::Value = serde_json::from_slice(component).unwrap();
+    for local in [true, false] {
+        metrics["actions"] = serde_json::json!({
+            "usage": {"capability":"desktop.readToolDefinitionUsage", "localOnly":local}
+        });
+        let bytes = build(plugin, &serde_json::to_vec(&metrics).unwrap(), html, false);
+        assert_eq!(Archive::parse(&bytes, host).is_ok(), local);
+    }
+    let mut snapshots: serde_json::Value = serde_json::from_slice(component).unwrap();
+    snapshots["actions"] = serde_json::json!({
+        "read": {"capability":"desktop.readExtensionSnapshot", "localOnly":true},
+        "window": {"capability":"desktop.observeContext"}
+    });
+    let check = |manifest: &[u8], config: &serde_json::Value| {
+        Archive::parse(
+            &build(manifest, &serde_json::to_vec(config).unwrap(), html, false),
+            host,
+        )
+    };
+    assert!(check(plugin, &snapshots).is_err());
+    let mut declared: serde_json::Value = serde_json::from_slice(plugin).unwrap();
+    declared["dependencies"] =
+        serde_json::json!([{"kind":"extension", "name":"sample", "version":"^1.0"}]);
+    let declared = serde_json::to_vec(&declared).unwrap();
+    check(&declared, &snapshots).unwrap();
+    snapshots["actions"]["read"]["localOnly"] = serde_json::json!(false);
+    assert!(check(&declared, &snapshots).is_err());
     let mut left: serde_json::Value = serde_json::from_slice(plugin).unwrap();
     left["contributions"][0]["slot"] = serde_json::json!("sidebar.rail.actions");
     left["contributions"][0]["icon"] = serde_json::json!("clock");
@@ -522,4 +549,29 @@ fn project_worker_controls_require_a_project_panel_and_separate_grants() {
         true,
         true
     ));
+}
+
+#[test]
+fn command_archive_requires_a_matching_interactive_target_and_explicit_permission() {
+    let plugin = include_bytes!("../../../../examples/work-plugin-commands/plugin.json");
+    let component = include_str!("../../../../examples/work-plugin-commands/panels/component.json");
+    let html = include_bytes!("../../../../examples/work-plugin-commands/panels/tools.html");
+    let parse = |component: Option<&str>| {
+        let mut tar = tar::Builder::new(Vec::new());
+        add(&mut tar, "plugin.json", plugin);
+        if let Some(component) = component {
+            add(&mut tar, "panels/component.json", component.as_bytes());
+            add(&mut tar, "panels/tools.html", html);
+        }
+        Archive::parse(&tar.into_inner().unwrap(), "0.1.91")
+    };
+    assert!(parse(None).is_err());
+    assert!(
+        parse(Some(
+            &component.replace("desktop.takeSlashCommand", "desktop.notify")
+        ))
+        .is_err()
+    );
+    let archive = parse(Some(component)).unwrap();
+    assert!(archive.inspector_bundle().unwrap().is_interactive("tools"));
 }

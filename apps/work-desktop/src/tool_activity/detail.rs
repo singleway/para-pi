@@ -12,9 +12,7 @@ impl Shell {
         let palette = &self.palette;
         div()
             .min_w_0()
-            .rounded(px(5.0))
-            .border_1()
-            .border_color(palette.line)
+            .rounded(px(6.0))
             .bg(palette.subtle)
             .px_2()
             .py_1()
@@ -143,7 +141,11 @@ impl Shell {
             progress,
             progress
                 .into_iter()
-                .map(|progress| progress.render(self, Default::default()).into_any_element())
+                .map(|progress| {
+                    progress
+                        .render(self, work_plugin_api::ToolProgressStyle::Bar)
+                        .into_any_element()
+                })
                 .collect(),
             cx,
         );
@@ -447,7 +449,7 @@ impl Shell {
             .min_w_0()
             .gap_1()
             .border_b_1()
-            .border_color(palette.line)
+            .border_color(palette.divider)
             .children(tabs.into_iter().map(|tab| {
                 let label = match tab {
                     Tab::Result => self.tr("结果", "Result"),
@@ -464,7 +466,7 @@ impl Shell {
                     .rounded_b(px(0.0))
                     .border_0()
                     .border_b_2()
-                    .when(selected, |button| button.border_color(palette.text))
+                    .when(selected, |button| button.border_color(palette.focus))
                     .hover(move |button| button.bg(palette.hover))
                     .child(self.text(
                         label,

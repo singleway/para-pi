@@ -25,7 +25,7 @@ use work_node_api::api::{
 
 mod legacy_extensions;
 mod plugin_install;
-mod skill_import;
+pub(super) mod skill_import;
 
 fn installed_global_extension(catalog: &NativeCatalog, name: &str) -> bool {
     catalog.resources.iter().any(|entry| {

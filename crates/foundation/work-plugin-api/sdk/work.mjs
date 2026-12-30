@@ -1,4 +1,10 @@
 // ParaPi panel protocol 1. The host grants actions from component.json.
+// Match the native bridge's concurrent request limit, including cleanup calls.
+const MAX_PENDING_REQUESTS = 8;
+const REQUEST_TIMEOUT_MS = 240000;
+const EARLY_EVENT_LIMIT = 64;
+const STREAM_POLL_MS = 100;
+
 // Opaque sandbox origins can omit randomUUID even when getRandomValues is available.
 export function newRequestId() {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -9,13 +15,32 @@ export function newRequestId() {
 
 export function createClient(port) {
   const pending = new Map();
+  const releases = [];
   const listeners = new Set();
   const scopes = new Set();
   let sequence = 0;
   let closed = false;
+  // Only cleanup for already granted subscriptions may wait for a free slot.
+  // Ordinary calls still fail immediately at capacity.
+  function flushReleases() {
+    while (!closed && releases.length && pending.size < MAX_PENDING_REQUESTS) {
+      const {action, subscription} = releases.shift();
+      client.call(action, {subscription}).catch(() => {});
+    }
+  }
+  function release(action, subscription) {
+    if (closed) return;
+    releases.push({action, subscription});
+    flushReleases();
+  }
   port.onmessage = ({data}) => {
     if (data?.type === 'hostState' || data?.type === 'theme') {
-      for (const listener of listeners) listener(data);
+      // A listener can replace its module while handling this very event.
+      for (const entry of [...listeners]) {
+        if (!listeners.has(entry)) continue;
+        const {listener} = entry;
+        try { listener(data); } catch (error) { console.error(error); }
+      }
       return;
     }
     if (data?.type !== 'result') return;
@@ -25,23 +50,25 @@ export function createClient(port) {
     clearTimeout(call.timer);
     if (typeof data.error === 'string') call.reject(new Error(data.error));
     else call.resolve(data.value);
+    flushReleases();
   };
   const client = Object.freeze({
     scope() {
       if (closed) throw new Error('Panel closed');
-      return panelScope(client, dispose => {
+      return panelScope(client, release, dispose => {
         scopes.add(dispose);
         return () => scopes.delete(dispose);
       });
     },
-    call(action, args = {}, timeout = 240000) {
+    call(action, args = {}, timeout = REQUEST_TIMEOUT_MS) {
       return new Promise((resolve, reject) => {
         if (closed) throw new Error('Panel closed');
-        if (pending.size >= 8) throw new Error('Too many pending requests');
+        if (pending.size >= MAX_PENDING_REQUESTS) throw new Error('Too many pending requests');
         const id = String(++sequence);
         const timer = setTimeout(() => {
           pending.delete(id);
           reject(new Error('Request timed out. Check the result before retrying.'));
+          flushReleases();
         }, timeout);
         pending.set(id, {resolve, reject, timer});
         try { port.postMessage({type:'call', id, action, arguments:args}); }
@@ -50,8 +77,9 @@ export function createClient(port) {
     },
     onEvent(listener) {
       if (closed) throw new Error('Panel closed');
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+      const entry = {listener};
+      listeners.add(entry);
+      return () => listeners.delete(entry);
     },
     close() {
       if (closed) return;
@@ -64,6 +92,7 @@ export function createClient(port) {
         item.reject(new Error('Panel closed'));
       }
       pending.clear();
+      releases.length = 0;
       listeners.clear();
       port.close();
     }
@@ -72,7 +101,7 @@ export function createClient(port) {
 }
 
 // A scope owns only in-panel effects. All host operations still use the granted port.
-function panelScope(client, attach, group = createGroup()) {
+function panelScope(client, release, attach, group = createGroup()) {
   const controller = new AbortController();
   const effects = new Set();
   const {signal} = controller;
@@ -118,24 +147,25 @@ function panelScope(client, attach, group = createGroup()) {
       if (message.type !== 'hostState' || message.field !== 'sessionEvent' ||
           message.value?.handle !== handle) return;
       if (id) emit(message.value);
-      else if (early.length < 64) early.push(message.value);
+      else if (early.length < EARLY_EVENT_LIMIT) early.push(message.value);
       else overflow = true;
     });
     const stop = own(() => {
       off();
-      if (id) client.call(unsubscribe, {subscription:id}).catch(() => {});
+      if (id) release(unsubscribe, id);
     });
     try {
       const reply = await client.call(action, args);
       if (!reply?.subscription) throw new Error('Invalid subscription response');
       id = reply.subscription;
       if (signal.aborted) {
-        await client.call(unsubscribe, {subscription:id});
+        release(unsubscribe, id);
         check();
       }
       if (overflow) emit({subscription:id,event:{kind:'reset'}});
       else for (const value of early) emit(value);
       early.length = 0;
+      check();
       if (ended) stop();
       return Object.freeze({...reply, dispose:stop});
     } catch (error) {
@@ -145,7 +175,7 @@ function panelScope(client, attach, group = createGroup()) {
   }
   function child({isolated = false} = {}) {
     check();
-    return panelScope(client, disposeChild => own(disposeChild), isolated ? createGroup() : group);
+    return panelScope(client, release, disposeChild => own(disposeChild), isolated ? createGroup() : group);
   }
   return Object.freeze({
     signal, dispose, onEvent, subscribe, child,
@@ -235,17 +265,20 @@ function moduleRegistry(check, own, child) {
 // Local modules share only the current scope tree, never host grants or ports.
 function createGroup() {
   const services = new Map();
-  const dependencies = new Set();
+  const dependencies = new Map();
   const events = new Map();
   const resources = resourceRegistry();
-  function refresh() {
+  function refresh(name) {
+    const waiting = dependencies.get(name);
+    if (!waiting) return;
     const errors = [];
-    for (const update of [...dependencies]) {
+    for (const update of [...waiting]) {
       try { update(); } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, 'Service update failed');
   }
-  return {services, dependencies, events, resources, refresh, slots:new Map()};
+  function get(name) { return services.get(name)?.value; }
+  return {services, dependencies, events, resources, refresh, get, slots:new Map()};
 }
 
 function localContext(group, check, own, child) {
@@ -257,17 +290,20 @@ function localContext(group, check, own, child) {
   function handled(value) { return value != null && value !== false; }
   function inject(names, setup) {
     check();
-    const required = [...names];
+    const required = [...new Set(names)];
     let active, removed = false;
     function update() {
       if (removed) return;
-      if (!required.every(name => services.has(name))) {
+      // A cleanup can synchronously replace the service before the next
+      // consumer runs. Compare registrations even when their values match.
+      if (active && required.some((name,i) => services.get(name) !== active.bindings[i])) {
         const old = active;
         active = undefined;
-        old?.dispose();
-      } else if (!active) {
+        old.scope.dispose();
+      }
+      if (!removed && !active && required.every(name => services.has(name))) {
         const scope = child();
-        active = scope;
+        active = {scope, bindings:required.map(name => services.get(name))};
         try {
           const dispose = setup(scope);
           if (dispose != null) {
@@ -276,17 +312,24 @@ function localContext(group, check, own, child) {
             else scope.effect(() => dispose);
           }
         } catch (error) {
-          active = undefined;
+          if (active?.scope === scope) active = undefined;
           scope.dispose();
           throw error;
         }
       }
     }
-    dependencies.add(update);
+    for (const name of required) {
+      if (!dependencies.has(name)) dependencies.set(name, new Set());
+      dependencies.get(name).add(update);
+    }
     const stop = own(() => {
       removed = true;
-      dependencies.delete(update);
-      active?.dispose();
+      for (const name of required) {
+        const waiting = dependencies.get(name);
+        waiting.delete(update);
+        if (!waiting.size) dependencies.delete(name);
+      }
+      active?.scope.dispose();
     });
     try { update(); } catch (error) { stop(); throw error; }
     return stop;
@@ -294,9 +337,9 @@ function localContext(group, check, own, child) {
   function provide(name, value) {
     check();
     if (value === undefined || services.has(name)) throw new Error('Invalid or duplicate service');
-    services.set(name, value);
-    const remove = own(() => { services.delete(name); refresh(); });
-    try { refresh(); } catch (error) { remove(); throw error; }
+    services.set(name, {value});
+    const remove = own(() => { services.delete(name); refresh(name); });
+    try { refresh(name); } catch (error) { remove(); throw error; }
     return remove;
   }
   return {
@@ -305,7 +348,7 @@ function localContext(group, check, own, child) {
       if (typeof name !== 'string' || !name) throw new TypeError('Invalid service name');
       return provide(name,value);
     },
-    get(name) { check(); return services.get(name); },
+    get(name) { check(); return group.get(name); },
     inject,
     on(name, handler) {
       check();
@@ -376,7 +419,7 @@ function localSlots(group, check, own, provide, inject) {
   };
   const lookup = name => {
     check();
-    const slot = group.services.get(key(name));
+    const slot = group.get(key(name));
     if (!slot) throw new Error(`Undeclared slot ${name}`);
     return slot;
   };
@@ -402,11 +445,18 @@ function localSlots(group, check, own, provide, inject) {
     },
     render(name, props, {entryKey,only,fallback} = {}) {
       const {mode,entries} = lookup(name);
+      // A selector or renderer may withdraw another contribution, or replace
+      // the entire outlet. A ranked snapshot must never revive old callbacks.
+      function live(entry) {
+        check();
+        return entries.has(entry) && group.get(key(name))?.entries === entries;
+      }
       const ranked = [...entries].sort((a,b)=>a.priority-b.priority || a.sequence-b.sequence);
       if (mode === 'chain') {
         for (const entry of ranked) {
+          if (!live(entry)) continue;
           const matched = entry.select(props);
-          if (matched != null) return entry.render(props,{matched});
+          if (matched != null && live(entry)) return entry.render(props,{matched});
         }
         return fallback;
       }
@@ -426,14 +476,21 @@ function localSlots(group, check, own, provide, inject) {
       if (!cells.size) return fallback;
       const items = [...cells.values()].sort((a,b)=>a.order-b.order ||
         (mode === 'hoc' ? a.priority-b.priority : 0) || a.sequence-b.sequence);
-      if (mode === 'list') return items.map(entry=>entry.render(props,{}));
+      if (mode === 'list') {
+        const results = [];
+        for (const entry of items) {
+          if (live(entry)) results.push(entry.render(props,{}));
+        }
+        return results;
+      }
       const layer = index => {
         check();
+        while (index < items.length && !live(items[index])) index++;
         if (index === items.length) return fallback;
         const entry = items[index];
         let used = false;
         return entry.render(props,{children() {
-          if (used || !entries.has(entry) || group.services.get(key(name))?.entries !== entries) {
+          if (used || !live(entry)) {
             throw new Error('Inactive or repeated slot children');
           }
           used = true;
@@ -448,23 +505,22 @@ function localSlots(group, check, own, provide, inject) {
 // Addresses are opaque keys. No URL is fetched and no filesystem path is opened.
 function resourceRegistry() {
   const providers = new Map(), records = new Map();
-  function record(address) {
-    if (records.has(address)) return records.get(address);
-    let protocol;
+  const none = Object.freeze({status:'none'});
+  const loading = Object.freeze({status:'loading'});
+  function protocolOf(address) {
     try {
       const url = new URL(address);
       if (url.protocol === 'workrpi-resource:' && !url.username && !url.password && !url.port) {
-        protocol = url.hostname.toLowerCase();
+        return url.hostname.toLowerCase();
       }
     } catch { /* A non-resource address has no provider. */ }
-    const row = {address, protocol, holds:new Set(), snapshot:{status:providers.has(protocol) ? 'loading' : 'none'}};
-    records.set(address,row);
-    return row;
   }
   function publish(row, snapshot) {
     row.snapshot = Object.freeze(snapshot);
     for (const notify of [...row.holds]) {
-      try { notify(row.snapshot); } catch (error) { console.error(error); }
+      if (row.snapshot !== snapshot) break;
+      if (!row.holds.has(notify)) continue;
+      try { notify(snapshot); } catch (error) { console.error(error); }
     }
   }
   async function read(row, provider, signal) {
@@ -482,39 +538,54 @@ function resourceRegistry() {
   }
   function reset(row) {
     const previous = row.controller;
-    row.controller = undefined;
-    previous?.abort();
     const provider = providers.get(row.protocol);
-    const controller = provider && row.holds.size ? new AbortController() : undefined;
+    const controller = provider ? new AbortController() : undefined;
     row.controller = controller;
-    publish(row,{status:provider ? 'loading' : 'none'});
+    previous?.abort();
+    if (row.controller !== controller || !row.holds.size) return;
+    publish(row,provider ? loading : none);
     if (controller && !controller.signal.aborted) void read(row,provider,controller.signal);
   }
   function changed(protocol) {
-    for (const row of records.values()) if (row.protocol === protocol) reset(row);
+    for (const row of [...records.values()]) {
+      if (row.protocol === protocol && row.holds.size) reset(row);
+    }
   }
   return {bind(check,own) {
     const sources = new Map();
+    own(() => sources.clear());
+    function subscribe(address, protocol, listener) {
+      check();
+      let row = records.get(address);
+      if (!row) {
+        row = {address, protocol, holds:new Set()};
+        records.set(address,row);
+      }
+      const notify = value => listener(value);
+      row.holds.add(notify);
+      const stop = own(() => {
+        row.holds.delete(notify);
+        if (!row.holds.size) {
+          records.delete(address);
+          row.controller?.abort();
+        }
+      });
+      if (row.holds.size === 1) reset(row);
+      else {
+        try { listener(row.snapshot); } catch (error) { stop(); throw error; }
+      }
+      return stop;
+    }
     function source(address) {
       check();
       if (sources.has(address)) return sources.get(address);
-      const row = record(address);
+      const protocol = protocolOf(address);
       const view = Object.freeze({
-        getSnapshot() { check(); return row.snapshot; },
-        subscribe(listener) {
+        getSnapshot() {
           check();
-          const notify = value => listener(value);
-          row.holds.add(notify);
-          const stop = own(() => {
-            row.holds.delete(notify);
-            if (!row.holds.size) reset(row);
-          });
-          if (row.holds.size === 1) reset(row);
-          else {
-            try { listener(row.snapshot); } catch (error) { stop(); throw error; }
-          }
-          return stop;
-        }
+          return records.get(address)?.snapshot ?? (providers.has(protocol) ? loading : none);
+        },
+        subscribe(listener) { return subscribe(address, protocol, listener); }
       });
       sources.set(address,view);
       return view;
@@ -535,7 +606,7 @@ function resourceRegistry() {
       pin(address, signal) {
         check();
         if (signal.aborted) return;
-        const release = source(address).subscribe(() => {});
+        const release = subscribe(address, protocolOf(address), () => {});
         const stop = own(() => { signal.removeEventListener('abort',stop); release(); });
         if (signal.aborted) stop();
         else signal.addEventListener('abort',stop,{once:true});
@@ -563,10 +634,16 @@ export async function* streamText(panel, actions, input, signal) {
   const {stream} = await panel.call(actions.stream, input);
   let offset = 0;
   let complete = false;
+  let cancellation;
+  function cancel() {
+    if (!complete) cancellation ??= panel.call(actions.cancel, {stream}).catch(() => {});
+  }
+  signal?.addEventListener('abort', cancel, {once:true});
   try {
     for (;;) {
       signal?.throwIfAborted();
       const frame = await panel.call(actions.read, {stream, offset});
+      signal?.throwIfAborted();
       complete = frame.done;
       if (frame.error) throw new Error(frame.error);
       if (!Number.isSafeInteger(frame.offset) || frame.offset < offset ||
@@ -574,9 +651,11 @@ export async function* streamText(panel, actions, input, signal) {
       offset = frame.offset;
       if (frame.delta || complete) yield frame;
       if (complete) break;
-      if (!frame.delta) await new Promise(resolve => setTimeout(resolve, 100));
+      if (!frame.delta) await new Promise(resolve => setTimeout(resolve, STREAM_POLL_MS));
     }
   } finally {
-    if (!complete) await panel.call(actions.cancel, {stream}).catch(() => {});
+    signal?.removeEventListener('abort', cancel);
+    cancel();
+    await cancellation;
   }
 }

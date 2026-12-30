@@ -25,10 +25,14 @@ Check updates on the pairing page or in settings. Automatic mode checks and down
 
 ## Publish desktop and Android
 
-[Daily release](../../.github/workflows/daily-release.yml) checks main at 09:17 Beijing time. If files changed since the latest stable release and none shipped today, it bumps the patch, updates notes, pushes the commit and tag and starts validation. It retries pending tags unless newer changes require another bump. Dispatch manually to preview or select a pending tag in the checks workflow to retry.
+[Daily release](../../.github/workflows/daily-release.yml) checks main at 09:17 Beijing time. If files changed since the latest stable release and none shipped today, it bumps the patch, updates notes, runs preflight on the release commit and pushes the commit and tag only after success. Platform validation follows. It retries pending tags unless newer changes require another bump. Dispatch manually to preview or select a pending tag in the checks workflow to retry.
 
-1. For a manual release update desktop `Cargo.toml`, `Cargo.lock` and [release notes](../../apps/work-desktop/RELEASE.md).
-2. Push the matching `v<version>` tag. Android derives the base code as `major × 1000000 + minor × 10000 + patch × 100 + 1` with two-digit minor and patch limits. Flutter adds 2000 for ARM64.
+Manual and scheduled releases use the same [preflight checks](../../scripts/ci/release-check.sh). From a clean local `main`, run `python3 scripts/ci/daily-release.py --check` for validation only. Install Python 3.11+, Node.js, stable Rust with rustfmt and Clippy, the [desktop build dependencies](../../apps/work-desktop/README.md) and Flutter 3.50.1. Preflight checks the repository structure, formatting, `cargo check`, strict Clippy and tests in the root and desktop workspaces, desktop UI tests, mobile SDK validation, Flutter analysis and tests.
+
+Stop if any check fails, tooling is missing, the commit changes or the checkout becomes dirty. Run the complete gate again on the final commit after fixes. For manual releases follow these steps.
+
+1. Check remote `main` and existing tags. Commit the desktop `Cargo.toml`, `Cargo.lock`, `apps/work-mobile/pubspec.yaml` and [release notes](../../apps/work-desktop/RELEASE.md) on local `main`. Leave existing tags in place.
+2. Run `python3 scripts/ci/daily-release.py --publish`. It verifies version metadata, runs preflight and tags the same commit after success. It pushes `main` and `v<version>` atomically. Confirm the tag and commit in Actions. Android derives the base code as `major × 1000000 + minor × 10000 + patch × 100 + 1` with two-digit minor and patch limits. Flutter adds 2000 for ARM64.
 3. After six desktop builds, Android and shared checks pass, verify SHA-256 for six desktop archives, six CLI archives and one APK. Each ships with a checksum. The manifest and signature bring the total to 28 assets. Verify before making the [release](https://github.com/singleway/para-pi/releases/latest) public.
 
 ## RustFS CDN mirror

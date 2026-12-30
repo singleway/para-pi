@@ -106,6 +106,7 @@ impl Shell {
         Indicator {
             id: id.into(),
             clock: self.status_clock.clone(),
+            animate: self.motion.enabled(),
             transcript: self.transcript.view.entity_id(),
             period,
             render: Some(Box::new(move |phase| render(phase).into_any_element())),
@@ -116,6 +117,7 @@ impl Shell {
 pub(super) struct Indicator {
     id: ElementId,
     clock: Entity<Clock>,
+    animate: bool,
     transcript: EntityId,
     period: Duration,
     render: Option<Box<dyn FnOnce(f32) -> AnyElement>>,
@@ -153,7 +155,11 @@ impl Element for Indicator {
             let start = start.unwrap_or(now);
             (start, start)
         });
-        let phase = animation_phase(now - start, self.period);
+        let phase = if self.animate {
+            animation_phase(now - start, self.period)
+        } else {
+            0.5
+        };
         let mut element = self.render.take().unwrap()(phase);
         (element.request_layout(window, cx), element)
     }
@@ -181,7 +187,7 @@ impl Element for Indicator {
         cx: &mut App,
     ) {
         element.paint(window, cx);
-        if bounds.intersects(&window.content_mask().bounds) {
+        if self.animate && bounds.intersects(&window.content_mask().bounds) {
             self.clock.update(cx, |clock, cx| {
                 clock.request(
                     (window.current_view() == self.transcript).then_some(self.transcript),
@@ -253,6 +259,32 @@ fn sidebar_ticks_leave_the_transcript_cached(cx: &mut gpui::TestAppContext) {
         assert_eq!(ticks.get(), active_ticks + expected);
         assert_eq!(invalidations.get(), 0);
     }
+
+    // Leave the active run in place. Static indicators must not keep ticking.
+    cx.update(|window, cx| {
+        view.update(cx, |shell, cx| {
+            shell.preferences.animations = false;
+            shell.apply_appearance(window.appearance(), true);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    executor.advance_clock(Duration::from_millis(105));
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(view.read(cx).status_clock.read(cx).tick.is_none()));
+    let stopped = ticks.get();
+    executor.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(ticks.get(), stopped);
+    cx.update(|window, cx| {
+        view.update(cx, |shell, cx| {
+            shell.preferences.animations = true;
+            shell.apply_appearance(window.appearance(), true);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(view.read(cx).status_clock.read(cx).tick.is_some()));
 
     cx.update(|_, cx| {
         view.update(cx, |shell, cx| {

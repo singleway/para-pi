@@ -382,7 +382,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .rounded(px(6.0))
-                .when(selected, |tab| tab.bg(self.palette.hover))
+                .when(selected, |tab| tab.bg(self.palette.selected_bg))
                 .child(
                     self.navigation_control(self.button_frame("attachment-tab"), keyboard)
                         .debug_selector(|| "attachment-tab".into())

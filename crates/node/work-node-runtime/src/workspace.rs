@@ -33,6 +33,7 @@ mod access;
 pub(crate) mod agents;
 mod api;
 mod authoring;
+pub mod browser;
 mod command_allowlist;
 mod components;
 mod configuration;
@@ -62,6 +63,13 @@ mod slash;
 mod usage;
 mod user_activity;
 use migration::{load_aliases, migrate_registries};
+
+#[cfg(test)]
+fn test_tempdir() -> tempfile::TempDir {
+    // TMPDIR itself may be a symlink on macOS. Resolve only the fixture parent,
+    // so symlinks deliberately created inside projects still exercise the checks.
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
@@ -139,6 +147,9 @@ fn unsupported(operation: &str, protocol: &str) -> WorkspaceError {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Alias {
+    // Web sidebar preference only. Never unregister the project or stop its agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    web_archived: bool,
     name: String,
     path: PathBuf,
     // Prevent older catalogues from restoring a removed registration on restart.
@@ -186,6 +197,7 @@ struct Inner {
     control_root: PathBuf,
     projects_root: PathBuf,
     state: Mutex<State>,
+    inventory: tokio::sync::watch::Sender<()>,
     // Separate from Alias so existing catalogs and legacy migration stay compatible.
     project_cache: Mutex<HashMap<PathBuf, Project>>,
     control: tokio::sync::Mutex<Option<String>>,
@@ -450,6 +462,7 @@ impl LocalWorkspace {
                     data,
                     control_root,
                     projects_root,
+                    inventory: tokio::sync::watch::channel(()).0,
                     state: Mutex::new(State {
                         aliases,
                         services: HashMap::new(),
@@ -581,6 +594,7 @@ impl LocalWorkspace {
             Service::new(config).map_err(|e| LocalError::Initialization(e.to_string()))?
         };
         state.services.insert(project.id, service.clone());
+        self.inner.inventory.send_replace(());
         Ok(service)
     }
     fn project_root(&self, id: &str) -> Result<PathBuf, LocalError> {
@@ -748,6 +762,7 @@ impl LocalWorkspace {
                 return Ok(existing);
             }
             let alias = Alias {
+                web_archived: false,
                 name,
                 path: core.root,
                 removed_project_id: None,
@@ -770,6 +785,7 @@ impl LocalWorkspace {
             aliases.push(alias);
             self.save_aliases(&aliases)?;
             state.aliases = aliases;
+            self.inner.inventory.send_replace(());
             Ok(project)
         })())
     }
@@ -833,6 +849,7 @@ impl LocalWorkspace {
             let project = self.public_project(alias)?;
             self.save_aliases(&aliases)?;
             state.aliases = aliases;
+            self.inner.inventory.send_replace(());
             Ok(project)
         })())
     }
@@ -855,12 +872,16 @@ impl LocalWorkspace {
             service.cloned()
         };
         if let Some(service) = &service
-            && self.project_sessions(service).await?.iter().any(|session| {
-                matches!(
-                    session.activity,
-                    Some(SessionActivity::Running | SessionActivity::AwaitingApproval)
-                )
-            })
+            && self
+                .project_sessions(service, None)
+                .await?
+                .iter()
+                .any(|session| {
+                    matches!(
+                        session.activity,
+                        Some(SessionActivity::Running | SessionActivity::AwaitingApproval)
+                    )
+                })
         {
             return Err(active_project_removal());
         }
@@ -874,6 +895,7 @@ impl LocalWorkspace {
                 }
                 self.save_aliases(&aliases)?;
                 state.aliases = aliases;
+                self.inner.inventory.send_replace(());
                 // The internal control service also serves node settings if its directory
                 // was registered as a project.
                 if state
@@ -1128,6 +1150,7 @@ impl LocalWorkspace {
     async fn project_sessions(
         &self,
         service: &Service,
+        tags: Option<&mut HashMap<String, Vec<String>>>,
     ) -> Result<Vec<SessionSummary>, WorkspaceError> {
         #[derive(Deserialize)]
         struct Listing {
@@ -1145,6 +1168,14 @@ impl LocalWorkspace {
             });
         }
         if let Ok(registry) = Registry::load(service.config.registry.clone()) {
+            if let Some(tags) = tags {
+                for entry in &listing.sessions {
+                    tags.insert(
+                        entry.session_id.clone(),
+                        registry.preferences(&entry.session_id).tags,
+                    );
+                }
+            }
             self.apply_session_icons(&registry, &service.config.project, &mut listing.sessions);
         }
         self.inner.user_activity.enrich(&mut listing.sessions);
@@ -1152,6 +1183,13 @@ impl LocalWorkspace {
     }
 
     pub async fn sessions(&self) -> Result<Vec<SessionSummary>, WorkspaceError> {
+        self.list_sessions(None).await
+    }
+
+    async fn list_sessions(
+        &self,
+        mut tags: Option<&mut HashMap<String, Vec<String>>>,
+    ) -> Result<Vec<SessionSummary>, WorkspaceError> {
         let mut sessions = Vec::new();
         let aliases = local(self.lock().map(|state| state.aliases.clone()))?;
         for alias in aliases
@@ -1164,7 +1202,7 @@ impl LocalWorkspace {
                     Err(LocalError::NotFound(_)) => continue,
                     Err(error) => return Err(error.into()),
                 };
-                sessions.extend(self.project_sessions(&service).await?);
+                sessions.extend(self.project_sessions(&service, tags.as_deref_mut()).await?);
             }
         }
         let removed: std::collections::HashSet<_> = aliases
@@ -1329,28 +1367,48 @@ impl LocalWorkspace {
         archived: Option<bool>,
         pinned: Option<bool>,
     ) -> Result<SessionPreferences, WorkspaceError> {
-        local(self.lock().map(|_| ()))?;
-        if self.contains_agent_session(session_id)? {
-            return self.inner.agents.preferences(session_id, archived, pinned);
-        }
-        let service = self.session_service(session_id)?;
-        let _control = if archived.is_some() {
-            self.inner.controls.admit(session_id)?
-        } else {
-            None
-        };
-        decode(
-            service::session_metadata(
-                &service,
-                session_id.into(),
+        let result = self
+            .update_session_preferences(
+                session_id,
                 service::MetadataRequest {
                     archived,
                     pinned,
                     tags: None,
                 },
             )
-            .await,
-        )
+            .await?;
+        Ok(result.preferences)
+    }
+
+    /// Omitted fields preserve previous preferences, including tags from Web.
+    /// # Errors
+    /// The session owner validates the metadata and serializes retirement.
+    pub async fn update_session_preferences(
+        &self,
+        session_id: &str,
+        request: browser::MetadataRequest,
+    ) -> Result<browser::BrowserPreferences, WorkspaceError> {
+        local(self.lock().map(|_| ()))?;
+        if self.contains_agent_session(session_id)? {
+            if request.tags.is_some() {
+                return Err(unsupported("session_tags", "acp"));
+            }
+            let preferences =
+                self.inner
+                    .agents
+                    .preferences(session_id, request.archived, request.pinned)?;
+            return Ok(browser::BrowserPreferences {
+                preferences,
+                tags: None,
+            });
+        }
+        let service = self.session_service(session_id)?;
+        let _control = if request.archived.is_some() {
+            self.inner.controls.admit(session_id)?
+        } else {
+            None
+        };
+        decode(service::session_metadata(&service, session_id.into(), request).await)
     }
     pub async fn fork_session(
         &self,
@@ -2055,9 +2113,27 @@ impl LocalWorkspace {
         session_id: &str,
         after: Option<u64>,
     ) -> Result<WorkspaceEventStream, WorkspaceError> {
+        self.observe_events_from(session_id, after, None).await
+    }
+
+    /// A reconnect cursor is valid only for the host that issued its snapshot.
+    /// # Errors
+    /// Fails for an invalid epoch or a session that is no longer live.
+    pub async fn observe_events_from(
+        &self,
+        session_id: &str,
+        after: Option<u64>,
+        epoch: Option<&str>,
+    ) -> Result<WorkspaceEventStream, WorkspaceError> {
+        let expected = epoch
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| LocalError::InvalidInput("invalid_event_epoch".into()))?;
         let _lease = self.inner.lifecycle.read().await;
         let (_, host) = self.observer_host(session_id).await?;
-        let subscription = events::Subscription::new(&host, after).await;
+        let mut subscription = events::Subscription::new_with_epoch(&host, after, expected).await;
+        subscription.ready[work_node_api::api::EVENT_EPOCH_FIELD] =
+            json!(host.event_epoch().to_string());
         Ok(Self::project_subscription(subscription, None))
     }
 
@@ -2159,6 +2235,7 @@ impl LocalWorkspace {
             }
             let services = if let Ok(mut state) = inner.state.lock() {
                 state.closed |= permanent;
+                inner.inventory.send_replace(());
                 state
                     .services
                     .drain()

@@ -116,7 +116,10 @@ export type UsageKey = {sessionId:string,entryId:string};
 export type UsageRow = UsageMetrics & {sessionId:string,provider?:string,model?:string};
 export type TraceCursor = {beforeId:string,leafId:string};
 export type LangfuseCursor = {token:string,beforeMs:number};
+/** Only the selected command and the explicitly submitted single-line arguments. */
+export type SlashInvocation = {command:string, args:string};
 export type ProjectOperations = {
+  'desktop.takeSlashCommand': [NoArgs,SlashInvocation|null];
   'desktop.insertDraft': [{text:string},{inserted:true}];
   'desktop.setComposerCompletions': [{items:{token:string,description?:string}[]},{count:number}];
   'desktop.setProjectEntries': [{items:{id:string,title:string}[]},{count:number}];
@@ -132,9 +135,14 @@ export type ProjectOperations = {
   'desktop.runtime.reload': [NoArgs,null];
   'desktop.runtime.logs': [NoArgs,string[]];
   'desktop.runtime.message': [{input:unknown},unknown];
-  'desktop.storage.get': [{key:string},{found:true,value:unknown}|{found:false,value:null}];
-  'desktop.storage.set': [{key:string,value:unknown},{stored:true}];
-  'desktop.storage.delete': [{key:string},{deleted:boolean}];
+  'desktop.readToolDefinitionUsage': [NoArgs,{sessionId:string,count:number|null,estimatedTokens:number|null}];
+  'desktop.readExtensionHistory': [{extension:string,watch?:boolean,startMs?:number,endMs?:number,after?:number,sinceMs?:number,cursor?:{at:number,id:number,revision:number}},{collection:{history:boolean,context:boolean}|null,available:boolean,revision:number,rows:{id:number,timestamp:number,sessionId:string,value:unknown}[],nextCursor:{at:number,id:number,revision:number}|null}];
+  'desktop.setExtensionCollection': [{extension:string,history:boolean,context:boolean},{stored:true}];
+  'desktop.readExtensionSnapshot': [{extension:string},{sessionId:string,value:unknown|null}];
+  'desktop.storage.get': [{scope?:'panel',key:string},{found:true,value:unknown}|{found:false,value:null}];
+  'desktop.storage.set': [{scope?:'panel',key:string,value:unknown},{stored:true}];
+  'desktop.storage.delete': [{scope?:'panel',key:string},{deleted:boolean}];
+  'desktop.observeContext': Observe<'context',null|{sessionId:string,local:boolean,tokens:number|null,window:number|null,percent:number|null,threshold:number|null,estimated:boolean}>;
   'desktop.observeSession': Observe<'session',null|{id:string,projectId:string|null,title:string,activity:SessionState['activity'],archived:boolean}>;
   'desktop.observeWorkspace': Observe<'workspace',{connected:boolean,local?:boolean,nodeId:string|null,project:null|{id:string,name:string},projectAction?:string|null,projectEntry?:null|{id:string,sequence:number}}>;
   'desktop.observeChat': Observe<'chat',null|{messages:{id:string,role:'user'|'assistant',text:string}[]}>;

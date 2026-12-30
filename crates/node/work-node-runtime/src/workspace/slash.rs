@@ -16,6 +16,7 @@ use super::{LocalError, LocalWorkspace, Service, WorkspaceError};
 
 use super::resources::{conflict, invalid, plain_directory};
 
+const SKILL_LABEL_CHARS: usize = 240;
 const GET_AVAILABLE_SKILLS: &str = "get_available_skills";
 const MAX_EXPANDED_SKILL_PROMPT_BYTES: usize = 128 * 1024;
 
@@ -127,36 +128,86 @@ impl LocalWorkspace {
         host: &HostSession,
         service: &Service,
     ) -> Option<BTreeMap<String, String>> {
-        let available = host.supports_command(GET_AVAILABLE_SKILLS);
-        if available || host.ready()["resourceState"]["enabled"] == true {
-            let (state, field) = if available {
-                (
-                    host.command(GET_AVAILABLE_SKILLS, json!({}), Duration::from_secs(3))
-                        .await
-                        .ok()?,
-                    "skills",
-                )
-            } else {
-                (host.resource_state().await.ok()?.body, "loadedSkills")
+        // Some hosts return only names. Keep that list authoritative even if
+        // the separate metadata lookup fails or lists additional skills.
+        let live = if host.supports_command(GET_AVAILABLE_SKILLS) {
+            let response = host
+                .command(GET_AVAILABLE_SKILLS, json!({}), Duration::from_secs(3))
+                .await
+                .ok()?;
+            let labels = reported_skill_labels(response["skills"].as_array()?);
+            if labels.values().all(|label| !label.is_empty()) {
+                return Some(labels);
+            }
+            Some(labels)
+        } else {
+            None
+        };
+        if host.ready()["resourceState"]["enabled"] == true {
+            // Exact sessions can load package skills that shadow the node catalog.
+            // Only use paths from the validated resource binding used for invocation.
+            let Ok(state) = host.resource_state().await else {
+                return live;
             };
-            return Some(
-                state[field]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|skill| {
-                        let name = skill.as_str().or_else(|| skill["name"].as_str())?;
-                        is_slash_name(name)
-                            .then(|| (name.to_owned(), label_from_facts(skill).unwrap_or_default()))
-                    })
-                    .collect(),
-            );
-        }
-        // Older ordinary hosts only expose the node's project and global inventory.
-        let catalog = self.catalog_for(service).await.ok()?;
-        tokio::task::spawn_blocking(move || catalog_skill_labels(catalog.resources))
+            let Some(skills) = state.body["loadedSkills"].as_array() else {
+                return live;
+            };
+            let mut labels = live.unwrap_or_else(|| reported_skill_labels(skills));
+            let skills = skills.clone();
+            return tokio::task::spawn_blocking(move || {
+                fill_loaded_labels(&mut labels, &skills);
+                labels
+            })
             .await
-            .ok()
+            .ok();
+        }
+        let Ok(mut catalog) = self.catalog_for(service).await else {
+            return live;
+        };
+        tokio::task::spawn_blocking(move || {
+            let Some(mut labels) = live else {
+                return catalog_skill_labels(catalog.resources);
+            };
+            catalog
+                .resources
+                .retain(|resource| labels.get(&resource.name).is_some_and(String::is_empty));
+            labels.extend(catalog_skill_labels(catalog.resources));
+            labels
+        })
+        .await
+        .ok()
     }
+}
+
+fn reported_skill_labels(skills: &[Value]) -> BTreeMap<String, String> {
+    skills
+        .iter()
+        .filter_map(|skill| {
+            let name = skill.as_str().or_else(|| skill["name"].as_str())?;
+            is_slash_name(name)
+                .then(|| (name.to_owned(), label_from_facts(skill).unwrap_or_default()))
+        })
+        .collect()
+}
+
+fn fill_loaded_labels(labels: &mut BTreeMap<String, String>, skills: &[Value]) {
+    for skill in skills {
+        if let Some(name) = skill["name"].as_str()
+            && let Some(description) = labels.get_mut(name).filter(|text| text.is_empty())
+            && let Some(text) = label_from_facts(skill)
+                .or_else(|| skill_file_label(name, Path::new(skill["path"].as_str()?)))
+        {
+            *description = text;
+        }
+    }
+}
+
+fn skill_file_label(name: &str, path: &Path) -> Option<String> {
+    let source = read_skill(path).ok()?;
+    let (metadata, _) = parse_skill(name, &source).ok()?;
+    ["msg", "description"]
+        .into_iter()
+        .find_map(|key| metadata[key].as_str().and_then(label))
 }
 
 fn label(text: &str) -> Option<String> {
@@ -166,7 +217,7 @@ fn label(text: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" ")
             .chars()
-            .take(240)
+            .take(SKILL_LABEL_CHARS)
             .collect()
     })
 }
@@ -193,11 +244,7 @@ fn catalog_skill_labels(resources: Vec<NativeResource>) -> BTreeMap<String, Stri
         .map(|(name, facts)| {
             let description = label_from_facts(&facts).or_else(|| {
                 let path = Path::new(facts["path"].as_str()?).join("SKILL.md");
-                let source = read_skill(&path).ok()?;
-                let (metadata, _) = parse_skill(&name, &source).ok()?;
-                ["msg", "description"]
-                    .into_iter()
-                    .find_map(|key| metadata[key].as_str().and_then(label))
+                skill_file_label(&name, &path)
             });
             (name, description.unwrap_or_default())
         })
@@ -391,8 +438,36 @@ mod skill_invocation_tests {
     use super::*;
 
     #[test]
+    fn live_skill_names_get_only_their_bound_descriptions() {
+        let root = crate::workspace::test_tempdir();
+        let path = root.path().join("SKILL.md");
+        std::fs::write(&path,"---\nname: grill-me\ndescription: >\n  逐项追问\n  方案细节\ndisable-model-invocation: true\n---\nPrivate instructions.").unwrap();
+        let mut labels = reported_skill_labels(&[
+            json!("grill-me"),
+            json!({"name":"inline", "description":"From runtime"}),
+            json!("mismatch"),
+            json!("unavailable"),
+            json!("../invalid"),
+        ]);
+        fill_loaded_labels(
+            &mut labels,
+            &[
+                json!({"name":"grill-me","path":path,"modelVisible":false}),
+                json!({"name":"inline","msg":"do not overwrite"}),
+                json!({"name":"mismatch","path":path}),
+                json!({"name":"other","description":"not in this session"}),
+            ],
+        );
+        assert_eq!(labels.len(), 4);
+        assert_eq!(labels["grill-me"], "逐项追问 方案细节");
+        assert_eq!(labels["inline"], "From runtime");
+        assert_eq!(labels["mismatch"], "");
+        assert_eq!(labels["unavailable"], "");
+    }
+
+    #[test]
     fn suggestions_prefer_project_skill_metadata_without_exposing_body_or_path() {
-        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let root = crate::workspace::test_tempdir();
         let skill = |scope, name: &str| NativeResource {
             name: name.into(),
             reference: String::new(),
@@ -473,7 +548,7 @@ mod skill_invocation_tests {
 
     #[test]
     fn expands_skill_body_and_rejects_a_mismatched_name_or_oversized_file() {
-        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let root = crate::workspace::test_tempdir();
         let path = root.path().join("SKILL.md");
         std::fs::write(
             &path,

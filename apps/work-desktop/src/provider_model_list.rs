@@ -28,7 +28,7 @@ impl Batch {
         models: &mut [ProviderModel],
         context: &str,
         output: &str,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), FormError> {
         let context = token_count(context)?;
         let output = token_count(output)?;
         // Check every row first. A bad limit must not partially update the draft.
@@ -39,7 +39,7 @@ impl Batch {
                     .zip(output.or(m.max_tokens))
                     .is_some_and(|(c, o)| o > c)
             {
-                return Err("最大输出 Token 不能超过上下文窗口。");
+                return Err(FormError::Definition(DefinitionError::OutputLimit));
             }
         }
         for (i, m) in models.iter_mut().enumerate() {

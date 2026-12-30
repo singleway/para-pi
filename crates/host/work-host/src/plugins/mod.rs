@@ -16,7 +16,7 @@ mod store;
 
 pub use legacy::{LegacyCatalog, Plugin, Prompt};
 pub use preferences::Preferences;
-pub use store::{ExportError, InspectorAdmission, Record, Store};
+pub use store::{ExportError, InspectorAdmission, PanelStorage, Record, Store};
 
 fn settings_directory() -> Result<PathBuf, String> {
     work_client::native_config_directory().ok_or_else(|| "Plugin settings path unavailable".into())
@@ -59,7 +59,10 @@ fn legacy_catalog_at(directory: &Path) -> LegacyCatalog {
 
 #[must_use]
 pub fn is_builtin(token: &str) -> bool {
-    matches!(token, "/new" | "/status" | "/review" | "/compact")
+    matches!(
+        token,
+        "/new" | "/status" | "/review" | "/compact" | "/skills" | "/btw"
+    )
 }
 
 /// Open the same local owner used by Work, without sharing or a network listener.

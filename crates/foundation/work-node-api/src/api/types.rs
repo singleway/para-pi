@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Additional grants for the authenticated browser. Old configurations grant none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WebWorkspace {
+    #[default]
+    Off,
+    Preview,
+    Manage,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub struct Health {
     #[serde(default = "default_health_ok")]

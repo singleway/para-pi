@@ -82,7 +82,9 @@ const renameScenario = providerManagement
       /provider_definition\.rs: control 「退出登录」/];
 const pageSizeScenario = providerManagement
   ? [['stale model page size', 'apps/work-desktop/src/provider_cards.rs', 'MODEL_PAGE: usize = 5;', 'MODEL_PAGE: usize = 6;',
-      /expected MODEL_PAGE = 6/]]
+      /expected MODEL_PAGE = 6/],
+      ['stale shared provider model limit', 'crates/foundation/work-node-api/src/api/providers.rs',
+        'MAX_MODELS: usize = 128;', 'MAX_MODELS: usize = 129;', /expected MAX_MODELS = 129/]]
   : [];
 for (const [scenario, file, from, to, error] of [
   renameScenario,

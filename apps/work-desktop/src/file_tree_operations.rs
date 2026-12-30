@@ -1,7 +1,8 @@
 //! Scoped project file commands for the file tree.
 
 use gpui::{
-    App, ClipboardItem, Context, Div, Entity, Focusable, Task, WeakEntity, Window, div, prelude::*,
+    App, ClipboardItem, Context, Div, Entity, Focusable, PromptButton, PromptLevel, Task,
+    WeakEntity, Window, div, prelude::*,
 };
 use gpui_component::{
     Sizable,
@@ -49,16 +50,12 @@ enum Operation {
         source: String,
         revision: String,
     },
-    Delete {
-        path: String,
-        revision: String,
-    },
 }
 
 struct Form {
     scope: Scope,
     operation: Operation,
-    input: Option<Entity<InputState>>,
+    input: Entity<InputState>,
     select_name: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
@@ -128,22 +125,18 @@ impl Operation {
             Self::NewDirectory(_) => shell.tr("新建文件夹", "New Folder"),
             Self::Paste { .. } => shell.tr("粘贴文件", "Paste File"),
             Self::Rename { .. } => shell.tr("重命名文件", "Rename File"),
-            Self::Delete { .. } => shell.tr("删除文件", "Delete File"),
         }
     }
 
-    fn initial_name(&self) -> Option<String> {
+    fn initial_name(&self) -> String {
         match self {
-            Self::NewFile(_) | Self::NewDirectory(_) => Some(String::new()),
+            Self::NewFile(_) | Self::NewDirectory(_) => String::new(),
             Self::Paste {
                 directory,
                 source,
                 cut_revision: None,
-            } if directory == parent(source) => Some(copy_name(basename(source))),
-            Self::Paste { source, .. } | Self::Rename { source, .. } => {
-                Some(basename(source).into())
-            }
-            Self::Delete { .. } => None,
+            } if directory == parent(source) => copy_name(basename(source)),
+            Self::Paste { source, .. } | Self::Rename { source, .. } => basename(source).into(),
         }
     }
 
@@ -178,17 +171,12 @@ impl Operation {
                 destination: entry_path(parent(source), name)?,
                 expected_sha256: revision.clone(),
             },
-            Self::Delete { path, revision } => ProjectFileMutation::DeleteFile {
-                path: path.clone(),
-                expected_sha256: revision.clone(),
-            },
         })
     }
 
     fn destructive_source(&self) -> Option<&str> {
         match self {
             Self::Rename { source, .. }
-            | Self::Delete { path: source, .. }
             | Self::Paste {
                 source,
                 cut_revision: Some(_),
@@ -314,43 +302,41 @@ impl Shell {
         if !self.tree_writes_available(&scope) {
             return;
         }
-        let input = operation.initial_name().map(|name| {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(self.tr("名称", "Name"))
-                    .default_value(name)
-            });
-            input.focus_handle(cx).focus(window);
-            if matches!(operation, Operation::Rename { .. }) {
-                cx.subscribe_in(&input, window, |shell, field, event, window, cx| {
-                    let state = &mut shell.files.tree.operations;
-                    let Some(form) = &state.form else { return };
-                    let Operation::Rename { source, .. } = &form.operation else {
-                        return;
-                    };
-                    if state.pending.is_some() || form.input.as_ref() != Some(field) {
-                        return;
-                    }
-                    match event {
-                        InputEvent::PressEnter { secondary: false } => {
-                            if field.read(cx).value().as_str() == basename(source) {
-                                shell.dismiss_inline_rename(window, cx);
-                            } else {
-                                shell.submit_tree_operation(cx);
-                            }
-                        }
-                        InputEvent::Blur => {
-                            state.form = None;
-                            state.status = None;
-                            cx.notify();
-                        }
-                        _ => {}
-                    }
-                })
-                .detach();
-            }
-            input
+        let name = operation.initial_name();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(self.tr("名称", "Name"))
+                .default_value(name)
         });
+        input.focus_handle(cx).focus(window);
+        if matches!(operation, Operation::Rename { .. }) {
+            cx.subscribe_in(&input, window, |shell, field, event, window, cx| {
+                let state = &mut shell.files.tree.operations;
+                let Some(form) = &state.form else { return };
+                let Operation::Rename { source, .. } = &form.operation else {
+                    return;
+                };
+                if state.pending.is_some() || &form.input != field {
+                    return;
+                }
+                match event {
+                    InputEvent::PressEnter { secondary: false } => {
+                        if field.read(cx).value().as_str() == basename(source) {
+                            shell.dismiss_inline_rename(window, cx);
+                        } else {
+                            shell.submit_tree_operation(cx);
+                        }
+                    }
+                    InputEvent::Blur => {
+                        state.form = None;
+                        state.status = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            })
+            .detach();
+        }
         self.files.tree.operations.form = Some(Form {
             scope,
             select_name: std::rc::Rc::new(matches!(operation, Operation::Rename { .. }).into()),
@@ -375,6 +361,7 @@ impl Shell {
         let Some(node) = self.node.as_ref() else {
             return;
         };
+        let navigation = self.navigation_revision;
         let read = node.project_file_revision(scope.project.clone(), path.clone());
         self.files.tree.operations.form = None;
         self.files.tree.operations.status = None;
@@ -384,10 +371,11 @@ impl Shell {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
             let _ = this.update_in(cx, |shell, window, cx| {
-                if shell.tree_scope().as_ref() != Some(&scope) {
+                shell.files.tree.operations.pending = None;
+                cx.notify();
+                if !shell.tree_writes_available(&scope) || shell.navigation_revision != navigation {
                     return;
                 }
-                shell.files.tree.operations.pending = None;
                 match result {
                     Ok(revision) => {
                         match action {
@@ -395,16 +383,60 @@ impl Shell {
                                 CopiedFile { kind: "parapi-project-file".into(), scope, path, cut_revision: Some(revision) }.write(cx);
                                 shell.files.tree.operations.status = Some((shell.tr("文件已剪切，可粘贴到同一项目的其他目录。", "File cut. Paste it into another folder in this project.").into(), false));
                             }
-                            ObservedAction::Delete => shell.open_tree_form(scope, Operation::Delete { path, revision }, window, cx),
+                            ObservedAction::Delete => shell.confirm_tree_delete(scope, path, revision, window, cx),
                             ObservedAction::Rename => shell.open_tree_form(scope, Operation::Rename { source: path, revision }, window, cx),
                         }
                     }
                     Err(error) => shell.files.tree.operations.status = Some((error, true)),
                 }
-                cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    fn confirm_tree_delete(
+        &mut self,
+        scope: Scope,
+        path: String,
+        revision: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Keep the prompt outside the scrolling file tree. Only an explicit
+        // selection of the second button authorizes this exact file revision.
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            self.tr(
+                "永久删除此文件？此操作无法撤销。",
+                "Permanently delete this file? This cannot be undone.",
+            ),
+            Some(&path),
+            &[
+                PromptButton::cancel(self.tr("取消", "Cancel")),
+                PromptButton::new(self.tr("确认删除", "Delete File")),
+            ],
+            cx,
+        );
+        let navigation = self.navigation_revision;
+        self.files.tree.operations.pending = Some(cx.spawn_in(window, async move |this, cx| {
+            let confirmed = answer.await == Ok(1);
+            let _ = this.update_in(cx, |shell, _, cx| {
+                shell.files.tree.operations.pending = None;
+                cx.notify();
+                if !confirmed
+                    || shell.navigation_revision != navigation
+                    || !shell.tree_writes_available(&scope)
+                    || shell.tree_unsaved(&scope, &path, cx)
+                {
+                    return;
+                }
+                let request = ProjectFileMutation::DeleteFile {
+                    path: path.clone(),
+                    expected_sha256: revision,
+                };
+                shell.write_tree_operation(scope, request, vec![path], cx);
+            });
+        }));
     }
 
     fn tree_unsaved(&mut self, scope: &Scope, path: &str, cx: &mut Context<Self>) -> bool {
@@ -453,11 +485,7 @@ impl Shell {
             return;
         }
         let operation = form.operation.clone();
-        let name = form
-            .input
-            .as_ref()
-            .map(|input| input.read(cx).value())
-            .unwrap_or_default();
+        let name = form.input.read(cx).value();
         let Some(request) = operation.request(&name) else {
             self.files.tree.operations.status = Some((
                 self.tr("请输入一个有效名称。", "Enter a valid name.")
@@ -484,6 +512,16 @@ impl Shell {
             }
             locked_paths.push(destination.clone());
         }
+        self.write_tree_operation(scope, request, locked_paths, cx);
+    }
+
+    fn write_tree_operation(
+        &mut self,
+        scope: Scope,
+        request: ProjectFileMutation,
+        locked_paths: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(node) = self.node.as_ref() else {
             return;
         };
@@ -503,11 +541,18 @@ impl Shell {
                 shell.files.tree.operations.locked_paths.clear();
                 match result {
                     Ok(()) => {
-                        if let Operation::Paste {
+                        let operation = shell
+                            .files
+                            .tree
+                            .operations
+                            .form
+                            .take()
+                            .map(|form| form.operation);
+                        if let Some(Operation::Paste {
                             source,
                             cut_revision: Some(revision),
                             ..
-                        } = &operation
+                        }) = &operation
                             && let Some(clipboard) = CopiedFile::read(cx, &scope)
                             && &clipboard.path == source
                             && clipboard.cut_revision.as_ref() == Some(revision)
@@ -515,7 +560,6 @@ impl Shell {
                         {
                             cx.write_to_clipboard(ClipboardItem::new_string(destination.clone()));
                         }
-                        shell.files.tree.operations.form = None;
                         shell.tree_file_changed(&scope, &request, cx);
                         shell.files.tree.operations.status = Some((
                             shell
@@ -615,7 +659,7 @@ impl Shell {
         if source != path {
             return None;
         }
-        let input = form.input.as_ref()?;
+        let input = &form.input;
         Some(
             div()
                 .flex()
@@ -698,26 +742,7 @@ impl Shell {
                 .when_some(state.form.as_ref(), |panel, form| {
                     panel
                         .child(self.text(form.operation.title(self), 12.0, self.palette.text))
-                        .when_some(form.input.as_ref(), |panel, input| {
-                            panel.child(Input::new(input).disabled(busy))
-                        })
-                        .when_some(
-                            form.operation
-                                .destructive_source()
-                                .filter(|_| form.input.is_none()),
-                            |panel, path| {
-                                panel.child(self.project_note(
-                                    &format!(
-                                        "{} {path}",
-                                        self.tr(
-                                            "确认删除项目文件",
-                                            "Confirm deletion of project file"
-                                        )
-                                    ),
-                                    true,
-                                ))
-                            },
-                        )
+                        .child(Input::new(&form.input).disabled(busy))
                         .child(
                             div()
                                 .flex()
@@ -727,11 +752,7 @@ impl Shell {
                                     self.navigation_control(
                                         self.button(
                                             "tree-file-confirm",
-                                            if form.input.is_none() {
-                                                self.tr("确认删除", "Delete File")
-                                            } else {
-                                                self.tr("确认", "Confirm")
-                                            },
+                                            self.tr("确认", "Confirm"),
                                         ),
                                         !busy,
                                     )
@@ -808,6 +829,137 @@ mod cut_tests {
                 destination: "b/original.rs".into(),
                 expected_sha256: "revision".into(),
             })
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod delete_tests {
+    use super::*;
+    use crate::data::{Node, Snapshot};
+    use crate::shell::settings::Locale;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    fn file_node() -> (Node, std::sync::mpsc::Receiver<ProjectFileMutation>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let node = Node::remote_test_node(&format!("http://{}", listener.local_addr().unwrap()));
+        let (tx, requests) = std::sync::mpsc::channel();
+        node.provider_request_runtime().spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut request = String::new();
+                reader.read_line(&mut request).await.unwrap();
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).await.unwrap();
+                    if line.trim().is_empty() {break;}
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap();
+                    }
+                }
+                let response = if request.contains("/file-revision?") {
+                    let body = serde_json::to_string(&"a".repeat(64)).unwrap();
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+                } else if request.contains("/file-mutations ") {
+                    let mut body = vec![0; len];
+                    reader.read_exact(&mut body).await.unwrap();
+                    tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
+                    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".into()
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".into()
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+        (node, requests)
+    }
+
+    #[gpui::test]
+    fn file_tree_delete_requires_current_window_confirmation(cx: &mut gpui::TestAppContext) {
+        let (node, requests) = file_node();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut shell = Shell::new(Snapshot::fixture(), None, window.appearance(), cx);
+                shell.node = Some(node);
+                shell.project = Some(0);
+                shell.files.tree.project = Some(shell.snapshot.projects[0].id.clone());
+                shell.files.file_write_capabilities = Some(
+                    serde_json::from_value(serde_json::json!({
+                        "protocol":"test", "supportedActions":[PROJECT_FILE_MUTATE_ACTION]
+                    }))
+                    .unwrap(),
+                );
+                shell
+            });
+            crate::Workbench::root(view, window, cx)
+        });
+        let view = cx.update(|window, cx| {
+            crate::Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active()
+        });
+        let path = "src/目录/草稿 1.txt";
+        let wait = |cx: &mut gpui::VisualTestContext, prompt: bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                cx.run_until_parked();
+                if cx.has_pending_prompt() == prompt
+                    && cx.update(|_, cx| view.read(cx).files.tree.operations.active()) == prompt
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "waiting for prompt={prompt}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        for (language, button, stale) in [
+            (Locale::EnUs, "Cancel", false),
+            (Locale::ZhCn, "确认删除", true),
+            (Locale::EnUs, "Delete File", false),
+        ] {
+            cx.update(|window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.preferences.locale = language;
+                    shell
+                        .files
+                        .tree
+                        .scroll
+                        .set_offset(gpui::point(gpui::px(0.), gpui::px(-800.)));
+                    let scope = shell.tree_scope().unwrap();
+                    shell.observe_tree_file(scope, path.into(), ObservedAction::Delete, window, cx);
+                })
+            });
+            wait(cx, true);
+            let (title, detail) = cx.pending_prompt().unwrap();
+            assert!(title.contains(if stale {
+                "无法撤销"
+            } else {
+                "cannot be undone"
+            }));
+            assert_eq!(detail, path);
+            assert!(requests.try_recv().is_err());
+            if stale {
+                cx.update(|_, cx| view.update(cx, |shell, _| shell.navigation_revision += 1));
+            }
+            cx.simulate_prompt_answer(button);
+            wait(cx, false);
+        }
+        assert_eq!(
+            requests.try_iter().collect::<Vec<_>>(),
+            [ProjectFileMutation::DeleteFile {
+                path: path.into(),
+                expected_sha256: "a".repeat(64)
+            }]
         );
     }
 }

@@ -263,3 +263,57 @@ test('version activation withdraws old effects, fences stale disposal and tracks
   assert.deepEqual(log,[['1','dark','secret'],'drop 1',['2','dark','light'],'2','drop 2',['2','new','light'],'drop 2']);
   client.close();
 });
+
+test('replacing a service from a disposer remounts every dependent with the new binding', () => {
+  const {root,client} = setup();
+  const remove = root.provide('data','first');
+  root.inject(['data'], ctx => {
+    if (ctx.get('data') === 'first') return () => root.provide('data','replacement');
+  });
+  const log = [];
+  root.inject(['data','data'], ctx => {
+    const value = ctx.get('data');
+    log.push(value);
+    return () => log.push('drop '+value);
+  });
+  remove();
+  assert.deepEqual(log,['first','drop first','replacement']);
+  client.close();
+  assert.equal(log.at(-1),'drop replacement');
+});
+
+test('resource notifications skip disposed subscribers and snapshots are always read-only', async () => {
+  const {root,client} = setup();
+  const source = root.resources.source('workrpi-resource://note/item');
+  assert.ok(Object.isFrozen(source.getSnapshot()));
+  const log = [];
+  const first = source.subscribe(row => { if (row.status === 'live') second(); });
+  const second = source.subscribe(row => log.push(row.status));
+  const remove = root.resources.register({protocol:'note', async *open(){
+    yield {ok:true,value:'live'};
+  }});
+  await tick();
+  assert.deepEqual(log,['none','loading']);
+  first();
+  assert.equal(source.getSnapshot().status,'loading');
+  remove();
+  assert.equal(source.getSnapshot().status,'none');
+  client.close();
+});
+
+test('slots skip contributions removed during list, selector and wrapper rendering', () => {
+  const {root,client} = setup();
+  const {slots} = root;
+  slots.declare('list','list');
+  slots.register('list',{id:'first',render(){ removeNext(); return 'first'; }});
+  const removeNext = slots.register('list',{id:'second',render:()=>assert.fail('removed entry')});
+  assert.deepEqual(slots.render('list',{}),['first']);
+  slots.declare('chain','chain');
+  const withdraw = slots.register('chain',{select(){ withdraw(); return true; },render:()=>assert.fail('stale match')});
+  assert.equal(slots.render('chain',{},{fallback:0}),0);
+  slots.declare('wrapper','hoc');
+  slots.register('wrapper',{id:'outer',render(_, {children}) { dropInner(); return children(); }});
+  const dropInner = slots.register('wrapper',{id:'inner',render:()=>assert.fail('removed wrapper')});
+  assert.equal(slots.render('wrapper',{},{fallback:'content'}),'content');
+  client.close();
+});

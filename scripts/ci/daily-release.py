@@ -38,11 +38,16 @@ def next_version(parts):
     carry, patch = divmod(patch + 1, 100)
     carry, minor = divmod(minor + carry, 100)
     major += carry
+    return f"{major}.{minor}.{patch}", android_version_code((major, minor, patch))
+
+
+def android_version_code(parts):
+    major, minor, patch = parts
     android_code = major * 1000000 + minor * 10000 + patch * 100 + 1
     # The Android release build adds 2000 for the ARM64 split.
     if android_code + 2000 > 2100000000:
         raise SystemExit("Next Android version code exceeds its supported range")
-    return f"{major}.{minor}.{patch}", android_code
+    return android_code
 
 
 def version_edit(path, pattern, replacement):
@@ -97,6 +102,40 @@ def release_notes(tag, published_commit, source_commit, compare):
     return "\n\n".join(sections) + "\n"
 
 
+def clean_main():
+    if output("git", "branch", "--show-current") != "main" or output("git", "status", "--porcelain"):
+        raise SystemExit("Release requires a clean main checkout")
+    return output("git", "rev-parse", "HEAD")
+
+
+def check_candidate():
+    commit = clean_main()
+    run("bash", "scripts/ci/release-check.sh")
+    if clean_main() != commit:
+        raise SystemExit("Release commit changed during checks. Run all checks again.")
+    return commit
+
+
+def publish_candidate():
+    # Both manual and scheduled releases validate the exact versioned commit.
+    commit = clean_main()
+    version = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["package"]["version"]
+    parts = version_parts(version)
+    tag = f"v{version}"
+    if output("git", "tag", "--list", tag):
+        raise SystemExit(f"{tag} already exists. Never move an existing release tag.")
+    packages = tomllib.loads(LOCKFILE.read_text(encoding="utf-8"))["package"]
+    locked = [p["version"] for p in packages if p["name"] == "work-desktop"]
+    if locked != [version] or NOTES.read_text(encoding="utf-8").splitlines()[:1] != [f"## ParaPi {tag}"]:
+        raise SystemExit("Desktop manifest, lockfile and release notes must agree")
+    if f"version: {version}+{android_version_code(parts)}" not in MOBILE.read_text(encoding="utf-8").splitlines():
+        raise SystemExit("Mobile version must match the release")
+    if check_candidate() != commit:
+        raise SystemExit("Release commit changed during preparation")
+    run("git", "tag", "-a", tag, commit, "-m", f"ParaPi {tag}")
+    run("git", "push", "--atomic", "origin", f"{commit}:refs/heads/main", f"refs/tags/{tag}")
+
+
 def daily_release(repo, apply):
     released = json.loads(output(
         "gh", "release", "view", "--repo", repo, "--json",
@@ -131,6 +170,8 @@ def daily_release(repo, apply):
             print(f"A build for {pending_tag} is active or has succeeded")
             return
         if not has_changes(pending_commit):
+            if apply:
+                check_candidate()
             dispatch(repo, pending_tag, apply)
             return
         print(f"Main has new changes after the unpublished {pending_tag}")
@@ -153,19 +194,28 @@ def daily_release(repo, apply):
     if not apply:
         print("Preview only. No changes pushed.")
         return
+    if clean_main() != source_commit:
+        raise SystemExit("Source changed during release preparation")
     for path, contents in updates.items():
         path.write_text(contents, encoding="utf-8")
     run("git", "config", "user.name", "github-actions[bot]")
     run("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
     run("git", "add", "--", *(str(path) for path in updates))
     run("git", "commit", "-m", f"Release ParaPi {tag}")
-    run("git", "tag", "-a", tag, "-m", f"ParaPi {tag}")
-    run("git", "push", "--atomic", "origin", "HEAD:refs/heads/main", f"refs/tags/{tag}")
+    publish_candidate()
     dispatch(repo, tag, apply)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Commit, tag, push and dispatch the release build")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="Prepare and verify the scheduled release before publishing")
+    mode.add_argument("--publish", action="store_true", help="Verify, tag and push a manually prepared release commit")
+    mode.add_argument("--check", action="store_true", help="Verify the current clean main commit without publishing")
     args = parser.parse_args()
-    daily_release(os.environ["GITHUB_REPOSITORY"], args.apply)
+    if args.publish:
+        publish_candidate()
+    elif args.check:
+        check_candidate()
+    else:
+        daily_release(os.environ["GITHUB_REPOSITORY"], args.apply)

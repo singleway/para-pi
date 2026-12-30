@@ -1246,11 +1246,7 @@ impl Shell {
                     .flex_col()
                     .gap_3()
                     .p_4()
-                    .bg(palette.bg)
-                    .border_1()
-                    .border_color(palette.line)
-                    .rounded(px(12.0))
-                    .shadow_lg()
+                    .map(|panel| palette.dialog_surface(panel))
                     .child(
                         self.text(title, 15.0, palette.text)
                             .font_weight(gpui::FontWeight::SEMIBOLD),
@@ -1405,11 +1401,7 @@ impl Shell {
                     .max_h_full()
                     .overflow_y_scroll()
                     .p_4()
-                    .bg(palette.bg)
-                    .border_1()
-                    .border_color(palette.line)
-                    .rounded(px(12.0))
-                    .shadow_lg()
+                    .map(|panel| palette.dialog_surface(panel))
                     .child(
                         div()
                             .flex()

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::task::JoinHandle;
 use work_client::ClientError;
+use work_core::api::InvitationScope;
 
 use super::Node;
 
@@ -11,9 +12,15 @@ use super::Node;
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub(crate) enum Request {
     List,
-    Create {
+    CreateScoped {
+        scope: InvitationScope,
         invite_seconds: Option<NonZeroU64>,
         access_seconds: Option<NonZeroU64>,
+    },
+    UpdateDevice {
+        id: String,
+        revision: u64,
+        scope: InvitationScope,
     },
     RevokeInvite {
         id: String,
@@ -26,6 +33,7 @@ pub(crate) enum Request {
 pub(crate) enum Response {
     List(InvitationList),
     Created(CreatedInvitation),
+    Updated,
     Revoked,
 }
 
@@ -38,6 +46,7 @@ pub(crate) struct InvitationList {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingInvitation {
+    pub(crate) scope: Option<InvitationScope>,
     pub(crate) id: String,
     pub(crate) invite_expires_at: Option<u64>,
     pub(crate) access_seconds: Option<u64>,
@@ -46,6 +55,8 @@ pub(crate) struct PendingInvitation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IssuedDevice {
+    pub(crate) scope: Option<InvitationScope>,
+    pub(crate) revision: Option<u64>,
     pub(crate) id: String,
     pub(crate) device_name: String,
     pub(crate) expires_at: Option<u64>,
@@ -66,7 +77,7 @@ impl Request {
             Self::List => serde_json::from_value(value)
                 .map(Response::List)
                 .map_err(|_| invalid()),
-            Self::Create { .. } => {
+            Self::CreateScoped { .. } => {
                 let created: CreatedInvitation =
                     serde_json::from_value(value).map_err(|_| invalid())?;
                 if !created
@@ -77,6 +88,9 @@ impl Request {
                     return Err(invalid());
                 }
                 Ok(Response::Created(created))
+            }
+            Self::UpdateDevice { .. } if value.as_object().is_some_and(|v| v.is_empty()) => {
+                Ok(Response::Updated)
             }
             Self::RevokeInvite { .. } | Self::RevokeDevice { .. }
                 if value.is_null() || value.as_object().is_some_and(|object| object.is_empty()) =>
@@ -89,6 +103,17 @@ impl Request {
 }
 
 impl Node {
+    #[cfg(all(test, feature = "ui-tests"))]
+    pub(crate) fn share_test_node(root: &std::path::Path) -> Self {
+        let mut node = Self::column_test_node();
+        node.client = work_client::WorkspaceClient::local_rpc(
+            std::env::current_exe().unwrap(),
+            root.join("node"),
+        )
+        .unwrap();
+        node
+    }
+
     pub(crate) fn sharing_invitations(
         &self,
         request: Request,
@@ -118,20 +143,22 @@ mod tests {
     fn invitation_requests_encode_custom_and_permanent_durations() {
         let custom = NonZeroU64::new(300);
         assert_eq!(
-            serde_json::to_value(Request::Create {
+            serde_json::to_value(Request::CreateScoped {
+                scope: InvitationScope::default(),
                 invite_seconds: custom,
                 access_seconds: None,
             })
             .unwrap(),
-            json!({"op":"create", "inviteSeconds":300, "accessSeconds":null}),
+            json!({"op":"createScoped", "scope":{"target":"all","readOnly":true}, "inviteSeconds":300, "accessSeconds":null}),
         );
         assert_eq!(
-            serde_json::to_value(Request::Create {
+            serde_json::to_value(Request::CreateScoped {
+                scope: InvitationScope::default(),
                 invite_seconds: None,
                 access_seconds: custom,
             })
             .unwrap(),
-            json!({"op":"create", "inviteSeconds":null, "accessSeconds":300}),
+            json!({"op":"createScoped", "scope":{"target":"all","readOnly":true}, "inviteSeconds":null, "accessSeconds":300}),
         );
         assert_eq!(
             serde_json::to_value(Request::List).unwrap(),
@@ -156,7 +183,8 @@ mod tests {
         assert_eq!(list.devices[0].device_name, "Phone");
         assert_eq!(list.devices[0].expires_at, Some(600));
 
-        let Response::Created(created) = (Request::Create {
+        let Response::Created(created) = (Request::CreateScoped {
+            scope: InvitationScope::default(),
             invite_seconds: None,
             access_seconds: None,
         })

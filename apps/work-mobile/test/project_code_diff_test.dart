@@ -299,6 +299,11 @@ void main() {
     await t.pumpAndSettle();
     expect(images, ['artifacts/02-payout-proposal.png']);
     expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.byTooltip('下载图片').hitTestable(), findsOneWidget);
+    await t.longPress(find.byType(InteractiveViewer));
+    await t.pumpAndSettle();
+    expect(find.text('下载图片'), findsOneWidget);
+    expect(images, hasLength(1));
     expect(t.takeException(), isNull);
   });
 

@@ -1,0 +1,5 @@
+{
+  "schemaVersion":1, "id":"example.commands", "version":"1.0.0", "title":"文本统计", "description":"统计用户主动提交的命令参数。",
+  "panels":[{"id":"tools","title":"文本统计","slot":"inspector.tabs","entry":"tools.html","protocol":1}],
+  "actions":{"take":{"capability":"desktop.takeSlashCommand"}}
+}

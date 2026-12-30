@@ -19,14 +19,19 @@ use work_node_runtime::{
     workspace::{LocalError, WorkspaceError},
 };
 
+mod browser;
 #[path = "desktop_events.rs"]
 mod desktop_events;
+use work_node_api::api::WebWorkspace;
 mod packages;
 mod portal;
 pub(crate) mod session_operations;
 mod timeline;
 
-pub(crate) fn router(access: Arc<crate::access::AccessState>) -> Router<Arc<ServerState>> {
+pub(crate) fn router(
+    access: Arc<crate::access::AccessState>,
+    policy: ProjectFileAccess,
+) -> Router<Arc<ServerState>> {
     let control = access.security.is_control();
     let router = Router::new()
         .route("/.well-known/rpi-work-entry", get(hosted_entry))
@@ -37,6 +42,25 @@ pub(crate) fn router(access: Arc<crate::access::AccessState>) -> Router<Arc<Serv
         .route("/api/v1/{*path}", any(dispatch))
         .fallback(assets)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024));
+    if let ProjectFileAccess::Browser(grant, prompts, options) = policy {
+        return router
+            .route("/api/v1/sessions/{id}/events", get(desktop_events::get))
+            .route("/api/v1/live/events", get(desktop_events::inventory))
+            .route(
+                "/api/v1/sessions/{id}/tool-program/events",
+                get(desktop_events::children),
+            )
+            .route(
+                "/api/v1/projects/{id}/upload",
+                post(browser_upload).layer(DefaultBodyLimit::max(
+                    work_node_runtime::workspace::browser::UPLOAD_LIMIT,
+                )),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                (grant, prompts, options),
+                browser::restrict,
+            ));
+    }
     if control {
         router
             .route("/api/v1/sessions/{id}/events", get(desktop_events::get))
@@ -232,7 +256,12 @@ fn typed_body<T: serde::de::DeserializeOwned>(body: &Value) -> Result<T, ApiErro
 fn optional<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
     body.get(key).and_then(Value::as_str)
 }
+// Only the extension bootstrap asks for the private contract. Legacy adapters
+// copy unknown JSON fields to the browser, so ordinary reads must omit it.
+const WORKSPACE_VERSION: &str = "x-rpi-workspace-version";
+
 pub(crate) struct ApiRequest {
+    workspace_v1: bool,
     path: String,
     query: HashMap<String, String>,
     method: Method,
@@ -248,6 +277,7 @@ async fn dispatch(
     Path(path): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     uri: Uri,
+    headers: HeaderMap,
     method: Method,
     bytes: Bytes,
 ) -> Response {
@@ -267,7 +297,28 @@ async fn dispatch(
             return error.into_response();
         }
     }
-    submit(&state, path, query, method, bytes, auth).await
+    let workspace_v1 =
+        path == "capabilities" && headers.get(WORKSPACE_VERSION).is_some_and(|v| v == "1");
+    submit(&state, path, query, method, bytes, auth, workspace_v1).await
+}
+
+async fn browser_upload(
+    State(state): State<Arc<ServerState>>,
+    auth: Option<Extension<security::AuthLease>>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    bytes: Bytes,
+) -> Response {
+    submit(
+        &state,
+        format!("projects/{id}/upload"),
+        query,
+        Method::POST,
+        bytes,
+        auth,
+        false,
+    )
+    .await
 }
 
 async fn dispatch_plugin(
@@ -283,27 +334,9 @@ async fn dispatch_plugin(
         Method::POST,
         bytes,
         auth,
+        false,
     )
     .await
-}
-
-async fn scope_allows_path(state: &Arc<ServerState>, path: &str) -> bool {
-    let scope = state.sharing.scope();
-    let parts = path.split('/').collect::<Vec<_>>();
-    match parts.as_slice() {
-        ["projects", project, ..] => scope.allows_project(project),
-        ["sessions", session, ..] => match state.workspace.get_session(session).await {
-            Ok(row) => {
-                scope.allows_session(session)
-                    && row
-                        .project_id
-                        .as_deref()
-                        .is_none_or(|project| scope.allows_project(project))
-            }
-            Err(_) => true,
-        },
-        _ => true,
-    }
 }
 
 async fn submit(
@@ -313,19 +346,18 @@ async fn submit(
     method: Method,
     bytes: Bytes,
     auth: Option<Extension<security::AuthLease>>,
+    workspace_v1: bool,
 ) -> Response {
     let auth = auth.map(|Extension(lease)| lease);
     if path != "health" && auth.is_none() {
         return security::authentication_required();
-    }
-    if auth.is_some() && !scope_allows_path(state, &path).await {
-        return StatusCode::FORBIDDEN.into_response();
     }
     let Ok(permit) = state.admission.try_admit().await else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     let (reply, result) = tokio::sync::oneshot::channel();
     let request = ApiRequest {
+        workspace_v1,
         path,
         query,
         method,
@@ -353,6 +385,7 @@ async fn submit(
 }
 pub(crate) async fn execute(state: Arc<ServerState>, request: ApiRequest) {
     let ApiRequest {
+        workspace_v1,
         path,
         query,
         method,
@@ -370,7 +403,10 @@ pub(crate) async fn execute(state: Arc<ServerState>, request: ApiRequest) {
             let _ = reply.send(security::authentication_required());
             return;
         };
-        if state.sharing.scope().read_only && !matches!(method, Method::GET | Method::HEAD) {
+        if !crate::scope::Policy::new(&state, Some(auth))
+            .http(&state, method.as_str(), &path, &bytes)
+            .await
+        {
             let _ = reply.send(StatusCode::FORBIDDEN.into_response());
             return;
         }
@@ -386,9 +422,17 @@ pub(crate) async fn execute(state: Arc<ServerState>, request: ApiRequest) {
             return;
         }
     }
-    let response = perform(state.clone(), path, query, method, bytes, auth.clone())
-        .await
-        .unwrap_or_else(IntoResponse::into_response);
+    let response = perform(
+        state.clone(),
+        path,
+        query,
+        method,
+        bytes,
+        auth.clone(),
+        workspace_v1,
+    )
+    .await
+    .unwrap_or_else(IntoResponse::into_response);
     if let Some(auth) = &auth {
         let mut outgoing = Some((reply, response));
         state
@@ -447,6 +491,7 @@ async fn perform(
     method: Method,
     bytes: Bytes,
     auth: Option<security::AuthLease>,
+    workspace_v1: bool,
 ) -> Result<Response, ApiError> {
     if method == Method::POST && path == "local/plugins" {
         if !state.security.is_control() {
@@ -483,6 +528,14 @@ async fn perform(
     }
     let parts: Vec<_> = path.split('/').collect();
     let w = &state.workspace;
+    let policy = crate::scope::Policy::new(&state, auth.as_ref());
+    if let (ProjectFileAccess::Browser(..), ["projects", id, resource]) =
+        (state.project_file_access, parts.as_slice())
+    {
+        if !matches!(*resource, "rename" | "metadata") {
+            return browser::project(w, id, resource, &query, bytes).await;
+        }
+    }
     let extended = query.get("modelCapabilities").is_some_and(|v| v == "1");
     if let ("POST", ["sessions", id, "open"]) = (method.as_str(), parts.as_slice())
         && query
@@ -495,7 +548,10 @@ async fn perform(
             serde_json::from_slice(&bytes)
                 .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_resume_cursor".into()))?
         };
-        let opening = w.open_session_sync(id, cursor).await?;
+        let mut opening = w.open_session_sync(id, cursor).await?;
+        if let Some(sync) = &mut opening.sync {
+            policy.filter_access(&mut sync.access);
+        }
         return Ok(([(header::CACHE_CONTROL, "no-store")], Json(opening)).into_response());
     }
     if let ("POST", ["sessions", id, "run-timings", "query"]) = (method.as_str(), parts.as_slice())
@@ -790,14 +846,37 @@ async fn perform(
                     && action != PROJECT_FILE_UPLOAD_ACTION
                     && action != PROJECT_FILE_MUTATE_ACTION
             });
-            if !matches!(state.project_file_access, ProjectFileAccess::Disabled) {
+            if matches!(
+                state.project_file_access,
+                ProjectFileAccess::Local | ProjectFileAccess::Collaboration
+            ) {
                 actions.extend([
                     PROJECT_FILE_SAVE_ACTION.into(),
                     PROJECT_FILE_UPLOAD_ACTION.into(),
                     PROJECT_FILE_MUTATE_ACTION.into(),
                 ]);
             }
+            if matches!(state.project_file_access, ProjectFileAccess::Browser(..)) {
+                capabilities
+                    .supported_commands
+                    .retain(|cmd| browser::command_allowed(cmd));
+            }
+            if policy.limited() {
+                capabilities.supported_actions.clear();
+                capabilities
+                    .supported_commands
+                    .retain(|name| policy.command(name));
+            }
             let mut response = json!(capabilities);
+            if workspace_v1
+                && let ProjectFileAccess::Browser(access, _, options) = state.project_file_access
+            {
+                response["workspaceAccessV1"] = json!(access);
+                if access == WebWorkspace::Manage {
+                    response["workspaceFeaturesV1"] =
+                        json!(browser::WorkspaceFeatures::from(options));
+                }
+            }
             if state.security.is_control() {
                 response["desktopLivePrompt"] = Value::Bool(true);
             }
@@ -839,7 +918,17 @@ async fn perform(
             project_catalog(&mut catalog, extended);
             json!(catalog)
         }
-        ("GET", ["providers", "available"]) => json!(w.provider_available().await?),
+        ("GET", ["providers", "available"]) => {
+            let (key, version) = work_node_api::api::PROVIDER_AUTH_QUERY;
+            if query.get(key).is_some_and(|value| value == version) {
+                json!(w.provider_directory().await?)
+            } else {
+                json!(w.provider_available().await?)
+            }
+        }
+        ("POST", ["providers", "subscription", "oauth"]) => {
+            json!(w.provider_login(typed_body(&body)?).await?)
+        }
         ("POST", ["providers"]) => {
             let request: work_node_api::api::ProviderMutation = typed_body(&body)?;
             let mut receipt = w.provider_mutate_with_format(request, extended).await?;
@@ -874,9 +963,70 @@ async fn perform(
             }
             json!(w.provider_release_hosts().await?)
         }
-        ("GET", ["projects"]) => {
+        ("GET", ["projects"])
+            if matches!(
+                state.project_file_access,
+                ProjectFileAccess::Browser(
+                    WebWorkspace::Manage,
+                    _,
+                    crate::BrowserOptions {
+                        project_management: true,
+                        ..
+                    }
+                )
+            ) =>
+        {
             let scope = state.sharing.scope();
-            json!({"projects":w.projects().await?.into_iter().filter(|project| scope.allows_project(&project.id)).collect::<Vec<_>>()})
+            json!({"projectsRoot": w.projects_root(),"projects":w.browser_projects().await?.into_iter().filter(|entry| scope.allows_project(&entry.project.id)).collect::<Vec<_>>()})
+        }
+        ("POST", ["projects"])
+            if matches!(state.project_file_access, ProjectFileAccess::Browser(..)) =>
+        {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields, rename_all = "camelCase")]
+            struct CreateProject {
+                name: String,
+                #[serde(default)]
+                init_git: bool,
+            }
+            let input: CreateProject = typed_body(&body)?;
+            // Never accept a browser-selected absolute path or register an existing directory.
+            json!({"project":w.create_project(&input.name,None,input.init_git).await?})
+        }
+        ("POST", ["projects", id, "metadata"])
+            if matches!(state.project_file_access, ProjectFileAccess::Browser(..)) =>
+        {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct ProjectMetadata {
+                archived: bool,
+            }
+            let input: ProjectMetadata = typed_body(&body)?;
+            json!({"project":w.set_browser_archive(id,input.archived)?})
+        }
+        ("GET", ["projects"]) => {
+            let parents = if policy.sessions_only() {
+                Some(
+                    w.sessions()
+                        .await?
+                        .into_iter()
+                        .filter(|row| policy.session(row))
+                        .filter_map(|row| row.project_id)
+                        .collect::<std::collections::HashSet<_>>(),
+                )
+            } else {
+                None
+            };
+            let mut projects = w.projects().await?;
+            projects.retain(|p| {
+                policy.project(&p.id) && parents.as_ref().is_none_or(|ids| ids.contains(&p.id))
+            });
+            if policy.sessions_only() {
+                for project in &mut projects {
+                    project.path.clear();
+                }
+            }
+            json!({"projects": projects})
         }
         ("POST", ["projects"]) => {
             json!({"project":w.create_project(text(&body,"name")?,optional(&body,"path"),body["initGit"].as_bool().unwrap_or(false)).await?})
@@ -1054,7 +1204,11 @@ async fn perform(
         }
         ("GET", ["agent-backends"]) => json!({"backends":w.agent_backends().await?}),
         ("GET", ["sessions", id, "agent-binding"]) => json!(w.session_agent_binding(id).await?),
-        ("GET", ["sessions", id, "access"]) => json!(w.session_access(id).await?),
+        ("GET", ["sessions", id, "access"]) => {
+            let mut access = w.session_access(id).await?;
+            policy.filter_access(&mut access);
+            json!(access)
+        }
         ("GET", ["sessions", id, "slash-commands"]) => json!(w.session_slash_commands(id).await?),
         (
             "GET",
@@ -1106,7 +1260,16 @@ async fn perform(
             };
             session_operations::perform(w, id, kind, &body).await?
         }
-        ("GET", ["sessions", id, "configuration"]) => json!(w.session_configuration(id).await?),
+        ("GET", ["sessions", id, "configuration"]) => {
+            let mut config = w.session_configuration(id).await?;
+            if policy.limited() {
+                config
+                    .supported_commands
+                    .retain(|name| policy.command(name));
+                config.config_options.clear();
+            }
+            json!(config)
+        }
         ("POST", ["sessions", id, "configuration"]) => {
             session_operations::perform(
                 w,
@@ -1118,14 +1281,29 @@ async fn perform(
         }
         ("POST", ["usage", "query"]) => json!(w.usage_batch(typed_body(&body)?).await?),
         ("POST", ["usage", "entries"]) => json!(w.usage_entries(typed_body(&body)?).await?),
-        ("GET", ["sessions"]) => {
+        ("GET", ["sessions"])
+            if matches!(
+                state.project_file_access,
+                ProjectFileAccess::Browser(WebWorkspace::Manage, ..)
+            ) =>
+        {
             let scope = state.sharing.scope();
-            json!({"sessions":w.sessions().await?.into_iter().filter(|session| {
-                scope.allows_session(&session.session_id)
-                    && session.project_id.as_deref().is_none_or(|project| scope.allows_project(project))
+            json!({"sessions":w.browser_sessions().await?.into_iter().filter(|entry| {
+                scope.allows_session(&entry.summary.session_id) && entry.summary.project_id.as_deref().is_none_or(|id|scope.allows_project(id))
             }).collect::<Vec<_>>()})
         }
+        ("GET", ["sessions"]) => {
+            json!({"sessions":w.sessions().await?.into_iter().filter(|session| policy.session(session)).collect::<Vec<_>>()})
+        }
         ("POST", ["sessions"]) => {
+            if matches!(state.project_file_access, ProjectFileAccess::Browser(..))
+                && (body.get("backend").is_some() || body.get("resources").is_some())
+            {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "unsupported workspace options".into(),
+                ));
+            }
             let backend = optional(&body, "backend").unwrap_or("rpi");
             let id = w
                 .create_session_with_backend(optional(&body, "projectId"), backend)
@@ -1159,6 +1337,35 @@ async fn perform(
         ("POST", ["sessions", id, "rename"]) => {
             json!(w.rename_session(id, text(&body, "title")?).await?)
         }
+        ("GET", ["sessions", id, "preview"])
+            if matches!(
+                state.project_file_access,
+                ProjectFileAccess::Browser(WebWorkspace::Manage, ..)
+            ) =>
+        {
+            let Some(snapshot) = w.saved_preview(id).await? else {
+                return Ok(StatusCode::NO_CONTENT.into_response());
+            };
+            snapshot
+        }
+        ("POST", ["sessions", id, "metadata"])
+            if matches!(
+                state.project_file_access,
+                ProjectFileAccess::Browser(WebWorkspace::Manage, ..)
+            ) =>
+        {
+            if body.as_object().is_none_or(|fields| {
+                fields
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "archived" | "pinned" | "tags"))
+            }) {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_session_metadata".into(),
+                ));
+            }
+            json!(w.update_session_preferences(id, typed_body(&body)?).await?)
+        }
         ("POST", ["sessions", id, "metadata"]) => json!(
             w.session_preferences(id, body["archived"].as_bool(), body["pinned"].as_bool())
                 .await?
@@ -1182,7 +1389,17 @@ async fn perform(
                 .map(|limit| limit.parse::<usize>())
                 .transpose()
                 .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid limit".into()))?;
-            json!(w.observer_snapshot(id, limit).await?)
+            let snapshot = w.observer_snapshot(id, limit).await?;
+            let mut value = json!(snapshot);
+            if matches!(
+                state.project_file_access,
+                ProjectFileAccess::Browser(WebWorkspace::Manage, ..)
+            ) {
+                let mut commands = w.live_commands(id, snapshot.event_epoch.as_deref()).await?;
+                commands.retain(|cmd| browser::command_allowed(cmd));
+                value["supportedCommands"] = json!(commands);
+            }
+            value
         }
         ("GET", ["sessions", id, "snapshot"]) => json!(if let Some(limit) = query.get("limit") {
             w.snapshot_with_limit(
@@ -1205,6 +1422,17 @@ async fn perform(
             json!(w.prompt_live_session(id, &request.message).await?)
         }
         ("POST", ["sessions", id, "commands"]) => {
+            if matches!(state.project_file_access, ProjectFileAccess::Browser(..))
+                && (!browser::command_allowed(text(&body, "type")?)
+                    || ["clientProfile", "clientProfileToken", "rememberDefault"]
+                        .iter()
+                        .any(|key| body.get(*key).is_some()))
+            {
+                return Err(ApiError(
+                    StatusCode::FORBIDDEN,
+                    "unsupported workspace command".into(),
+                ));
+            }
             session_operations::perform(
                 w,
                 id,

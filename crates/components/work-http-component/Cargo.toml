@@ -10,6 +10,7 @@ repository = "https://github.com/singleway/para-pi"
 description = "Remote-access custom UI and owner binding"
 
 [dependencies]
+work-node-api = { path = "../../foundation/work-node-api", version = "0.1.0" }
 work-component-api = { path = "../work-component-api", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -20,7 +20,7 @@
 - [项目、会话与消息交互](guides/codex-interactions.zh-CN.md)
 - [资源安装和会话选择](guides/curated-packages.zh-CN.md) · [在线目录](guides/portal-resources.zh-CN.md) · [桌面插件](guides/work-plugin-spec.zh-CN.md)
 - [更新与签名](guides/automatic-updates.zh-CN.md)
-- [主题视觉规格](guides/theme-design.zh-CN.md)
+- [桌面设计规范](guides/desktop-design.zh-CN.md) · [主题视觉规格](guides/theme-design.zh-CN.md)
 - [样式对照](guides/ui-style-review.zh-CN.md)
 - [测试源码、产物与复验入口](guides/testing-artifacts.zh-CN.md) · [测试命令](../tests/README.zh-CN.md)
 - [版本说明](release-notes.md)

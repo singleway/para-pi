@@ -908,7 +908,7 @@ impl Shell {
                     && (self.files.tab == tab
                         || (self.files.tab == Tab::Git && tab == Tab::Changes));
                 let color = if selected {
-                    palette.text
+                    palette.selected_text
                 } else {
                     palette.muted
                 };
@@ -917,12 +917,14 @@ impl Shell {
                     .child(crate::icons::icon(shape, 15.0, color))
                     .child(self.text(label, 12.0, color))
                     .when(selected, |button| {
-                        button.bg(palette.hover).font_weight(FontWeight::MEDIUM)
+                        button
+                            .bg(palette.selected_bg)
+                            .font_weight(FontWeight::MEDIUM)
                     })
                     .when(!selected, |button| {
                         button.hover(|style| style.bg(palette.subtle))
                     })
-                    .focus(|style| style.border_color(palette.muted))
+                    .focus(|style| style.border_color(palette.focus))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.layout.auto_hide_empty_changes = false;
                         this.show_project_tab(tab, cx);
@@ -959,21 +961,49 @@ impl Shell {
                 .child(self.review_panel(cx))
                 .into_any_element();
         }
-        let split = (width >= SPLIT_VIEW_WIDTH).then(|| {
-            let limits = MIN_FILE_TREE_WIDTH..=width - MIN_SOURCE_PANE_WIDTH;
-            let tree_width = self
-                .layout
-                .file_tree_width
-                .unwrap_or(DEFAULT_FILE_TREE_WIDTH)
-                .clamp(*limits.start(), *limits.end());
-            (tree_width, limits)
-        });
+        // Keep the editor and its tabs available even if the node goes away.
+        let project = self
+            .project
+            .and_then(|index| self.snapshot.projects.get(index));
+        let split =
+            (width >= SPLIT_VIEW_WIDTH && project.is_some() && self.node.is_some()).then(|| {
+                let limits = MIN_FILE_TREE_WIDTH..=width - MIN_SOURCE_PANE_WIDTH;
+                let tree_width = self
+                    .layout
+                    .file_tree_width
+                    .unwrap_or(DEFAULT_FILE_TREE_WIDTH)
+                    .clamp(*limits.start(), *limits.end());
+                (tree_width, limits)
+            });
         let content = match &self.files.route {
             Some(Route::Source(path)) => self.project_file_panel(path, cx),
-            _ => self.project_note(
-                self.tr("选择文件以打开。", "Select a file to open it."),
-                false,
-            ),
+            _ if self.node.is_none() => self
+                .file_placeholder(
+                    "laptop",
+                    self.tr("尚未连接节点", "No node connected"),
+                    Some(self.tr(
+                        "连接后即可浏览项目文件。",
+                        "Connect to browse project files.",
+                    )),
+                )
+                .into_any_element(),
+            _ if project.is_none() => self
+                .file_placeholder(
+                    "folder",
+                    self.tr("尚未选择项目", "No project selected"),
+                    Some(self.tr(
+                        "在侧栏选择项目即可浏览文件。",
+                        "Select a project in the sidebar to browse files.",
+                    )),
+                )
+                .into_any_element(),
+            _ => self
+                .file_placeholder(
+                    "file-text",
+                    self.tr("选择文件以打开。", "Select a file to open it."),
+                    None,
+                )
+                .into_any_element(),
         };
         div()
             .relative()
@@ -1091,45 +1121,49 @@ impl Shell {
                             } else {
                                 gpui::transparent_black()
                             })
-                            .when(selected, |tab| tab.bg(palette.subtle))
+                            .when(selected, |tab| tab.bg(palette.selected_bg))
                             .child(
-                                self.button(SharedString::from(format!("open-source:{path}")), "")
-                                    .h(px(28.0))
-                                    .px_2()
-                                    .gap(px(5.0))
-                                    .justify_start()
-                                    .max_w(px(176.0))
-                                    .child(
-                                        self.text(
-                                            if dirty {
-                                                format!("● {name}")
-                                            } else {
-                                                name.to_owned()
-                                            },
-                                            12.0,
-                                            if selected {
-                                                palette.text
-                                            } else {
-                                                palette.muted
-                                            },
-                                        )
-                                        .min_w_0()
-                                        .truncate(),
+                                self.selectable_button(
+                                    SharedString::from(format!("open-source:{path}")),
+                                    selected,
+                                )
+                                .h(px(28.0))
+                                .px_2()
+                                .gap(px(5.0))
+                                .justify_start()
+                                .max_w(px(176.0))
+                                .child(
+                                    self.text(
+                                        if dirty {
+                                            format!("● {name}")
+                                        } else {
+                                            name.to_owned()
+                                        },
+                                        12.0,
+                                        if selected {
+                                            palette.text
+                                        } else {
+                                            palette.muted
+                                        },
                                     )
-                                    .when_some(parent, |button, parent| {
-                                        button.child(
-                                            self.text(parent.to_owned(), 11.0, palette.muted)
-                                                .min_w_0()
-                                                .max_w(px(90.0))
-                                                .truncate(),
-                                        )
-                                    })
-                                    .tab_index(0)
-                                    .tab_stop(keyboard)
-                                    .focus(|button| button.bg(palette.hover))
-                                    .on_click(cx.listener(move |shell, _, window, cx| {
+                                    .min_w_0()
+                                    .truncate(),
+                                )
+                                .when_some(parent, |button, parent| {
+                                    button.child(
+                                        self.text(parent.to_owned(), 11.0, palette.muted)
+                                            .min_w_0()
+                                            .max_w(px(90.0))
+                                            .truncate(),
+                                    )
+                                })
+                                .tab_index(0)
+                                .tab_stop(keyboard)
+                                .on_click(cx.listener(
+                                    move |shell, _, window, cx| {
                                         shell.open_source(&open, window, cx);
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
                                 self.button(SharedString::from(format!("close-source:{path}")), "")
@@ -1295,6 +1329,34 @@ impl Shell {
             .justify_center()
             .child(self.file_loading_icon("project-file-loading", 18.0))
             .into_any_element()
+    }
+
+    fn file_placeholder(
+        &self,
+        glyph: &'static str,
+        title: &'static str,
+        hint: Option<&'static str>,
+    ) -> Div {
+        div()
+            .debug_selector(|| format!("file-placeholder-{glyph}"))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .px_4()
+            .gap_2()
+            .bg(self.palette.tool_surface)
+            .child(icon(glyph, 26., self.palette.muted).flex_none())
+            .child(
+                self.text(title, 14., self.palette.text)
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .when_some(hint, |panel, hint| {
+                panel.child(self.text(hint, 12., self.palette.muted))
+            })
     }
 
     fn project_note(&self, message: &str, error: bool) -> AnyElement {
@@ -2336,6 +2398,69 @@ impl Shell {
                     .flex_none()
                     .child(StyledText::new(text).with_highlights(highlights)),
             )
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+#[gpui::test]
+fn moving_focus_to_files_shows_only_the_available_next_step(cx: &mut gpui::TestAppContext) {
+    use crate::{
+        Workbench,
+        data::{Node, Snapshot},
+    };
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::updates::Updates::initialize(vec![], cx);
+    });
+    // GPUI retains debug bounds across frames. Use a fresh window for each
+    // mutually exclusive placeholder and query the actual focus handles.
+    let placeholders = [
+        "file-placeholder-laptop",
+        "file-placeholder-folder",
+        "file-placeholder-file-text",
+    ];
+    for (connected, project, expected) in [
+        (false, Some(0), placeholders[0]),
+        (true, None, placeholders[1]),
+        (true, Some(0), placeholders[2]),
+    ] {
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+        cx.run_until_parked();
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.read(cx).focus_composer(window);
+            view
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("composer-focused").is_some());
+        cx.update(|window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.node = connected.then(Node::column_test_node);
+                shell.project = project;
+                shell.files.tab = Tab::Files;
+                shell.reveal_inspector(window);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let shell = view.read(cx);
+            assert!(!shell.composer.inputs.focus.is_focused(window));
+            assert!(shell.layout.inspector_focus.is_focused(window));
+        });
+        let visible: Vec<_> = placeholders
+            .into_iter()
+            .filter(|id| cx.debug_bounds(id).is_some())
+            .collect();
+        assert_eq!(visible, [expected]);
     }
 }
 

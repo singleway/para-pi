@@ -17,18 +17,51 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
       - uses: actions/checkout@v6
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
+      - name: Install preflight build dependencies
+        if: github.event_name == 'schedule'
+        run: |
+          bash ./scripts/ci/install-ubuntu-deps.sh \
+            build-essential pkg-config libssl-dev lld libfontconfig1-dev libfreetype6-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev
+      - uses: dtolnay/rust-toolchain@stable
+        if: github.event_name == 'schedule'
+        with:
+          components: rustfmt, clippy
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        if: github.event_name == 'schedule'
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'schedule'
+        with:
+          workspaces: |
+            . -> target
+            apps/work-desktop -> target
+            apps/work-mobile/vendor -> target
+          shared-key: release-preflight
       - name: Check for changes and schedule a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            gh auth setup-git
             args=(--apply)
           fi
           python3 ./scripts/ci/daily-release.py "${args[@]}"

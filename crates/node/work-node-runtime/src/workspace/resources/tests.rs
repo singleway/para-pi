@@ -1,4 +1,5 @@
 use super::{NativeBinding, ResourceObservation, Value, immutable, json, observation_matches};
+use crate::workspace::test_tempdir as tempdir;
 
 #[test]
 fn shipped_prompt_upgrade_keeps_previous_sources_immutable() {
@@ -148,14 +149,6 @@ fn symlink_or_junction_ancestor_cannot_escape_source_root() {
     assert!(!outside.path().join("should-not-exist").exists());
     #[cfg(windows)]
     std::fs::remove_dir(link).unwrap();
-}
-
-fn tempdir() -> tempfile::TempDir {
-    // macOS exposes its temp directory through /var, which is a system symlink.
-    // Resolve that parent so explicit fixture links exercise the path checks.
-    tempfile::Builder::new()
-        .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
-        .unwrap()
 }
 
 #[test]

@@ -13,42 +13,56 @@ import 'content_actions_test.dart'
     show captureCopies, chooseMessageAction, message, showContent;
 
 void main() {
-  testWidgets('minimal menu preserves Markdown copy and edit actions', (
-    t,
-  ) async {
-    final copies = captureCopies(t);
-    String? edited;
-    const source = '**Hello** `world`';
-    await showContent(
-      t,
-      Column(
-        children: [
-          ChatMessageTile(
-            message: message({'role': 'user', 'content': 'prompt'}),
-            collapseActivity: true,
-            onEditInComposer: (v) => edited = v,
-          ),
-          ChatMessageTile(
-            message: message({'role': 'assistant', 'content': source}),
-            collapseActivity: true,
-          ),
-        ],
-      ),
-      preferences: const WorkPreferences(minimalActivity: true),
-    );
-    expect(find.byTooltip('Copy reply as Markdown'), findsNothing);
-    expect(find.byTooltip('Edit in composer'), findsNothing);
-    await t.tap(find.byTooltip('Message actions'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Edit in composer'));
-    await t.pumpAndSettle();
-    expect(edited, 'prompt');
-    await t.tap(find.byTooltip('Reply actions'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Copy reply as Markdown'));
-    await t.pumpAndSettle();
-    expect(copies, [source]);
-  });
+  testWidgets(
+    'minimal messages offer direct actions without an overflow menu',
+    (t) async {
+      final copies = captureCopies(t);
+      String? edited, branched;
+      const source = '**Hello** `world`';
+      await showContent(
+        t,
+        Column(
+          children: [
+            ChatMessageTile(
+              message: message({
+                'role': 'user',
+                'entryId': 'question',
+                'content': 'prompt',
+              }),
+              collapseActivity: true,
+              onEditInComposer: (v) => edited = v,
+              onBranchFromQuestion: (v) => branched = v,
+            ),
+            ChatMessageTile(
+              message: message({'role': 'assistant', 'content': source}),
+              collapseActivity: true,
+            ),
+          ],
+        ),
+        preferences: const WorkPreferences(
+          minimalActivity: true,
+          userAvatar: 'person',
+          assistantAvatar: 'bot',
+        ),
+      );
+      expect(find.byTooltip('Message actions'), findsNothing);
+      expect(find.byTooltip('Reply actions'), findsNothing);
+      for (final action in [
+        'Copy message',
+        'Edit in composer',
+        'Branch from this question',
+        'Copy reply as Markdown',
+      ]) {
+        await t.tap(find.byTooltip(action));
+        await t.pumpAndSettle();
+      }
+      expect(edited, 'prompt');
+      expect(branched, 'question');
+      expect(copies, ['prompt', source]);
+      await chooseMessageAction(t, 'assistant', 'Copy plain text');
+      expect(copies.last, 'Hello world');
+    },
+  );
 
   testWidgets(
     'minimal stream holds unfinished table and fence markers until complete',

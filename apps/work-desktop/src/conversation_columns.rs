@@ -636,14 +636,44 @@ impl Shell {
             .is_none_or(|view| view.read(cx).nodes.contains(&cx.entity()))
     }
 
+    // A new login can see a smaller set even within the same project. Apply its
+    // complete catalog before any column can restore a cached transcript.
+    fn reconcile_login(&mut self, catalog: &crate::data::Snapshot, cx: &mut Context<Self>) {
+        self.cancel_node_catalog_refresh();
+        self.snapshot.node.clone_from(&catalog.node);
+        self.snapshot.device_name.clone_from(&catalog.device_name);
+        self.merge_node_projects(catalog.projects.clone(), cx);
+        let visible: std::collections::HashSet<_> = catalog
+            .sessions
+            .iter()
+            .map(|row| (&row.project_id, &row.id))
+            .collect();
+        // Keep indices for drafts and navigation, just as for a removed project.
+        for row in &mut self.snapshot.sessions {
+            row.project_removed = !visible.contains(&(&row.project_id, &row.id));
+        }
+        self.session_catalog_revision = self.session_catalog_revision.wrapping_add(1);
+        if self
+            .session
+            .is_some_and(|i| self.snapshot.sessions[i].project_removed)
+        {
+            self.navigate_session(None, cx);
+        }
+        self.apply_session_catalog(catalog.sessions.clone(), cx);
+    }
+
     pub(in crate::shell) fn replace_column_connection(
         &mut self,
         node: crate::data::Node,
+        login: Option<crate::data::Snapshot>,
         cx: &mut Context<Self>,
     ) {
         let Some(previous) = self.node.replace(node.clone()) else {
             return;
         };
+        if let Some(catalog) = &login {
+            self.reconcile_login(catalog, cx);
+        }
         let Some(workbench) = self.workbench.as_ref().and_then(|view| view.upgrade()) else {
             return;
         };
@@ -659,6 +689,9 @@ impl Shell {
                 {
                     view.update(cx, |peer, cx| {
                         peer.node = Some(node.clone());
+                        if let Some(catalog) = &login {
+                            peer.reconcile_login(catalog, cx);
+                        }
                         peer.start_remote_health(cx);
                         peer.start_session_catalog(cx);
                         peer.rebind_session(cx);
@@ -672,6 +705,40 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn new_login_hides_excluded_conversations_before_restoring_previews(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                crate::data::Snapshot::fixture(),
+                None,
+                window.appearance(),
+                cx,
+            )
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                let all = shell.snapshot.column_catalog();
+                let mut restricted = all.column_catalog();
+                restricted.sessions.remove(0);
+                shell.session = Some(0);
+                shell.reconcile_login(&restricted, cx);
+                assert!(shell.session.is_none());
+                assert!(!shell.snapshot.sessions[0].visible());
+                assert!(shell.snapshot.sessions[1].visible());
+                assert_eq!(shell.snapshot.sessions[1].id, all.sessions[1].id);
+                shell.reconcile_login(&all, cx);
+                assert!(shell.snapshot.sessions[0].visible());
+            })
+        });
+    }
 
     #[cfg(feature = "ui-tests")]
     #[gpui::test]

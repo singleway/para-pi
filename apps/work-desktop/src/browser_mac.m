@@ -183,16 +183,18 @@ static NSString *annotationScript(NSNumber *token) {
         NSEventModifierFlags modifiers = event.modifierFlags & (NSEventModifierFlagCommand |
             NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
         if ((modifiers & ~NSEventModifierFlagShift) != NSEventModifierFlagCommand) return event;
-        // GPUI may consume Cmd+V before WebKit receives it. Keep the paste
-        // entirely within the focused WebView, including secure text fields.
+        // Send page shortcuts only to the visible WebView that owns focus.
+        // WebKit handles selections, copy events and secure fields natively.
+        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
         NSResponder *target = event.window.firstResponder;
         WKWebView *page = owner.page;
-        if (modifiers == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"] &&
-            page && !page.hiddenOrHasHiddenAncestor && [target isKindOfClass:NSView.class] &&
-            [(NSView *)target isDescendantOf:page] && [target tryToPerform:@selector(paste:) with:nil]) return nil;
+        if (modifiers == NSEventModifierFlagCommand && page && !page.hiddenOrHasHiddenAncestor &&
+            (target == page || ([target isKindOfClass:NSView.class] && [(NSView *)target isDescendantOf:page]))) {
+            if ([key isEqualToString:@"c"] && [NSApp sendAction:@selector(copy:) to:page from:nil]) return nil;
+            if ([key isEqualToString:@"v"] && [target tryToPerform:@selector(paste:) with:nil]) return nil;
+        }
         NSText *editor = address.currentEditor;
-        if (!editor || editor != event.window.firstResponder) return event;
-        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+        if (!editor || editor != target) return event;
         if (modifiers & NSEventModifierFlagShift) {
             if (![key isEqualToString:@"z"]) return event;
             [editor.undoManager redo];

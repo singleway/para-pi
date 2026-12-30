@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../raster_image.dart';
+
 // Temporary file shares use literal private IPv4 addresses. Never resolve a
 // name, follow a redirect, or send a node credential to the image server.
 Uri? lanImageUri(String? source) {
@@ -39,13 +41,7 @@ Future<Uint8List> loadLanImage(String source) async {
   final uri = lanImageUri(source);
   if (uri == null) throw const FormatException();
   const maxBytes = 8 * 1024 * 1024;
-  const types = {
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-    'image/gif',
-    'image/bmp',
-  };
+  final types = RasterImageFormat.mediaTypes;
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5)
     ..findProxy = (_) => 'DIRECT';

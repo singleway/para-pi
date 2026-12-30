@@ -391,9 +391,25 @@ fn setup_worker() {
     });
 }
 
+async fn wait_for_web(allow_prompts: bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let info = work_host::http::sharing().await;
+            assert_eq!(info.web_allow_prompts, Some(allow_prompts));
+            if info.web.listening {
+                break;
+            }
+            assert!(info.web.starting, "{}", info.web.status);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 async fn check_web_prompts(executable: std::path::PathBuf, reopened: bool) {
     use serde_json::json;
-    use work_host::http::sharing;
+    use work_host::http::{WebWorkspace, sharing};
 
     let guard = work_host::try_start_with(work_host::LaunchOverrides {
         rpi_bin: Some(executable),
@@ -404,8 +420,17 @@ async fn check_web_prompts(executable: std::path::PathBuf, reopened: bool) {
     let configure = |args| client.component_capability("node.sharing.configure", args);
     let info = sharing().await;
     assert_eq!(info.web_allow_prompts, Some(false));
+    assert_eq!(
+        info.web_workspace,
+        Some(if reopened {
+            WebWorkspace::Preview
+        } else {
+            WebWorkspace::Off
+        })
+    );
     assert!(!info.web.enabled);
     if !reopened {
+        assert!(configure(json!({"webWorkspace":"manage"})).await.is_err());
         assert!(configure(json!({"webAllowPrompts": true})).await.is_err());
         assert_eq!(sharing().await.web_allow_prompts, Some(false));
         configure(json!({"newPassword": "fixture-web-passphrase"}))
@@ -435,22 +460,6 @@ async fn check_web_prompts(executable: std::path::PathBuf, reopened: bool) {
         );
         assert_eq!(sharing().await.web_allow_prompts, Some(false));
 
-        async fn wait_for_web(allow_prompts: bool) {
-            tokio::time::timeout(Duration::from_secs(10), async {
-                loop {
-                    let info = sharing().await;
-                    assert_eq!(info.web_allow_prompts, Some(allow_prompts));
-                    if info.web.listening {
-                        break;
-                    }
-                    assert!(info.web.starting, "{}", info.web.status);
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            })
-            .await
-            .unwrap();
-        }
-
         work_node_host::http::set_web_enabled(true).unwrap();
         wait_for_web(false).await;
         configure(json!({"webAllowPrompts": true})).await.unwrap();
@@ -461,10 +470,20 @@ async fn check_web_prompts(executable: std::path::PathBuf, reopened: bool) {
         wait_for_web(true).await;
         configure(json!({"webAllowPrompts": false})).await.unwrap();
         wait_for_web(false).await;
+        for grant in [
+            WebWorkspace::Preview,
+            WebWorkspace::Manage,
+            WebWorkspace::Off,
+            WebWorkspace::Preview,
+        ] {
+            configure(json!({"webWorkspace":grant})).await.unwrap();
+            wait_for_web(false).await;
+            assert_eq!(sharing().await.web_workspace, Some(grant));
+        }
         let marker = std::env::var_os("RPI_SETUP_WEB_PROMPTS_MARKER").unwrap();
         assert_eq!(
             std::fs::read_to_string(marker).unwrap(),
-            "false\ntrue\ntrue\nfalse\n"
+            "false\ntrue\ntrue\nfalse\nworkspace\nworkspace\nfalse\nworkspace\n"
         );
         work_node_host::http::set_web_enabled(false).unwrap();
     }

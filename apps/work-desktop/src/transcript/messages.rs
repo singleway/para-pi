@@ -74,6 +74,87 @@ impl Shell {
     }
 }
 impl Shell {
+    pub(super) fn compaction_row(
+        &self,
+        key: &str,
+        details: &crate::data::CompactionDetails,
+        highlighted: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        use work_viewmodel::observability::metrics::grouped;
+        let palette = self.palette;
+        let size = self.preferences.activity_label_size();
+        let title = self.tr("已压缩会话上下文", "Session context compacted");
+        let label = self.text(title, size, palette.muted).min_w_0().truncate();
+        let mark = icon("layers", 14., palette.muted);
+        let open = highlighted || self.transcript.reading.is_open(self.session, key, false);
+        let header = if details.summary.is_some() {
+            self.activity_disclosure("compaction-toggle", key, open, cx)
+                .debug_selector(|| format!("compaction-toggle/{key}"))
+                .px_0()
+                .child(mark)
+                .child(label)
+                .child(self.activity_arrow(key, open, 12.))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(mark)
+                .child(label)
+                .into_any_element()
+        };
+        let facts = [
+            (
+                self.tr("压缩前 Token", "Tokens before"),
+                details.tokens_before,
+            ),
+            (
+                self.tr("压缩后 Token", "Tokens after"),
+                details.tokens_after,
+            ),
+            (
+                self.tr("保留消息", "Messages retained"),
+                details.retained_messages,
+            ),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap_1()
+            .border_t_1()
+            .border_color(palette.line)
+            .pt_2()
+            .debug_selector(|| format!("compaction-record/{key}"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(header)
+                    .children(facts.into_iter().filter_map(|(name, count)| {
+                        let value = grouped(Some(count? as f64));
+                        Some(self.text(format!("{name} {value}"), size, palette.muted))
+                    })),
+            )
+            .when_some(details.summary.as_deref().filter(|_| open), |row, text| {
+                row.child(
+                    div()
+                        .debug_selector(|| format!("compaction-summary/{key}"))
+                        .min_w_0()
+                        .px_2()
+                        .py_1()
+                        .text_size(px(self.preferences.font_size()))
+                        .line_height(px(self.preferences.line_height()))
+                        .child(super::rich_text::selectable_plain(text, palette)),
+                )
+            })
+    }
+
     pub(super) fn transcript_notice(
         &self,
         key: &str,
@@ -151,6 +232,7 @@ impl Shell {
         let badge = || icon("circle-alert", 15.0, palette.danger).flex_none();
         let open = self.transcript.reading.is_open(self.session, key, false);
         div()
+            .debug_selector(|| "reply-failure-row".into())
             .min_w_0()
             .flex()
             .flex_col()

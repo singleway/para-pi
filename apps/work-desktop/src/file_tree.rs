@@ -561,7 +561,7 @@ impl Shell {
             _ => None,
         };
         let shell = cx.entity().downgrade();
-        div()
+        let tree = div()
             .id("project-file-tree")
             .flex()
             .flex_col()
@@ -633,35 +633,45 @@ impl Shell {
                             )),
                         )
                     }),
-            )
-            .child(
-                div()
-                    .id("project-file-tree-scroll")
-                    .flex_auto()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.files.tree.scroll)
-                    .px_2()
-                    .pb_2()
-                    .children(self.tree_operation_control(cx))
-                    .when(self.files.tree.reveal_error, |tree| {
-                        tree.child(self.project_note(
-                            self.tr(
-                                "文件树中未找到此文件。",
-                                "File not found in the project tree.",
-                            ),
-                            true,
-                        ))
-                    })
-                    .child(if project.is_none() {
-                        self.project_note("请先选择项目。", false)
-                    } else if self.node.is_none() {
-                        self.project_note("连接节点后可读取项目文件。", false)
-                    } else {
-                        self.tree_directory("", 0, indent_step, active, cx)
-                            .into_any_element()
-                    }),
-            )
+            );
+        // Without an open editor the file pane already explains how to get started.
+        if active.is_none() && (project.is_none() || self.node.is_none()) {
+            return tree;
+        }
+        tree.child(
+            div()
+                .id("project-file-tree-scroll")
+                .flex_auto()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.files.tree.scroll)
+                .px_2()
+                .pb_2()
+                .children(self.tree_operation_control(cx))
+                .when(self.files.tree.reveal_error, |tree| {
+                    tree.child(self.project_note(
+                        self.tr(
+                            "文件树中未找到此文件。",
+                            "File not found in the project tree.",
+                        ),
+                        true,
+                    ))
+                })
+                .child(if project.is_none() {
+                    self.project_note(self.tr("请先选择项目。", "Select a project first."), false)
+                } else if self.node.is_none() {
+                    self.project_note(
+                        self.tr(
+                            "连接节点后可读取项目文件。",
+                            "Connect to browse project files.",
+                        ),
+                        false,
+                    )
+                } else {
+                    self.tree_directory("", 0, indent_step, active, cx)
+                        .into_any_element()
+                }),
+        )
     }
 
     fn tree_directory(
@@ -722,18 +732,14 @@ impl Shell {
                         div()
                             .id(SharedString::from(format!("tree-menu:{}", entry.path)))
                             .child(div().flex().items_center().child(
-                                    self.button(id, "")
+                                    self.selectable_button(id, active == Some(entry_path.as_str()))
                                         .flex_1()
                                         .min_w_0()
                                         .pl(px(indent))
                                         .gap_1()
                                         .justify_start()
-                                        .when(active == Some(entry_path.as_str()), |row| {
-                                            row.bg(palette.subtle)
-                                        })
                                         .tab_index(0)
                                         .tab_stop(keyboard)
-                                        .focus(|row| row.bg(palette.hover))
                                         .child(
                                             div()
                                                 .flex()

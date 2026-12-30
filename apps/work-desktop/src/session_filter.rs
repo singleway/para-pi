@@ -188,21 +188,21 @@ impl Shell {
     pub(super) fn session_filter_button(&self, cx: &Context<Self>) -> Stateful<Div> {
         let palette = self.palette;
         let active = self.session_filter.filter != Filter::All || self.session_filter.menu_open;
-        self.navigation_tooltip(
-            self.navigation_control(
-                self.icon_button("filter-sessions", "list-checks", 25.0),
-                true,
-            )
-            .h(px(28.0))
-            .when(active, |button| button.bg(palette.hover))
-            .track_focus(&self.session_filter.trigger)
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.navigation.project_menu = None;
-                shell.session_filter.menu_open = !shell.session_filter.menu_open;
-                cx.notify();
-            })),
-            "筛选会话",
+        self.navigation_control(
+            self.icon_button("filter-sessions", "list-checks", 25.0),
+            true,
         )
+        .h(px(28.0))
+        .when(active, |button| button.bg(palette.selected_bg))
+        .track_focus(&self.session_filter.trigger)
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.navigation.project_menu = None;
+            shell.session_filter.menu_open = !shell.session_filter.menu_open;
+            cx.notify();
+        }))
+        .when(!self.session_filter.menu_open, |button| {
+            self.navigation_tooltip(button, self.tr("筛选会话", "Filter Conversations"))
+        })
     }
 
     pub(super) fn session_filter_controls(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -215,11 +215,7 @@ impl Shell {
                 .top(px(38.0))
                 .w(px(128.0))
                 .occlude()
-                .bg(palette.bg)
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(palette.line)
-                .shadow_md()
+                .map(|panel| palette.menu_surface(panel))
                 .p_1()
                 .flex()
                 .flex_col()
@@ -228,13 +224,11 @@ impl Shell {
                         .into_iter()
                         .map(|filter| {
                             let selected = filter == self.session_filter.filter;
-                            self.button(filter.label(), "")
+                            self.selectable_button(filter.label(), selected)
                                 .w_full()
                                 .justify_between()
                                 .tab_index(0)
                                 .tab_stop(self.navigation_keyboard_enabled())
-                                .focus(|button| button.bg(palette.hover))
-                                .when(selected, |button| button.bg(palette.subtle))
                                 .child(self.text(filter.label(), 12.0, palette.text))
                                 .when(selected, |button| {
                                     button.child(self.text("✓", 12.0, palette.muted))

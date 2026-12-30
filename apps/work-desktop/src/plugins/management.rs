@@ -19,8 +19,8 @@ impl Shell {
             .gap_3()
             .child(self.text(
                 self.tr(
-                    "隐藏只影响本机界面，保留插件设置、各入口的显示偏好和斜杠命令。",
-                    "Hiding a plugin on this device preserves its settings, individual visibility choices and slash commands.",
+                    "隐藏只影响本机界面，保留插件设置、各入口的显示偏好和提示词模板。",
+                    "Hiding a plugin on this device preserves its settings, individual visibility choices and prompt templates.",
                 ),
                 13.,
                 palette.muted,

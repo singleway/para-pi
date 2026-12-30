@@ -25,7 +25,7 @@
 ## 二、必须保留官方名（用户不可见）——合并时取上游值
 
 1. **线路/协议 token**（跨进程、跨设备、与官方服务交互）：
-   `/workrpi/v1/bridge`、`/workrpi/v1/data/`、`rpi-work-qr`（含 `-mac`、`-keystream`）、`rpi-work-node-auth`、`workrpi-invitation`、`workrpi-device-v1`、`\\.\pipe\workrpi-*`、`rpi-work-theme`、`/.well-known/rpi-work-entry`、`workrpi-update.json`（含 `.sig`）、`workrpi-commit`。
+   `/workrpi/v1/bridge`、`/workrpi/v1/data/`、`rpi-work-qr`（含 `-mac`、`-keystream`）、`rpi-work-node-auth`、`workrpi-invitation`、`workrpi-device-v1`、`\\.\pipe\workrpi-*`、`rpi-work-theme`、`/.well-known/rpi-work-entry`、`workrpi-update.json`（含 `.sig`）、`workrpi-commit`、`x-rpi-workspace-version`、资源门户目录标签 `"workrpi"`（界面显示名称仍为 ParaPi）。
    与**外部官方库/服务**共享的契约同样不可改：relay token 派生串 `workrpi-{scope}-v1:{password}`（桌面 Rust、手机 Dart、边缘生成脚本 `scripts/ci/relay-access.py` 三端一致，`tests/unit/test_relay_access.py` 与 `apps/work-mobile/test/relay_access_test.dart` 硬编码了派生哈希）；Caddy 片段文件名 `workrpi-{bridge,data}.inc` 及其中的 matcher 名；官方 rpi-extension 构建的 EasyTier SDK 导出的 FFI 符号 `workrpi_easytier_credentials`（`tools/review/smoke-easytier.py` 按符号名 ctypes 调用）。
 2. **插件契约**（官方插件依赖，改了旧插件就失效）：
    `HOST_SLOT_OWNER = "workrpi.host"`（`crates/foundation/work-plugin-api/src/slots.rs`）、`workrpi-resource://` scheme、`workrpi-icons.json`、钥匙串服务 `com.pirust.workrpi.plugin-bearer.v1`、远程会话缓存/重连钥匙串服务 `com.pirust.rpiwork.transcript-cache.v1` 与 `com.pirust.rpiwork.node-resume`、插件目录 `workrpi/{id}` 与 `workrpi-{id}`。

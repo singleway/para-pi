@@ -4,7 +4,10 @@ use gpui::{AnyElement, Context, IntoElement, ScrollHandle, Task, Window, div, pr
 use serde_json::{Value, json};
 use work_core::api::{SessionSlashCommands, SlashCommandKind, is_slash_name};
 
-use super::{DraftKey, Shell};
+use super::{DraftKey, Shell, desktop_plugins::SlashCommand};
+
+#[path = "composer_commands/plugin_commands.rs"]
+mod plugin_commands;
 use crate::data::AbortRead;
 use crate::data::Prompt;
 use crate::icons::icon;
@@ -18,6 +21,7 @@ enum Command {
     Skills,
     SuggestedSkill(String),
     Completion(String),
+    Plugin(Box<SlashCommand>),
     Template(String),
     Native(usize),
 }
@@ -393,7 +397,8 @@ impl Shell {
             let (command, _) = name.split_once(' ')?;
             (is_slash_name(command)
                 && text[head..].trim().is_empty()
-                && !self.plugin_completions(token).is_empty())
+                && (!self.plugin_completions(token).is_empty()
+                    || self.slash_choices(name).next().is_some()))
             .then_some((head - token.len()..head, name))
         })?;
         Some((key, input.revision, range, name))
@@ -556,7 +561,7 @@ impl Shell {
                         "Ask a side question while the reply continues",
                     )
                     .to_owned()
-                } else if entry.description.is_empty() {
+                } else if entry.description.trim().is_empty() {
                     match entry.kind {
                         SlashCommandKind::Skill => self.tr("调用会话技能", "Invoke session skill"),
                         SlashCommandKind::Extension => self.tr("扩展命令", "Extension command"),
@@ -614,6 +619,12 @@ impl Shell {
             }
         }
         if skill_filter.is_none() {
+            for command in self.slash_choices(&name) {
+                let token = command.token.clone();
+                let label = command.label.clone();
+                let icon = command.icon;
+                options.push((Command::Plugin(Box::new(command)), token, label, icon));
+            }
             for (token, label) in self.plugin_completions(&format!("/{name}")) {
                 if !Command::OPTIONS
                     .iter()
@@ -653,6 +664,10 @@ impl Shell {
             return;
         };
         if !options.iter().any(|option| option.0 == command) {
+            return;
+        }
+        if let Command::Plugin(plugin) = command {
+            self.execute_plugin_slash(*plugin, String::new(), window, cx);
             return;
         }
         if command == Command::Skills {
@@ -720,7 +735,7 @@ impl Shell {
             Command::New => self.open_new_conversation(window, cx),
             Command::Status => self.open_session_context(window, cx),
             Command::Review => self.run_review(cx),
-            Command::Skills | Command::Completion(_) => unreachable!(),
+            Command::Skills | Command::Completion(_) | Command::Plugin(_) => unreachable!(),
             Command::Template(_)
             | Command::Native(_)
             | Command::SuggestedSkill(_)
@@ -818,6 +833,12 @@ impl Shell {
                 self.composer.commands.selected = selected;
                 self.composer.commands.scroll.scroll_to_item(selected);
             }
+            "tab" if matches!(options[index].0, Command::Plugin(_)) => {
+                let Some((_, _, range, _)) = self.command_draft() else {
+                    return false;
+                };
+                self.insert_completion_token(range, &options[index].1);
+            }
             "tab" | "enter" => self.run_composer_command(options[index].0.clone(), window, cx),
             "escape" => self.composer.commands.dismissed = true,
             _ => return false,
@@ -835,7 +856,11 @@ impl Shell {
         shape: &'static str,
     ) -> gpui::Stateful<gpui::Div> {
         let palette = self.palette;
+        let skill = token.starts_with("/skill:");
         self.button(("composer-command", index), "")
+            .when(skill, |button| {
+                self.navigation_tooltip(button, label.to_owned())
+            })
             .debug_selector(|| format!("completion-{token}"))
             .justify_start()
             .gap_2()
@@ -849,6 +874,7 @@ impl Shell {
             )
             .child(
                 self.text(label.to_owned(), 12.0, palette.muted)
+                    .when(skill, |text| text.flex_1())
                     .min_w_0()
                     .truncate(),
             )
@@ -1034,6 +1060,46 @@ mod tests {
         });
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
+                use crate::shell::settings::Locale;
+                let locale = shell.preferences.locale;
+                let token = "/skill:grill-me";
+                shell.replace_command(0..0, token);
+                shell.composer.commands.dismissed = false;
+                shell.composer.slash_catalog.result = Some(
+                    serde_json::from_value(json!({
+                        "commands":[{"kind":"skill","name":"skill:grill-me","description":"  "}],
+                        "incomplete":false,"skillsComplete":true
+                    }))
+                    .unwrap(),
+                );
+                for (language, fallback) in [
+                    (Locale::ZhCn, "调用会话技能"),
+                    (Locale::EnUs, "Invoke session skill"),
+                ] {
+                    shell.preferences.locale = language;
+                    assert_eq!(shell.command_options().unwrap().1[0].2, fallback);
+                }
+                shell.preferences.locale = locale;
+                shell
+                    .composer
+                    .slash_catalog
+                    .result
+                    .as_mut()
+                    .unwrap()
+                    .commands[0]
+                    .description = "逐项追问方案细节".into();
+                let (_, options) = shell.command_options().unwrap();
+                assert_eq!(options.len(), 1);
+                assert_eq!(options[0].1, token);
+                assert_eq!(options[0].2, "逐项追问方案细节");
+                shell.run_composer_command(options[0].0.clone(), window, cx);
+                let key = shell.draft_key();
+                assert_eq!(
+                    shell.drafts.get(&key).unwrap().input.text,
+                    "/skill:grill-me "
+                );
+                shell.drafts.edit(key).input.clear_after_send();
+
                 let mut wire =
                     json!({"commands":[], "incomplete":false, "skillSuggestions":["review"]});
                 shell.replace_command(0..0, "/skills re");

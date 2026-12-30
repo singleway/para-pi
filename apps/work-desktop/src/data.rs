@@ -37,6 +37,7 @@ mod resource_skill_files;
 mod session_preview;
 mod session_trace;
 pub(crate) mod sharing_invitations;
+mod tool_definition_usage;
 use resource_skill_files::read_skill_import;
 
 type ExtensionRemovalResults = Vec<(String, Result<(), String>)>;
@@ -2481,9 +2482,9 @@ where
     Ok(false)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct CompactionDetails {
-    entry: Option<String>,
+    pub(super) entry: Option<String>,
     pub(super) summary: Option<String>,
     pub(super) tokens_before: Option<u64>,
     pub(super) tokens_after: Option<u64>,
@@ -2505,18 +2506,46 @@ impl CompactionDetails {
         }
     }
 
-    pub(super) fn latest_message(messages: &[serde_json::Value]) -> Option<&serde_json::Value> {
-        messages.iter().rev().find(|message| {
-            matches!(
-                message["role"].as_str(),
-                Some("compaction" | "compactionSummary")
-            )
-        })
+    pub(super) fn from_message(message: &Value) -> Self {
+        let mut record = Self::read(message, canonical_entry_id(message));
+        // Display-history RPCs wrap the same public fields in `data`.
+        if message["role"] == "compactionSummary" && message["data"].is_object() {
+            record.fill(Self::read(&message["data"], None));
+        }
+        record
     }
 
-    pub(super) fn latest(messages: &[serde_json::Value]) -> Option<Self> {
-        let message = Self::latest_message(messages)?;
-        Some(Self::read(message, canonical_entry_id(message)))
+    // Rendering, session details and search must agree on the public fields.
+    pub(super) fn for_display(message: &Value, observed: Option<&Self>) -> Self {
+        let mut details = Self::from_message(message);
+        if let Some(observed) = observed {
+            details.enrich(observed);
+        }
+        details
+    }
+
+    fn fill(&mut self, other: Self) {
+        self.summary = self.summary.take().or(other.summary);
+        self.tokens_before = self.tokens_before.or(other.tokens_before);
+        self.tokens_after = self.tokens_after.or(other.tokens_after);
+        self.retained_messages = self.retained_messages.or(other.retained_messages);
+    }
+
+    pub(super) fn enrich(&mut self, other: &Self) {
+        if self.entry.is_some() && self.entry == other.entry {
+            self.fill(other.clone());
+        }
+    }
+
+    pub(super) fn latest_message(messages: &[Value]) -> Option<&Value> {
+        messages
+            .iter()
+            .rev()
+            .find(|message| work_viewmodel::conversation::transcript_view::is_compaction(message))
+    }
+
+    pub(super) fn latest(messages: &[Value]) -> Option<Self> {
+        Self::latest_message(messages).map(Self::from_message)
     }
 
     pub(super) fn has_details(&self) -> bool {
@@ -2535,14 +2564,7 @@ impl CompactionDetails {
             let settled = Self::read(&settlement, settlement["leafId"].as_str());
             match record.as_mut() {
                 None => return Some(settled),
-                Some(record) if record.entry == settled.entry && settled.entry.is_some() => {
-                    record.summary = record.summary.take().or(settled.summary);
-                    record.tokens_before = record.tokens_before.or(settled.tokens_before);
-                    record.tokens_after = record.tokens_after.or(settled.tokens_after);
-                    record.retained_messages =
-                        record.retained_messages.or(settled.retained_messages);
-                }
-                _ => (),
+                Some(record) => record.enrich(&settled),
             }
         }
         record
@@ -3033,6 +3055,19 @@ mod tests {
                     .supports_command("prompt")
             );
         });
+    }
+
+    #[test]
+    fn compaction_summary_accepts_nested_public_fields_without_exposing_private_content() {
+        let details = CompactionDetails::from_message(&json!({
+            "role":"compactionSummary", "entryId":"c", "tokensBefore":70000,
+            "data":{"summary":" Summary ","tokensBefore":1000,"tokensAfter":6000,"retainedMessages":0},
+            "retainedTail":[{"content":"private"}]
+        }));
+        assert_eq!(details.summary.as_deref(), Some("Summary"));
+        assert_eq!(details.tokens_before, Some(70000));
+        assert_eq!(details.tokens_after, Some(6000));
+        assert_eq!(details.retained_messages, Some(0));
     }
 
     #[test]

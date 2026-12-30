@@ -236,7 +236,7 @@ impl Shell {
             .relative()
             .tab_index(0)
             .tab_stop(self.project_keyboard_enabled())
-            .when(active, |button| button.bg(self.palette.subtle))
+            .when(active, |button| button.bg(self.palette.selected_bg))
             .on_click(cx.listener(|shell, _, window, cx| shell.start_browser_manager(window, cx)));
         Some(
             control.when_some(self.browser.manager.as_ref(), |button, manager| {
@@ -246,7 +246,10 @@ impl Shell {
                             anchored()
                                 .anchor(Corner::TopRight)
                                 .snap_to_window_with_margin(px(8.))
-                                .child(self.container_manager(manager, cx)),
+                                .child(self.motion.appear(
+                                    "browser-manager-enter",
+                                    self.container_manager(manager, cx),
+                                )),
                         )
                         .with_priority(5),
                     ),
@@ -255,7 +258,7 @@ impl Shell {
         )
     }
 
-    fn container_manager(&self, manager: &Manager, cx: &Context<Self>) -> impl IntoElement {
+    fn container_manager(&self, manager: &Manager, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let p = self.palette;
         let panel = div()
             .id("browser-manager")
@@ -266,11 +269,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .rounded(px(9.))
-            .bg(p.bg)
-            .border_1()
-            .border_color(p.line)
-            .shadow_md()
+            .map(|panel| p.menu_surface(panel))
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|shell, _, _, cx| {
                 shell.browser.manager = None;

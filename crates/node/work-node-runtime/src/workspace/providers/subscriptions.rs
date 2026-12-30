@@ -21,7 +21,30 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(40);
 const OUTPUT_LIMIT: u64 = 32 * 1024;
 
-pub(super) struct Login {
+mod rpc;
+
+pub(super) enum Login {
+    Legacy(Legacy),
+    Runtime(rpc::Pending),
+}
+
+impl Login {
+    fn active(&self) -> bool {
+        match self {
+            Self::Legacy(login) => login.deadline > Instant::now() && !login.child.is_finished(),
+            Self::Runtime(login) => login.active(),
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::Legacy(login) => &login.flow_id,
+            Self::Runtime(login) => &login.flow_id,
+        }
+    }
+}
+
+pub(super) struct Legacy {
     flow_id: String,
     provider: SubscriptionProvider,
     revision: String,
@@ -30,7 +53,7 @@ pub(super) struct Login {
     child: JoinHandle<Result<(), WorkspaceError>>,
 }
 
-impl Drop for Login {
+impl Drop for Legacy {
     fn drop(&mut self) {
         self.child.abort();
     }
@@ -85,7 +108,7 @@ async fn launch(
     cwd: &Path,
     provider: SubscriptionProvider,
     revision: String,
-) -> Result<(Login, SubscriptionChallenge), WorkspaceError> {
+) -> Result<(Legacy, SubscriptionChallenge), WorkspaceError> {
     let flow_id = flow_id()?;
     let mut command = rpi_extcore::process::background_command(executable);
     #[cfg(unix)]
@@ -137,7 +160,7 @@ async fn launch(
         .map_err(|_| rejected())?
     });
     Ok((
-        Login {
+        Legacy {
             flow_id: flow_id.clone(),
             provider,
             revision,
@@ -184,10 +207,7 @@ impl LocalWorkspace {
         drop(self.lock()?);
         let store = &self.inner.providers;
         let mut slot = store.login.lock().await;
-        if slot
-            .as_ref()
-            .is_some_and(|login| login.deadline > Instant::now() && !login.child.is_finished())
-        {
+        if slot.as_ref().is_some_and(Login::active) {
             return Err(conflict("another subscription sign-in is in progress"));
         }
         *slot = None;
@@ -206,7 +226,7 @@ impl LocalWorkspace {
             request.expected_revision,
         )
         .await?;
-        *slot = Some(login);
+        *slot = Some(Login::Legacy(login));
         Ok(challenge)
     }
 
@@ -227,9 +247,9 @@ impl LocalWorkspace {
         drop(self.lock()?);
         let store = &self.inner.providers;
         let mut slot = store.login.lock().await;
-        let Some(mut login) = slot
-            .take_if(|login| login.flow_id == request.flow_id && login.deadline > Instant::now())
-        else {
+        let Some(Login::Legacy(mut login)) = slot.take_if(|login| {
+            matches!(login, Login::Legacy(_)) && login.id() == request.flow_id && login.active()
+        }) else {
             return Err(conflict("subscription sign-in expired; start again"));
         };
         let _gate = store.gate.lock().await;
@@ -276,7 +296,7 @@ impl LocalWorkspace {
         let mut slot = self.inner.providers.login.lock().await;
         if slot
             .as_ref()
-            .is_some_and(|login| login.flow_id == request.flow_id)
+            .is_some_and(|login| login.id() == request.flow_id)
         {
             *slot = None;
         }

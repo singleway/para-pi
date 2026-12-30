@@ -785,7 +785,7 @@ impl Shell {
                 },
             )
             .when(centered, |area| {
-                area.child(self.composer(inset, composer_width, cx))
+                area.child(self.composer(inset, composer_width, window, cx))
             })
             .when(welcome, |area| area.child(div().flex_1().min_h_0()));
         div()
@@ -798,8 +798,17 @@ impl Shell {
             .children(tabs)
             .child(content)
             .when(!centered && !self.empty_workbench(), |body| {
-                body.child(self.composer(inset, composer_width, cx))
+                body.child(self.composer(inset, composer_width, window, cx))
             })
+    }
+
+    fn workbench_notice(&self) -> Option<&gpui::SharedString> {
+        self.composer
+            .goal
+            .notice
+            .as_ref()
+            .or(self.finish_notice.as_ref())
+            .map(|(text, _)| text)
     }
 
     fn workbench_dialogs(
@@ -858,10 +867,15 @@ impl Shell {
                 body.child(gpui::deferred(dialog).with_priority(110))
             })
             .when(self.settings.open, |body| {
-                body.child(
-                    gpui::deferred(self.settings_dialog(width, height, window, cx))
-                        .with_priority(110),
-                )
+                // Select defers its popup. GPUI cannot enqueue another deferred draw
+                // while prepainting a deferred parent, so keep its host in the normal pass.
+                let font_editor = self.font_editor_open();
+                let dialog = self.settings_dialog(width, height, window, cx);
+                if font_editor {
+                    body.child(dialog)
+                } else {
+                    body.child(gpui::deferred(dialog).with_priority(110))
+                }
             })
             .when(self.workbench_search.open, |body| {
                 body.child(
@@ -876,7 +890,7 @@ impl Shell {
             .when_some(self.session_result_alert(cx), |body, alert| {
                 body.child(gpui::deferred(alert).with_priority(120))
             })
-            .when_some(self.finish_notice.as_ref(), |body, (message, _)| {
+            .when_some(self.workbench_notice(), |body, message| {
                 body.child(
                     gpui::deferred(
                         div()

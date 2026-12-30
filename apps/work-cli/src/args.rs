@@ -25,7 +25,8 @@ Local plugin commands:
   para-pi search [TERM] [--source github|cdn|URL]
 Catalogs default to GitHub. PARA_PI_PLUGIN_INDEX_URL overrides that default;
 PARA_PI_PLUGIN_CDN_INDEX_URL configures the CDN catalog. Updates use the saved
-source unless --source is supplied. Installing trusts the selected source.
+source unless --source is supplied. Installing trusts the selected source. Missing official dependencies are installed
+globally after compatibility checks. Existing incompatible resources block installation.
 Repeat --grant-panel for each requested capability when installing or updating
 an individual interactive plugin. Use --grant-background for each background.* permission.
 Removing a plugin retains its globally installed rpi resources.

@@ -374,7 +374,7 @@ impl Shell {
                     .rounded(px(6.))
                     .pr(px(3.))
                     .group("conversation-tab")
-                    .when(selected, |row| row.bg(palette.hover))
+                    .when(selected, |row| row.bg(palette.selected_bg))
                     .when(!selected, |row| row.hover(|style| style.bg(palette.subtle)))
                     .child(
                         self.navigation_tooltip(
@@ -387,7 +387,9 @@ impl Shell {
                                 .pr(px(6.))
                                 .tab_index(0)
                                 .tab_stop(keyboard)
-                                .focus(|style| style.bg(palette.hover))
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .focus(|style| style.border_color(palette.focus))
                                 .child(
                                     self.text(
                                         label,
