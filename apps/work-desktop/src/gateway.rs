@@ -1148,6 +1148,16 @@ impl Shell {
     /// Forget the local account, clear the registered provider, and bring the
     /// gate back. Keyring removal failure keeps the session logged in.
     pub(super) fn gateway_logout(&mut self, cx: &mut Context<Self>) {
+        // Test builds have no disposable remote node or credential store; keep
+        // logout in memory so tests never touch real keyring/fallback files or
+        // mutate a node's provider registry.
+        if cfg!(test) {
+            self.gateway.account = None;
+            self.gateway.error = None;
+            self.gateway.submitting = false;
+            cx.notify();
+            return;
+        }
         if let Err(()) = forget_account() {
             self.show_workbench_notice(
                 self.tr(

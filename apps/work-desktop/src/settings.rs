@@ -2436,6 +2436,7 @@ impl Shell {
                             tab.label(self.preferences.locale),
                             active,
                         )
+                        .debug_selector(|| entry.id.into())
                         .track_focus(focus)
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.select_settings_destination(
@@ -2987,6 +2988,7 @@ impl Shell {
             .map(|(index, SettingsRow(field, row))| {
                 let mut wrapper = div()
                     .id(("settings-field", index))
+                    .debug_selector(|| format!("settings-field-row-{}", index))
                     .w_full()
                     .max_w(px(content_width))
                     .when(
@@ -5009,6 +5011,7 @@ impl Shell {
                             },
                             false,
                         )
+                        .debug_selector(|| "settings-test-notification".into())
                         .on_click(cx.listener(|shell, _, _, cx| {
                             if shell.settings.notification_check.is_none() {
                                 let message =
@@ -6123,5 +6126,95 @@ mod fork_settings_ui_tests {
         assert!(cx.debug_bounds("settings-agent-cli-path").is_some());
         assert!(cx.debug_bounds("settings-rpi-host-row").is_some());
         assert!(cx.debug_bounds("rpi-host-save").is_some());
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn removed_settings_pages_and_rows_are_not_rendered(cx: &mut gpui::TestAppContext) {
+        use crate::{Workbench, data::Snapshot};
+        use gpui::{px, size};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut shell = Shell::new(Snapshot::fixture(), None, window.appearance(), cx);
+                (shell.settings.file, shell.preferences) = SettingsFile::load(Some(path.clone()));
+                shell
+            });
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(1000.)));
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.settings.section = Section::About;
+                shell.open_settings(window, cx);
+            });
+            view
+        });
+        cx.run_until_parked();
+        // Removed settings pages have no navigation entry (Skills is also hidden).
+        for (_, links) in Section::NAVIGATION {
+            for entry in links {
+                if entry.section.visible() {
+                    assert!(cx.debug_bounds(entry.id).is_some(), "missing nav entry");
+                }
+            }
+        }
+        assert!(cx.debug_bounds("settings-chat-integrations").is_none());
+        assert!(cx.debug_bounds("settings-skills").is_none());
+        // About keeps only the App and Host update rows: no changelog or project
+        // links are rendered.
+        assert!(cx.debug_bounds("settings-about-description").is_some());
+        assert!(cx.debug_bounds("settings-field-row-0").is_some());
+        assert!(cx.debug_bounds("settings-field-row-1").is_some());
+        assert!(cx.debug_bounds("settings-field-row-2").is_none());
+
+        // Notifications renders only the always-on completion and test rows: no
+        // "show update notices" row remains.
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                shell.settings.section = Section::Notifications;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-notify-finish").is_some());
+        assert!(cx.debug_bounds("settings-test-notification").is_some());
+        assert!(cx.debug_bounds("settings-field-row-0").is_some());
+        assert!(cx.debug_bounds("settings-field-row-1").is_some());
+        assert!(cx.debug_bounds("settings-field-row-2").is_some());
+        assert!(cx.debug_bounds("settings-field-row-3").is_none());
+
+        // Download network keeps proxy and mirror rows only: the GitHub
+        // accelerator input row is not rendered.
+        cx.update(|_, cx| {
+            view.update(cx, |shell, cx| {
+                shell.settings.section = Section::DownloadNetwork;
+                shell.ensure_download_network_form(cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("network-setting-clear-update-proxy")
+                .is_some()
+        );
+        assert!(
+            cx.debug_bounds("network-setting-clear-update-cdn")
+                .is_some()
+        );
+        assert!(
+            cx.debug_bounds("network-setting-clear-update-github-prefix")
+                .is_none()
+        );
     }
 }

@@ -49,6 +49,13 @@ fn plugin_whitelist_allowed(id: &str) -> bool {
     portal_whitelist::allows_plugin(id) || portal_whitelist::allows_plugin(canonical_plugin_id(id))
 }
 
+/// Drop portal plugins outside the bundled plugin whitelist in place.
+fn filter_plugin_portal(portal: &mut catalog::PortalPage) {
+    // Fork whitelist: plugins absent from the bundled plugin list stay hidden
+    // (same strict semantics as Discover).
+    portal.retain(|plugin| plugin_whitelist_allowed(&plugin.name));
+}
+
 #[derive(Default)]
 pub(super) struct Page {
     pub(super) installed: bool,
@@ -417,9 +424,7 @@ impl Shell {
                 let page = &mut shell.resource_settings.plugins;
                 page.portal_read = None;
                 page.portal = Some(result.map(|mut fetched| {
-                    // Fork whitelist: plugins absent from the bundled plugin
-                    // list stay hidden (same strict semantics as Discover).
-                    fetched.retain(|plugin| plugin_whitelist_allowed(&plugin.name));
+                    filter_plugin_portal(&mut fetched);
                     fetched
                 }));
                 cx.notify();
@@ -1372,7 +1377,8 @@ impl Shell {
             portal
                 .into_iter()
                 .flat_map(|page| &page.items)
-                .map(|plugin| self.portal_plugin_card(plugin, index, cx)),
+                .enumerate()
+                .map(|(position, plugin)| self.portal_plugin_card(position, plugin, index, cx)),
         )
         .when(fallback, |body| {
             body.children(
@@ -1443,6 +1449,7 @@ impl Shell {
             installed.map(|record| record.manifest.version.as_str()),
             Some(actions.into_any_element()),
         )
+        .debug_selector(|| format!("plugin-index-card-{position}"))
         .child(self.compatibility_badges(&[]))
         .when_some(download, |card, job| {
             card.child(self.plugin_download_controls(job, cx))
@@ -1525,6 +1532,7 @@ impl Shell {
 
     fn portal_plugin_card(
         &self,
+        position: usize,
         entry: &catalog::PortalPlugin,
         index: Option<&OfficialIndex>,
         cx: &mut Context<Self>,
@@ -1580,6 +1588,7 @@ impl Shell {
             installed.map(|r| r.manifest.version.as_str()),
             Some(actions.into_any_element()),
         )
+        .debug_selector(|| format!("plugin-portal-card-{position}"))
         .child(self.compatibility_badges(&entry.tags))
         .when_some(entry.description(self.tr("zh", "en")), |card, text| {
             card.child(self.text(text.to_owned(), 12.0, self.palette.muted))
@@ -3637,5 +3646,108 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn official_plugin_list_hides_plugins_outside_the_whitelist(cx: &mut gpui::TestAppContext) {
+        use crate::{Workbench, data::Snapshot, shell::resource_settings::ResourceTab};
+        use gpui::{px, size};
+        let allowed = portal_whitelist::PORTAL_WHITELIST
+            .plugins
+            .first()
+            .copied()
+            .unwrap_or("rpi-todo");
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(1000.)));
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.open_resource_catalog_settings(window, cx);
+                shell.resource_tab = Some(ResourceTab::Plugins);
+                shell.resource_settings.catalog = Some(Err(()));
+                let mut portal: catalog::PortalPage = serde_json::from_value(json!({
+                    "items": [
+                        {
+                            "name": allowed,
+                            "version": "1.0.0",
+                            "type": "plugin",
+                            "official": true,
+                            "repository": "https://github.com/pi-rust/rpi-plugins",
+                        },
+                        {
+                            "name": "not-listed-plugin-fixture",
+                            "version": "1.0.0",
+                            "type": "plugin",
+                            "official": false,
+                        },
+                    ],
+                    "meta": {"page": 1, "perPage": 24, "total": 2},
+                }))
+                .unwrap();
+                filter_plugin_portal(&mut portal);
+                let page = &mut shell.resource_settings.plugins;
+                page.installed = false;
+                page.portal_read = None;
+                page.index_read = None;
+                page.pending = None;
+                page.index = None;
+                page.portal = Some(Ok(portal));
+                cx.notify();
+            });
+            view
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("plugin-portal-card-0").is_some());
+        if portal_whitelist::active() {
+            assert!(cx.debug_bounds("plugin-portal-card-1").is_none());
+        }
+        // Release index fallback follows the same whitelist gate.
+        cx.update(|_window, cx| {
+            view.update(cx, |shell, cx| {
+                let page = &mut shell.resource_settings.plugins;
+                page.portal = Some(Err("portal unavailable".into()));
+                page.index = Some(Ok(Arc::new(OfficialIndex {
+                    url: reqwest::Url::parse(
+                        "https://github.com/pi-rust/rpi-plugins/releases/download/v1/plugin-index.json"
+                    ).unwrap(),
+                    catalog: serde_json::from_value(json!({
+                        "schemaVersion": 1,
+                        "plugins": [
+                            {
+                                "id": allowed,
+                                "version": "1.0.0",
+                                "sha256": "a".repeat(64),
+                                "size": 512,
+                            },
+                            {
+                                "id": "not-listed-plugin-fixture",
+                                "version": "1.0.0",
+                                "sha256": "b".repeat(64),
+                                "size": 512,
+                            },
+                        ],
+                    })).unwrap(),
+                    compatible: Default::default(),
+                })));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("plugin-index-card-0").is_some());
+        if portal_whitelist::active() {
+            assert!(cx.debug_bounds("plugin-index-card-1").is_none());
+        }
     }
 }

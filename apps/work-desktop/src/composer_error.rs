@@ -577,20 +577,24 @@ impl Shell {
             .gap_1()
             .ml(px(23.))
             .child(
-                self.navigation_control(self.button("recover-conversation-error", label), enabled)
-                    .h(px(25.))
-                    .bg(palette.subtle)
-                    .when(!enabled, |button| button.opacity(0.5).cursor_default())
-                    .when(enabled, |button| {
-                        button.on_click(cx.listener(move |shell, _, window, cx| {
-                            if current(shell, &recover)
-                                && shell.navigation_keyboard_enabled()
-                                && shell.layout.overlay.is_none()
-                            {
-                                shell.recover_conversation(action, window, cx);
-                            }
-                        }))
-                    }),
+                self.navigation_control(
+                    self.button("recover-conversation-error", label)
+                        .debug_selector(|| "recover-conversation-error".into()),
+                    enabled,
+                )
+                .h(px(25.))
+                .bg(palette.subtle)
+                .when(!enabled, |button| button.opacity(0.5).cursor_default())
+                .when(enabled, |button| {
+                    button.on_click(cx.listener(move |shell, _, window, cx| {
+                        if current(shell, &recover)
+                            && shell.navigation_keyboard_enabled()
+                            && shell.layout.overlay.is_none()
+                        {
+                            shell.recover_conversation(action, window, cx);
+                        }
+                    }))
+                }),
             )
             .when(!detail.trim().is_empty(), |row| {
                 row.child(
@@ -631,6 +635,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
+                .debug_selector(|| "composer-error-banner".into())
                 .flex_none()
                 .min_w_0()
                 .gap_1()
@@ -766,5 +771,88 @@ mod tests {
                 "{detail}"
             );
         }
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn gateway_credential_error_logs_out_instead_of_opening_provider_credentials(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            Workbench,
+            data::{Node, SessionFrame, Snapshot},
+            shell::{composer_config::Observed, gateway::PROVIDER_ID},
+        };
+        use gpui::{px, size};
+        use work_client::{RuntimeState, SessionConfiguration};
+        use work_core::RunProjection;
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::updates::Updates::initialize(vec![], cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(Snapshot::fixture(), None, window.appearance(), cx));
+            crate::prepare_node_view(&view, window, cx, false);
+            Workbench::root(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(1000.)));
+        let view = cx.update(|window, cx| {
+            let view = Workbench::from_window(window, cx)
+                .unwrap()
+                .read(cx)
+                .active();
+            view.update(cx, |shell, cx| {
+                shell.node = Some(Node::column_test_node());
+                let index = shell.session.unwrap();
+                let session_id = shell.snapshot.sessions[index].id.clone();
+                shell.runtime.frame = Some(SessionFrame {
+                    session_id: session_id.clone(),
+                    history: Default::default(),
+                    message_page: Default::default(),
+                    projection: RunProjection::new(&session_id),
+                    settlement: None,
+                    access: None,
+                    dialogs: vec![],
+                    pending_resume: false,
+                    event: "connection_online".into(),
+                    tool_call_id: None,
+                    thinking_boundary: None,
+                    compaction_active: None,
+                    output_tokens: None,
+                    observed_at: std::time::Instant::now(),
+                });
+                let draft = shell.drafts.edit(DraftKey::Session(index));
+                draft.rejection = Some("invalid api key".to_owned());
+                let schema = SessionConfiguration {
+                    protocol: "rpi".into(),
+                    supported_commands: vec![],
+                    config_options: vec![],
+                };
+                let observed = Observed {
+                    backend: "rpi".into(),
+                    schema,
+                    runtime: RuntimeState {
+                        provider: Some(PROVIDER_ID.to_owned()),
+                        ..Default::default()
+                    },
+                };
+                shell.composer.config.observed = Some(observed);
+                assert!(shell.gateway.passed());
+                assert!(shell.session == shell.transcript.session);
+                cx.notify();
+            });
+            view
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("composer-error-banner").is_some());
+        let recover = cx.debug_bounds("recover-conversation-error").unwrap();
+        cx.simulate_click(recover.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|_window, cx| {
+            let shell = view.read(cx);
+            assert!(!shell.gateway.passed());
+            assert!(!shell.settings.open);
+        });
     }
 }

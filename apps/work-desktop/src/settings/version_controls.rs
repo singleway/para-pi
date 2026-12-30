@@ -287,6 +287,7 @@ impl Shell {
             let input = form.input(field);
             focus_rows.push((index, input.focus.clone()));
             let row = div()
+                .debug_selector(|| format!("network-setting-{}", id))
                 .mt_3()
                 .flex()
                 .flex_col()
