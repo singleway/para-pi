@@ -772,6 +772,8 @@ impl Shell {
             216.
         });
         let margin = px(8.);
+        // Keep the adjacent menu panel clear of the root surface shadow/inset.
+        const MENU_SUBMENU_GAP: Pixels = px(12.);
         // When neither side fits, show one level at a time at the original anchor.
         let x = (menu.anchor.x + px(2.))
             .min(viewport.width - width - margin)
@@ -915,7 +917,14 @@ impl Shell {
                     .map_or(menu.anchor.y, |bounds| {
                         bounds.top() + menu.scroll.offset().y
                     });
-                let position = point(if right { x + width } else { x - width }, y);
+                let position = point(
+                    if right {
+                        x + width
+                    } else {
+                        x - width - MENU_SUBMENU_GAP
+                    },
+                    y,
+                );
                 popup.child(
                     anchored()
                         .position(position)
